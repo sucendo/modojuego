@@ -29,6 +29,8 @@ export function setupMenu(player, saves) {
   function renderWorlds() {
     list.replaceChildren();
     const items = saves.listWorlds();
+    const usage=saves.storageUsage();
+    document.getElementById('world-storage-usage').textContent=usage===null?t('storageUnavailable'):`${t('worldStorageUsage')}: ${(usage/1048576).toFixed(2)} MiB · ${items.length}/50`;
     for (const world of items) {
       const row = document.createElement('article');
       row.className = `world-row${world.active ? ' active' : ''}`;
@@ -51,6 +53,7 @@ export function setupMenu(player, saves) {
         if (name !== null && name.trim()) saves.renameWorld(world.id,name);
       }));
       actions.append(action('duplicateWorld',() => saves.duplicateWorld(world.id)));
+      actions.append(action('export',()=>saves.exportFile(world.id)));
       if (items.length > 1) actions.append(action('deleteWorld',() => {
         if (window.confirm(t('confirmDeleteWorld').replace('{name}',world.name))) saves.deleteWorld(world.id);
       },true));
@@ -69,29 +72,29 @@ export function setupMenu(player, saves) {
   select.addEventListener('change', () => setLanguage(select.value));
   seedInput.value = String(Math.floor(Math.random() * 10001));
   const createButton=document.getElementById('create-world');
-  const createConfirm=document.getElementById('create-world-confirm');
-  const cancelCreate=document.getElementById('cancel-create-world');
-  const closeCreateConfirm=()=>{createConfirm.hidden=true;};
-  cancelCreate.addEventListener('click',closeCreateConfirm);
-  player.controls.addEventListener('lock',closeCreateConfirm);
-  for(const field of [nameInput,seedInput,typeSelect,modeSelect,starterSelect])field.addEventListener('change',closeCreateConfirm);
-  createButton.addEventListener('click',() => {
-    const seed = Number(seedInput.value);
-    if (seedInput.value.trim() === '' || !Number.isInteger(seed)) { saves.showStatus('invalidSeed',true); return; }
-    // Native confirm can be suppressed in fullscreen/embedded mobile browsers.
-    createConfirm.hidden=false;
-  });
-  document.getElementById('confirm-create-world').addEventListener('click',()=>{
-    if(createConfirm.hidden)return;
+  const result=document.getElementById('create-world-result');
+  let creating=false;
+  createButton.addEventListener('click',()=>{
+    if(creating)return;
     const seed=Number(seedInput.value);
-    if(seedInput.value.trim()===''||!Number.isInteger(seed)){saves.showStatus('invalidSeed',true);return;}
-    closeCreateConfirm();
-    if (saves.createWorld(nameInput.value.trim() || t('worldDefault'),seed,typeSelect.value,modeSelect.value,starterSelect.checked)) {
-      nameInput.value = '';
-      seedInput.value = String(Math.floor(Math.random() * 10001));
-      typeSelect.value='classic';modeSelect.value='creative';starterSelect.checked=true;starterSelect.disabled=true;updateTypeHelp();
-      document.getElementById('overlay').querySelector('.menu-panel')?.scrollTo?.({top:0,behavior:'auto'});
+    if(seedInput.value.trim()===''||!Number.isInteger(seed)||seed<0||seed>10000){
+      saves.showStatus('invalidSeed',true);result.textContent=t('invalidSeed');result.dataset.error='true';return;
     }
+    creating=true;createButton.disabled=true;result.dataset.error='false';result.textContent=t('worldCreating');
+    const args=[nameInput.value.trim()||t('worldDefault'),seed,typeSelect.value,modeSelect.value,starterSelect.checked];
+    // Yield one paint to show progress before generating the new world.
+    setTimeout(()=>{
+      try{
+        const ok=saves.createWorld(...args);
+        result.textContent=t(saves.lastStatusKey||(ok?'worldCreated':'worldCreateError'));
+        result.dataset.error=String(!ok||saves.lastStatusError);
+        if(ok){
+          nameInput.value='';seedInput.value=String(Math.floor(Math.random()*10001));
+          typeSelect.value='classic';modeSelect.value='creative';starterSelect.checked=true;starterSelect.disabled=true;updateTypeHelp();
+        }
+      }catch(error){console.error(error);result.textContent=t('worldCreateError');result.dataset.error='true';}
+      finally{creating=false;createButton.disabled=false;renderWorlds();}
+    },50);
   });
 
   const fullscreenButton=document.getElementById('fullscreen-game');

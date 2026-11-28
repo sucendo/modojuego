@@ -495,3 +495,9 @@ h1 span { color: #a2d57f; margin-left: 12px; font-size: .55em; }
  .touch-playing #world-clock-hud{left:6px;top:42px}
  .touch-playing #weather-hud{left:6px;top:69px}
 }
+
+/* 11.8.4: persistent creation feedback, no second confirmation tap. */
+#create-world-result{grid-column:1/-1;margin:0;color:#dcecd1;font-size:13px;overflow-wrap:anywhere}
+#create-world-result:empty{display:none}
+#create-world-result[data-error=true]{color:#ffc4b3}
+#create-world:disabled{opacity:.65;cursor:wait}

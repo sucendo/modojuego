@@ -1078,3 +1078,13 @@ test('format 19 retains integer-height water floors on half slabs',()=>{
   assert.deepEqual(world.hydrology.restored,{version:2,cells:[]});
   assert.equal(world.type,'lava');assert.equal(saves.dayNight.day,1);assert.equal(saves.playtime.total(),0);
  });
+
+ test('quota failure creating a world preserves existing index and saves',()=>{
+  local.clear();const {saves,world}=fixture();assert.ok(saves.initialize());const id=saves.index.activeId;
+  const original=localStorage.setItem;localStorage.setItem=(key,value)=>{if(key.startsWith('minecraftjs_slot_')&&key!==saves.slotKey(id))throw Object.assign(new Error('full'),{name:'QuotaExceededError'});original(key,value);};
+  try{assert.equal(saves.createWorld('Lava',42,'lava'),false);assert.equal(saves.lastStatusKey,'storageFull');assert.equal(saves.index.activeId,id);assert.equal(saves.listWorlds().length,1);assert.equal(world.type,'classic');assert.ok(local.has(saves.slotKey(id)));}finally{localStorage.setItem=original;}
+ });
+ test('quota failure saving the active world prevents replacement and reports storage full',()=>{
+  local.clear();const {saves}=fixture();assert.ok(saves.initialize());const id=saves.index.activeId,old=local.get(saves.slotKey(id));const original=localStorage.setItem;localStorage.setItem=()=>{throw Object.assign(new Error('full'),{name:'QuotaExceededError'});};
+  try{assert.equal(saves.createWorld('Lava',42,'lava'),false);assert.equal(saves.lastStatusKey,'storageFull');assert.equal(local.get(saves.slotKey(id)),old);assert.equal(saves.index.activeId,id);}finally{localStorage.setItem=original;}
+ });

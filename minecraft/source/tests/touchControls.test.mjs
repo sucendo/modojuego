@@ -67,9 +67,11 @@ test('desktop keeps native pointer lock until the user actually touches the scre
 
  test('touch buttons use one click for one action and cancelled taps do nothing',()=>{
   const h=harness(true);let jumps=0,uses=0,picks=0;h.player.onKeyDown=()=>jumps++;h.player.onMouseDown=e=>{if(e.button===2)uses++;};h.player.selectPickaxe=()=>picks++;h.controls.lock();
-  for(const action of ['jump','use','tool']){const button=h.root.querySelector(`[data-touch="${action}"]`);button.fire('pointerdown',{pointerId:1});button.fire('pointercancel',{pointerId:1});}
+  for(const action of ['use','tool']){const button=h.root.querySelector(`[data-touch="${action}"]`);button.fire('pointerdown',{pointerId:1});button.fire('pointercancel',{pointerId:1});}
   assert.deepEqual([jumps,uses,picks],[0,0,0]);
-  for(const action of ['jump','use','tool'])h.root.querySelector(`[data-touch="${action}"]`).fire('click',{detail:1});
+  for(const action of ['use','tool'])h.root.querySelector(`[data-touch="${action}"]`).fire('click',{detail:1});
+  const jump=h.root.querySelector('[data-touch="jump"]');jump.fire('pointerdown',{pointerId:4});assert.equal(jumps,1);
+  jump.fire('pointerup',{pointerId:4});jump.fire('click',{detail:1});
   assert.deepEqual([jumps,uses,picks],[1,1,1]);
   h.root.querySelector('[data-touch="menu"]').fire('click',{detail:1});assert.equal(h.controls.isLocked,false);
  });

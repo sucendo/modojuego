@@ -176,6 +176,11 @@ class SaveFileError extends Error {
   constructor(messageKey) { super(messageKey); this.messageKey = messageKey; }
 }
 function invalidFile() { throw new SaveFileError('invalidFile'); }
+function storageErrorKey(error,fallback='saveError'){
+  if(error?.name==='QuotaExceededError'||error?.name==='NS_ERROR_DOM_QUOTA_REACHED'||error?.code===22||error?.code===1014)return 'storageFull';
+  if(error?.name==='SecurityError'||error?.name==='NotAllowedError')return 'storageUnavailable';
+  return error?.messageKey||fallback;
+}
 
 function validateParamTree(defaultValue, incoming, key = '') {
   if (isObject(defaultValue)) {
@@ -361,6 +366,7 @@ export class SaveManager {
   }
 
   showStatus(key, error = false) {
+    this.lastStatusKey=key;this.lastStatusError=error;
     const node = document.getElementById('status');
     if (!node) return;
     node.textContent = t(key);
@@ -618,6 +624,13 @@ export class SaveManager {
   slotKey(id) { return SLOT_PREFIX + id; }
   currentWorld() { return this.index?.worlds.find(w => w.id === this.index.activeId) || null; }
   listWorlds() { return this.index ? this.index.worlds.map(w => ({ ...w, active: w.id === this.index.activeId })) : []; }
+  storageUsage(){
+    // Approximate size of this game's stored JSON, not the browser quota.
+    try{
+      const keys=[INDEX_KEY,PREVIOUS_KEY,OLD_PARAMS_KEY,OLD_DATA_KEY,...(this.index?.worlds||[]).map(w=>this.slotKey(w.id))];
+      return keys.reduce((sum,key)=>{const value=localStorage.getItem(key);return sum+(value===null?0:(key.length+value.length)*2);},0);
+    }catch{return null;}
+  }
   notifyWorlds() { this.onWorldsChange(this.listWorlds()); }
 
   writeIndex(index) {
@@ -627,6 +640,7 @@ export class SaveManager {
   }
 
   addSlot(name, snapshot, makeActive = true) {
+    if(this.index.worlds.length>=50)throw new SaveFileError('worldLimit');
     const id = newId();
     const metadata = { id, name: worldName(name, t('worldDefault')), createdAt: new Date().toISOString(),
       savedAt: snapshot.savedAt || new Date().toISOString(), seed: snapshot.world.params.seed, type: normalizeWorldType(snapshot.world.type), terrainVersion: snapshot.world.terrainVersion || 1 };
@@ -703,7 +717,7 @@ export class SaveManager {
     } catch (error) {
       console.error('Cannot initialize worlds:',error);
       this.index = null; // Never overwrite unreadable legacy/index data.
-      this.showStatus(error.messageKey || 'saveError',true);
+      this.showStatus(storageErrorKey(error),true);
       return false;
     }
   }
@@ -721,11 +735,13 @@ export class SaveManager {
       this.dirty = false;
       this.lastSavedPlaytimeMs = snapshot.playtime.totalMs;
       this.rememberPose();
+      this.lastSaveError=null;
       if (showMessage) this.showStatus('saved');
       return true;
     } catch (error) {
       console.error('Cannot save locally:',error);
-      if (showMessage) this.showStatus('saveError',true);
+      this.lastSaveError=storageErrorKey(error);
+      if (showMessage) this.showStatus(this.lastSaveError,true);
       return false;
     }
   }
@@ -786,10 +802,11 @@ export class SaveManager {
 
   createWorld(name, seed, type = 'classic', mode = 'creative', starterKit = true) {
     if (!this.index && !this.initialize()) return false;
+    if(this.index.worlds.length>=50){this.showStatus('worldLimit',true);return false;}
     if (!['creative','survival'].includes(mode)) { this.showStatus('invalidFile',true); return false; }
     if (!WORLD_TYPES.includes(type)) { this.showStatus('invalidWorldType',true); return false; }
     if (!Number.isInteger(seed) || seed < 0 || seed > 10000) { this.showStatus('invalidSeed',true); return false; }
-    if (!this.saveLocal(false)) { this.showStatus('saveError',true); return false; }
+    if (!this.saveLocal(false)) { this.showStatus(this.lastSaveError||'saveError',true); return false; }
     try {
       const snapshot = this.createSnapshot();
       snapshot.world.params = clone(this.defaultParams);
@@ -820,15 +837,17 @@ export class SaveManager {
       snapshot.exploration = freshExploration();
       snapshot.achievements = freshAchievements();
       snapshot.savedAt = new Date().toISOString();
+      // Validate before touching the persistent index; addSlot rolls back its own failed index write.
+      const normalized=this.decode(snapshot);
       this.addSlot(name,snapshot);
-      this.apply(this.decode(snapshot));
+      this.apply(normalized);
       this.positionFreshSpawn();
-      this.saveLocal(false);
+      if(!this.saveLocal(false)){this.showStatus('worldCreatedSaveWarning',true);return true;}
       this.showStatus('worldCreated');
       return true;
     } catch (error) {
       console.error('Cannot create world:',error);
-      this.showStatus('saveError',true);
+      this.showStatus(storageErrorKey(error,'worldCreateError'),true);
       return false;
     }
   }
@@ -926,10 +945,12 @@ export class SaveManager {
     } catch (error) { console.error(error); this.showStatus('saveError',true); return false; }
   }
 
-  exportFile() {
+  exportFile(id=this.index?.activeId) {
     try {
-      const snapshot = this.createSnapshot();
-      snapshot.name = this.currentWorld()?.name || t('worldDefault');
+      const metadata=this.index?.worlds.find(w=>w.id===id);
+      const snapshot=id&&id!==this.index?.activeId?JSON.parse(localStorage.getItem(this.slotKey(id))):this.createSnapshot();
+      if(!snapshot)throw new SaveFileError('noSave');
+      snapshot.name = metadata?.name || this.currentWorld()?.name || t('worldDefault');
       const blob = new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json;charset=utf-8'});
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');

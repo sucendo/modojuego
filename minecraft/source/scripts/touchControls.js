@@ -96,16 +96,17 @@ export function setupTouchControls(player, canvas, orbitControls) {
   const actions={fullscreen:()=>{void toggleFullscreen();},jump:()=>player.onKeyDown({code:'Space',repeat:false}),action:()=>act(0),use:()=>act(2),tool:()=>player.selectPickaxe(),inventory:()=>player.openInventory(),menu:()=>controls.unlock()};
   for(const button of root.querySelectorAll('button')){
     button.addEventListener('pointerdown',e=>{
-      // Normal buttons use click so a cancelled gesture never opens a menu.
-      if(button.dataset.touch!=='action')return;
+      // Jump and mining respond immediately, even while holding the joystick.
+      const action=button.dataset.touch;
+      if(action!=='action'&&action!=='jump')return;
       consume(e);if(!controls.isLocked)return;
-      button.setPointerCapture(e.pointerId);act(0);
-      if(controls.isLocked){clearInterval(repeat);repeat=setInterval(()=>{if(controls.isLocked)act(0);},260);}
+      button.setPointerCapture(e.pointerId);actions[action]();
+      if(action==='action'&&controls.isLocked){clearInterval(repeat);repeat=setInterval(()=>{if(controls.isLocked)act(0);},260);}
     });
     const release=()=>{if(button.dataset.touch==='action'){clearInterval(repeat);repeat=null;}};
     for(const name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,release);
     // Keyboard and assistive technology can also activate the controls.
-    button.addEventListener('click',e=>{if(controls.isLocked&&(button.dataset.touch!=='action'||e.detail===0))actions[button.dataset.touch]();});
+    button.addEventListener('click',e=>{if(controls.isLocked&&(!['action','jump'].includes(button.dataset.touch)||e.detail===0))actions[button.dataset.touch]();});
   }
   document.getElementById('toolbar').addEventListener('pointerdown',e=>{
     if(touchMode&&controls.isLocked)e.stopPropagation();
