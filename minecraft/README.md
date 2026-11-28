@@ -1,4 +1,4 @@
-# Minecraft.js 11.8.3
+# Minecraft.js 11.8.4
 
 Publicado en GitHub Pages con controles táctiles para móviles.
 
@@ -66,3 +66,5 @@ Minerales 11.8.1: oro con vetas irregulares y diamantes facetados incrustados en
 Estabilidad 11.8.2: índice de aguas subterráneas persistente, cola deduplicada de mallas de agua, revisiones independientes de nieve y perfil de menor carga en móvil. Diagnóstico de tirones desde el menú. Se mantiene el formato 19 de partidas.
 
 Controles móviles 11.8.3: relojes sincronizados durante juego activo, confirmación de creación dentro del menú, botones táctiles y mundos nuevos independientes.
+
+11.8.4: salto táctil inmediato, creación en un solo toque con diagnóstico persistente, tamaño estimado de partidas y exportación individual. Formato 19 intacto.
