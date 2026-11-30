@@ -1008,9 +1008,18 @@ export class IndexedSaveManager extends SaveManager {
   markDirty(){super.markDirty();this.changeSerial=(this.changeSerial||0)+1;}
   storageUsage(){return this.index?[...this.sizes.values()].reduce((a,b)=>a+b,0):null;}
   async run(operation,...args){
-    if(this.busy)return false;
+    if(this.busy){if(operation!=='autosave')this.showStatus('storageBusy',true);return false;}
     this.busy=true;
-    try{return await this[operation](...args);}catch(error){console.error(error);this.showStatus(storageErrorKey(error),true);return false;}finally{this.busy=false;}
+    const execute=async()=>{
+      if(operation!=='initialize'&&this.index){
+        const disk=await this.store.getItem(INDEX_KEY);
+        if(disk!==JSON.stringify(this.index)){this.showStatus('storageOtherTab',true);return false;}
+      }
+      if(['loadLocal','switchWorld','createWorld','deleteWorld','importFile','enableMixedGeneration'].includes(operation)&&this.player.controls?.isLocked)this.player.controls.unlock();
+      return this[operation](...args);
+    };
+    try{const locks=globalThis.navigator?.locks;return await (locks?locks.request('minecraftjs-world-write',execute):execute());}
+    catch(error){console.error(error);this.showStatus(storageErrorKey(error),true);return false;}finally{this.busy=false;}
   }
   async prepareStoredSlot(id,raw) {
     const original=this.decode(raw);
@@ -1322,9 +1331,12 @@ export class IndexedSaveManager extends SaveManager {
       const normalized = nextActive !== this.index.activeId
         ? await this.prepareStoredSlot(nextActive,JSON.parse(await this.store.getItem(this.slotKey(nextActive)))) : null;
       const next={...this.index,activeId:nextActive,worlds:this.index.worlds.filter(w=>w.id!==id)};
-      await this.store.commit([[INDEX_KEY,JSON.stringify(next)]],[this.slotKey(id)]);
+      if(normalized){
+        const previous=this.index.activeId;
+        try{this.apply(normalized);await this.store.commit([[INDEX_KEY,JSON.stringify(next)]],[this.slotKey(id)]);}
+        catch(error){const old=await this.store.getItem(this.slotKey(previous));if(old)this.apply(this.decode(JSON.parse(old)));throw error;}
+      }else await this.store.commit([[INDEX_KEY,JSON.stringify(next)]],[this.slotKey(id)]);
       this.index=next;this.sizes.delete(id);
-      if (normalized) this.apply(normalized);
       this.notifyWorlds();
       this.showStatus('worldDeleted');
       return true;

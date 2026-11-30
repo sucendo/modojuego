@@ -19,6 +19,14 @@ export function setupMenu(player, saves) {
   starterSelect.disabled=true;
 
   const run=(name,...args)=>saves.run(name,...args);
+  const persistButton=document.getElementById('persist-world-storage');
+  const storageState=document.getElementById('world-storage-state');
+  const refreshStorage=async()=>{
+    try{const api=navigator.storage;if(!api)return;const estimate=await api.estimate?.();const persistent=await api.persisted?.();storageState.textContent=(persistent?t('storagePersistent'):t('storageNotPersistent'))+(estimate?.quota?` · ${t('storageQuotaEstimate')}: ${Math.round(estimate.quota/1048576)} MiB`: '');persistButton.hidden=!!persistent||!api.persist;}
+    catch{persistButton.hidden=true;}
+  };
+  persistButton.addEventListener('click',async()=>{try{await navigator.storage.persist();}catch{}await refreshStorage();});
+  void refreshStorage();
   function action(label, callback, isDanger = false) {
     const button = document.createElement('button');
     button.textContent = t(label);

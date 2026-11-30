@@ -1,32 +1,38 @@
-name: Build Minecraft 11.9.0 candidate
+name: Minecraft 11.9.0 migration validation
 on:
   push:
-    branches: ['minecraft/build-11.9.0']
+    branches: ['minecraft/validate-11.9.0']
 permissions:
   contents: write
 jobs:
-  build:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: minecraft/source/package-lock.json
-      - name: Verify and compile
+      - name: Test and compile
         working-directory: minecraft/source
         run: |
           npm ci
           npm test
           npm run build
-          cp -a dist/. ../
-          rm -rf node_modules dist
+          npm install --no-save --package-lock=false playwright
+          npx playwright install chromium
+      - name: Real browser migration
+        run: |
+          python3 -m http.server 4173 > /tmp/minecraft-http.log 2>&1 &
+          cd minecraft/source
+          node audit-indexeddb.mjs
       - name: Commit verified static files
         run: |
+          cp -a minecraft/source/dist/. minecraft/
+          rm -rf minecraft/source/node_modules minecraft/source/dist
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add minecraft/
           git diff --cached --quiet && exit 0
-          git commit -m 'build(minecraft): compile 11.9.0 candidate'
-          git push origin HEAD:refs/heads/minecraft/build-11.9.0
+          git commit -m 'build(minecraft): validated 11.9.0 static publication'
+          git push origin HEAD:refs/heads/minecraft/validate-11.9.0
