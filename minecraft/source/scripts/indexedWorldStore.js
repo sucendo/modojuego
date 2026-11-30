@@ -11,10 +11,13 @@ export class IndexedWorldStore {
   async open(){if(this.db)return; if(!this.factory)throw new DOMException('IndexedDB unavailable','SecurityError');
     const request=this.factory.open(DB,1);request.onupgradeneeded=()=>request.result.createObjectStore('records');
     this.db=await new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new DOMException('Database blocked','InvalidStateError'));});
-    this.db.onversionchange=()=>{this.db.close();this.db=null;};
+    const db=this.db;db.onversionchange=()=>{db.close();if(this.db===db)this.db=null;};
+    db.onclose=()=>{if(this.db===db)this.db=null;};
   }
-  async getItem(key){await this.open();const tx=this.db.transaction('records','readonly');return (await result(tx.objectStore('records').get(key)))??null;}
-  async commit(entries,deletes=[]){await this.open();const tx=this.db.transaction('records','readwrite');const completion=done(tx);const store=tx.objectStore('records');try{for(const [k,v] of entries)store.put(v,k);for(const k of deletes)store.delete(k);}catch(error){tx.abort();await completion.catch(()=>{});throw error;}await completion;}
+  async retry(operation){try{return await operation();}catch(error){if(!['InvalidStateError','TransactionInactiveError','AbortError','UnknownError'].includes(error?.name))throw error;this.db?.close();this.db=null;await this.open();return operation();}}
+  async getItem(key){return this.retry(async()=>{await this.open();const tx=this.db.transaction('records','readonly');return (await result(tx.objectStore('records').get(key)))??null;});}
+  async commit(entries,deletes=[]){return this.retry(()=>this.write(entries,deletes));}
+  async write(entries,deletes=[]){await this.open();const tx=this.db.transaction('records','readwrite');const completion=done(tx);const store=tx.objectStore('records');try{for(const [k,v] of entries)store.put(v,k);for(const k of deletes)store.delete(k);}catch(error){tx.abort();await completion.catch(()=>{});throw error;}await completion;}
   setItem(k,v){return this.commit([[k,v]]);}
   removeItem(k){return this.commit([],[k]);}
   async sizes(ids){const map=new Map();for(const id of ids){const v=await this.getItem(SLOT+id);map.set(id,typeof v==='string'?v.length*2:0);}return map;}

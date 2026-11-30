@@ -21,6 +21,9 @@ export function setupMenu(player, saves) {
   const run=(name,...args)=>saves.run(name,...args);
   const persistButton=document.getElementById('persist-world-storage');
   const storageState=document.getElementById('world-storage-state');
+  const health=document.getElementById('world-save-health');
+  const renderHealth=()=>{const failure=saves.lastSaveFailure;health.dataset.error=String(!!failure);health.textContent=failure?`${t(failure.key)} · ${failure.name}: ${failure.message}`:saves.lastSaveSuccess?`${t('lastSuccessfulSave')}: ${new Date(saves.lastSaveSuccess).toLocaleString(getLanguage())}`:t('savePending');};
+  saves.onSaveHealthChange=renderHealth;renderHealth();
   const refreshStorage=async()=>{
     try{const api=navigator.storage;if(!api)return;const estimate=await api.estimate?.();const persistent=await api.persisted?.();storageState.textContent=(persistent?t('storagePersistent'):t('storageNotPersistent'))+(estimate?.quota?` · ${t('storageQuotaEstimate')}: ${Math.round(estimate.quota/1048576)} MiB`: '');persistButton.hidden=!!persistent||!api.persist;}
     catch{persistButton.hidden=true;}
@@ -75,7 +78,7 @@ export function setupMenu(player, saves) {
   saves.onWorldsChange = renderWorlds;
   onLanguageChange(() => {
     nameInput.placeholder = t('worldNamePlaceholder');
-    updateTypeHelp();renderWorlds();
+    updateTypeHelp();renderWorlds();renderHealth();
   });
   setLanguage(getLanguage());
   select.addEventListener('change', () => setLanguage(select.value));

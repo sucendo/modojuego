@@ -1004,22 +1004,32 @@ export class SaveManager {
 
 // Browser storage manager: persistent writes are awaited; existing legacy API remains available for compatibility tests.
 export class IndexedSaveManager extends SaveManager {
-  constructor(world,player,physics,scene,onRestored,store){super(world,player,physics,scene,onRestored);this.store=store;this.sizes=new Map();this.changeSerial=0;this.busy=false;}
+  constructor(world,player,physics,scene,onRestored,store){super(world,player,physics,scene,onRestored);this.store=store;this.sizes=new Map();this.changeSerial=0;this.busy=false;this.lastSaveFailure=null;this.lastSaveSuccess=null;this.onSaveHealthChange=()=>{};this.lastAutosaveWarning=0;}
   markDirty(){super.markDirty();this.changeSerial=(this.changeSerial||0)+1;}
   storageUsage(){return this.index?[...this.sizes.values()].reduce((a,b)=>a+b,0):null;}
+  notifyWorlds(){try{super.notifyWorlds();}catch(error){console.warn('World list display failed',error);}}
+  notifySaveHealth(){try{this.onSaveHealthChange();}catch(error){console.warn('Save status display failed',error);}}
+  saveFailure(error,stage){
+    const key=storageErrorKey(error,stage==='snapshot'?'saveSnapshotError':stage==='index'?'saveIndexError':'saveWriteError');
+    this.lastSaveError=key;
+    this.lastSaveFailure={key,stage,name:String(error?.name||'Error'),message:String(error?.message||error).slice(0,300),at:new Date().toISOString()};
+    console.error('Minecraft save failed',this.lastSaveFailure,error);this.notifySaveHealth();return key;
+  }
   async run(operation,...args){
+    // An emergency export never needs a database write lock or a fresh index.
+    if(operation==='exportFile'&&(!args[0]||args[0]===this.index?.activeId))return this.exportFile(...args);
     if(this.busy){if(operation!=='autosave')this.showStatus('storageBusy',true);return false;}
     this.busy=true;
     const execute=async()=>{
       if(operation!=='initialize'&&this.index){
         const disk=await this.store.getItem(INDEX_KEY);
-        if(disk!==JSON.stringify(this.index)){this.showStatus('storageOtherTab',true);return false;}
+        if(disk!==JSON.stringify(this.index)){this.saveFailure(Object.assign(new Error('Saved index changed; export before reloading'),{messageKey:'storageOtherTab'}),'index');this.showStatus('storageOtherTab',true);return false;}
       }
       if(['loadLocal','switchWorld','createWorld','deleteWorld','importFile','enableMixedGeneration'].includes(operation)&&this.player.controls?.isLocked)this.player.controls.unlock();
       return this[operation](...args);
     };
     try{const locks=globalThis.navigator?.locks;return await (locks?locks.request('minecraftjs-world-write',execute):execute());}
-    catch(error){console.error(error);this.showStatus(storageErrorKey(error),true);return false;}finally{this.busy=false;}
+    catch(error){const key=this.saveFailure(error,'index');if(operation!=='autosave'||Date.now()-this.lastAutosaveWarning>=60000){this.lastAutosaveWarning=Date.now();this.showStatus(key,true);}return false;}finally{this.busy=false;}
   }
   async prepareStoredSlot(id,raw) {
     const original=this.decode(raw);
@@ -1068,6 +1078,7 @@ export class IndexedSaveManager extends SaveManager {
         if (saved === null || saved.length > MAX_FILE_BYTES) invalidFile();
         const normalized = await this.prepareStoredSlot(index.activeId,JSON.parse(saved));
         this.index = index;
+        this.lastSaveSuccess=this.currentWorld()?.savedAt||null;this.notifySaveHealth();
         this.sizes=await this.store.sizes(index.worlds.map(w=>w.id));
         this.apply(normalized);
         if(normalized.world.terrainVersion===TERRAIN_HYBRID_V112)
@@ -1120,31 +1131,34 @@ export class IndexedSaveManager extends SaveManager {
     } catch (error) {
       console.error('Cannot initialize worlds:',error);
       this.index = null; // Never overwrite unreadable legacy/index data.
-      this.showStatus(storageErrorKey(error),true);
+      this.showStatus(this.saveFailure(error,'index'),true);
       return false;
     }
   }
 
   async saveLocal(showMessage = true) {
     if (!this.index && !await this.initialize()) return false;
+    let stage='snapshot';
     try {
       const snapshot = this.createSnapshot();
       const current = this.currentWorld();
       const serialized=JSON.stringify(snapshot);
+      if(!current)throw new SaveFileError('noSave');
+      stage='write';
       const updated = { ...this.index, worlds: this.index.worlds.map(w => w.id === current.id
         ? { ...w, savedAt: snapshot.savedAt, seed: snapshot.world.params.seed, type: normalizeWorldType(snapshot.world.type), terrainVersion: snapshot.world.terrainVersion || 1 } : w) };
       const change=this.changeSerial,pose=[...snapshot.player.position,...snapshot.player.quaternion];
       await this.store.commit([[this.slotKey(current.id),serialized],[INDEX_KEY,JSON.stringify(updated)]]);
-      this.index=updated;this.sizes.set(current.id,serialized.length*2);this.notifyWorlds();
+      this.index=updated;this.sizes.set(current.id,serialized.length*2);
       this.dirty=this.changeSerial!==change;
       this.lastSavedPlaytimeMs = snapshot.playtime.totalMs;
       this.lastPose=pose;
-      this.lastSaveError=null;
+      this.lastSaveError=null;this.lastSaveFailure=null;this.lastSaveSuccess=snapshot.savedAt;this.lastAutosaveWarning=0;
+      this.notifySaveHealth();this.notifyWorlds();
       if (showMessage) this.showStatus('saved');
       return true;
     } catch (error) {
-      console.error('Cannot save locally:',error);
-      this.lastSaveError=storageErrorKey(error);
+      this.saveFailure(error,stage);
       if (showMessage) this.showStatus(this.lastSaveError,true);
       return false;
     }
@@ -1159,7 +1173,7 @@ export class IndexedSaveManager extends SaveManager {
   async autosave() {
     if (!this.index) return;
     if (this.dirty || this.poseChanged() || this.playtime.total() - this.lastSavedPlaytimeMs >= 1000) {
-      if (!await this.saveLocal(false)) this.showStatus(this.lastSaveError||'autosaveError',true);
+      if (!await this.saveLocal(false)&&Date.now()-this.lastAutosaveWarning>=60000){this.lastAutosaveWarning=Date.now();this.showStatus(this.lastSaveError||'autosaveError',true);}
     }
   }
 
