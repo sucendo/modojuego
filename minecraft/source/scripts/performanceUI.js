@@ -181,7 +181,10 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
           `${t('perfDrawCalls')}       ${draw.calls}`,
           `${t('perfTriangles')}      ${Math.round(draw.triangles).toLocaleString()}`,
           `${t('perfClouds')}          ${atmosphere.clouds.meshes.reduce((sum,m)=>sum+(m.visible?m.count:0),0)}`,
-          `${t('perfChunkBuild')}     ${world.generationMsLast.toFixed(0)} ms`
+          `${t('perfChunkBuild')}     ${world.generationMsLast.toFixed(0)} ms`,
+          `Chunk slice         ${world.generationSliceMsLast.toFixed(1)} ms`,
+          `Worst chunk slice   ${world.generationSliceMsMax.toFixed(1)} ms`,
+          `Partial chunks      ${world.generationJobs.size}`
         ];
         if(performance.memory?.usedJSHeapSize)lines.push(`JS heap             ${(performance.memory.usedJSHeapSize/1048576).toFixed(0)} MiB`);
         readout.textContent=lines.join('\n');

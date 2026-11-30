@@ -18,7 +18,7 @@ import {hydrographyDebugNetworkV1141} from '../scripts/hydrographyV1141.js';
 import {hydrographyDebugNetworkV1142} from '../scripts/hydrographyV1142.js';
 import {waterDepthColor,waterOpacity,applyWaterMotion} from '../scripts/waterVisuals.js';
 import {waterCornerHeight,exposedBankFace} from '../scripts/waterGeometry.js';
-import {voxelWaterColumn,exposedVoxelSide,isDownstreamWaterfallEdge,mergeCoplanarWaterSurfaces} from '../scripts/waterVoxelsV1134.js';
+import {sourceWaterBlocked,voxelWaterColumn,exposedVoxelSide,isDownstreamWaterfallEdge,mergeCoplanarWaterSurfaces} from '../scripts/waterVoxelsV1134.js';
 import {hydraulicBedAfterEdit} from '../scripts/hydraulicColumnV1147.js';
 import {exposedLiquidIntervals,exposedLiquidTop} from '../scripts/liquidShell.js';
 import {applyWorldPreset,biomeForType,terrainHeight} from '../scripts/worldTypes.js';
@@ -70,7 +70,7 @@ const WorldChunk=vm.runInNewContext(raw,{waterFlowVector,bindWaterFlow,refreshWa
  biomeForType,terrainHeight,advancedSurfaceHeight,isCave,geologyColumn,advancedUndergroundBlock,
  TERRAIN_V10,TERRAIN_HYBRID,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112,LEGACY_HEIGHT,hybridSurfaceHeight,transitionWeight,hybridHydrologyColumn,makeHybridContext,
  hydrologyColumn,hydrologyColumnV112,freezeColumn,waterfallFaces,ICE_THICKNESS,waterTint,waterDepthColor,waterOpacity,applyWaterMotion,
- waterCornerHeight,exposedBankFace,voxelWaterColumn,exposedVoxelSide,
+ waterCornerHeight,exposedBankFace,sourceWaterBlocked,voxelWaterColumn,exposedVoxelSide,
  isDownstreamWaterfallEdge,mergeCoplanarWaterSurfaces,
  hydraulicBedAfterEdit,exposedLiquidIntervals,exposedLiquidTop,
  landmarkForChunk:()=>null,paintLandmark:()=>{},Math,Map,Set});
@@ -710,3 +710,19 @@ test('fractional untouched cascades have the same initial sheet as finite water 
   assert.ok(natural.every((value,i)=>Math.abs(value-finite[i])<1e-6),'natural and simulated liquid share the complete mesh, not just the falling face');
  }
 });
+
+ test('cooperative generation matches synchronous voxels and mesh instance IDs',()=>{
+  const a=chunkAt(1,1,'snow',TERRAIN_V112),b=chunkAt(1,1,'snow',TERRAIN_V112);
+  a.generate();const steps=b.generateSteps();let count=0;let step;
+  b.loaded=false;while(!(step=steps.next()).done){count++;assert.equal(b.loaded,false);}
+  assert.ok(count>100);assert.equal(b.loaded,true);
+  assert.deepEqual([...a.voxels.ids],[...b.voxels.ids]);assert.deepEqual([...a.voxels.instances],[...b.voxels.instances]);
+  assert.deepEqual(JSON.stringify(a.waterColumns),JSON.stringify(b.waterColumns));
+ });
+ test('fast voxel mesh scan preserves the reference obscuration rule and order',()=>{
+  const chunk=chunkAt(1,1,'snow',TERRAIN_V112);chunk.generateMeshes();
+  for(let x=0;x<32;x++)for(let y=0;y<=chunk.maxFilledY;y++)for(let z=0;z<32;z++){
+    const id=chunk.getBlockId(x,y,z);const expected=!!id&&!chunk.isBlockObscured(x,y,z);
+    assert.equal(chunk.voxels.instance(x,y,z)>=0,expected);
+  }
+ });

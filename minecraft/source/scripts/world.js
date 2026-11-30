@@ -103,6 +103,10 @@ export class World extends THREE.Group {
   generationCount = 0;
   snowChunkRevision = 0;
   generationMsTotal = 0;
+  generationSliceMsLast = 0;
+  generationSliceMsMax = 0;
+  generationSlices = 0;
+  generationJobs = new Map();
 
   constructor(seed = 0) {
     super();
@@ -201,7 +205,7 @@ export class World extends THREE.Group {
     // asynchronous chunk must never be interpreted as an empty floor.
     const center=this.getChunk(cx,cz);
     if(center && !center.loaded){
-      this.cancelPendingGeneration(center);
+      this.pendingChunks=this.pendingChunks.filter(item=>item!==center);
       this.buildChunk(center);
     }
     if(this.lastVisibleKey===key)return;
@@ -436,35 +440,52 @@ export class World extends THREE.Group {
   }
 
   buildChunk(chunk) {
-    if(chunk.parent!==this || chunk.loaded)return;
-    const start=performance.now();
-    chunk.generate();
-    this.hydrology?.reconcileChunk(chunk);
-    chunk.setFade(chunk.fade);
-    this.generationMsLast=performance.now()-start;
-    this.generationMsTotal+=this.generationMsLast;
-    this.generationCount++;this.snowChunkRevision++;
+    // The player's own chunk must be complete before physics can use it.
+    this.advanceChunk(chunk,Infinity);
+  }
+
+  advanceChunk(chunk,budget=5){
+    if(chunk.parent!==this||chunk.loaded)return true;
+    let job=this.generationJobs.get(chunk);
+    if(!job){chunk.visible=false;job={iterator:chunk.generateSteps(),cpu:0};this.generationJobs.set(chunk,job);}
+    const start=performance.now();let complete=false;
+    do{complete=job.iterator.next().done;}while(!complete&&performance.now()-start<budget);
+    if(complete){
+      this.generationJobs.delete(chunk);
+      this.hydrology?.reconcileChunk(chunk);
+      chunk.setFade(chunk.fade);chunk.visible=true;
+      this.generationCount++;this.snowChunkRevision++;
+    }
+    const elapsed=performance.now()-start;job.cpu+=elapsed;
+    this.generationSliceMsLast=elapsed;this.generationSliceMsMax=Math.max(this.generationSliceMsMax,elapsed);this.generationSlices++;
+    if(complete){this.generationMsLast=job.cpu;this.generationMsTotal+=job.cpu;}
+    return complete;
   }
 
   scheduleChunkGeneration() {
     if(this.pendingIdleId!==null || !this.pendingChunks.length)return;
-    // One chunk per idle window, with setTimeout fallback for Safari.
+    // Spend a small budget, not an entire chunk, per idle opportunity.
     const generate=(deadline)=>{
       this.pendingIdleId=null;
-      if(deadline&&!deadline.didTimeout&&deadline.timeRemaining()<4){this.scheduleChunkGeneration();return;}
+      if(typeof document!=='undefined'&&document.hidden)return;
+      if(deadline&&!deadline.didTimeout&&deadline.timeRemaining()<2){this.scheduleChunkGeneration();return;}
+      const budget=deadline&&!deadline.didTimeout?Math.max(1,Math.min(5,deadline.timeRemaining()-1)):4;
       while(this.pendingChunks.length){
-        const chunk=this.pendingChunks.shift();
-        if(chunk.parent===this&&!chunk.loaded){this.buildChunk(chunk);break;}
+        const chunk=this.pendingChunks[0];
+        if(chunk.parent!==this||chunk.loaded){this.pendingChunks.shift();continue;}
+        if(this.advanceChunk(chunk,budget))this.pendingChunks.shift();
+        break;
       }
       this.scheduleChunkGeneration();
     };
     if(typeof requestIdleCallback==='function')
-      this.pendingIdleId=requestIdleCallback(generate,{timeout:300});
+      this.pendingIdleId=requestIdleCallback(generate,{timeout:100});
     else this.pendingIdleId=setTimeout(generate,16);
   }
 
   cancelPendingGeneration(chunk) {
     if(this.pendingChunks.length)this.pendingChunks=this.pendingChunks.filter(item=>item!==chunk);
+    const job=this.generationJobs.get(chunk);if(job){job.iterator.return();this.generationJobs.delete(chunk);}
 
   }
 
@@ -480,6 +501,7 @@ export class World extends THREE.Group {
     });
     this.clear();
     this.chunkIndex.clear();
+    this.generationJobs.clear();
     this.hydrology?.basins.meshQueue.clear();
     this.snowChunkRevision++;
     this.waterTransitions.clear();

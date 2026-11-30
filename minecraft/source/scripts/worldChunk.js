@@ -23,6 +23,8 @@ const BLOCK_TYPES = [...new Map(Object.values(blocks).map(b => [b.id, b])).value
 const BLOCK_BY_ID = new Map(BLOCK_TYPES.map(b => [b.id,b]));
 // Los bloques semitransparentes no ocultan por completo a sus vecinos.
 const NON_OCCLUDING = new Set([blocks.empty.id, blocks.leaves.id, blocks.jungleLeaves.id, blocks.glass.id, blocks.snowLeaves.id, blocks.torch.id, blocks.bookshelf.id, blocks.bed.id, blocks.table.id, blocks.chest.id,...Object.values(blocks).filter(b=>b.partial).map(b=>b.id)]);
+const OCCLUDES=new Uint8Array(256).fill(1);
+for(const id of NON_OCCLUDING)OCCLUDES[id]=0;
 const WATER_SOLID = new Set([1,2,3,4,5,8,10,14,15,16,17,18,19,26,27]);
 
 export class WorldChunk extends THREE.Group {
@@ -59,14 +61,17 @@ export class WorldChunk extends THREE.Group {
   /**
     * Generates the world data and meshes
     */
-  generate() {
-    const start = performance.now();
+  generate() { for(const _ of this.generateSteps()){} }
+
+  // Keep the same deterministic traversal for synchronous and cooperative generation.
+  *generateSteps() {
 
     const rng = new RNG(this.params.seed);
     this.initializeTerrain();
     this._generatingTerrain = true;
-    this.generateTerrain(rng);
+    yield* this.terrainSteps(rng);
     this._generatingTerrain = false;
+    yield;
     // The procedural river/lake is an immutable source map. Retain its
     // original bed before applying player blocks so rebuilding fluid cannot
     // move a source uphill or exhaust it.
@@ -88,11 +93,9 @@ export class WorldChunk extends THREE.Group {
           this.waterColumns[i] = null;
       }
     }
-    this.generateMeshes();
-
+    yield;
+    yield* this.meshSteps();
     this.loaded = true;
-
-    //console.log(`Loaded chunk in ${performance.now() - start}ms`);
   }
 
   generateLandmark() {
@@ -161,8 +164,9 @@ export class WorldChunk extends THREE.Group {
   /**
    * Generates the terrain data for the world
    */
-  generateTerrain(rng) {
-    if ([TERRAIN_V10,TERRAIN_HYBRID,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112].includes(this.terrainVersion)) return this.generateAdvancedTerrain(rng);
+  generateTerrain(rng) {for(const _ of this.terrainSteps(rng)){} }
+  *terrainSteps(rng) {
+    if ([TERRAIN_V10,TERRAIN_HYBRID,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112].includes(this.terrainVersion)) {yield* this.advancedTerrainSteps(rng);return;}
     const simplex = new SimplexNoise(rng);
     for (let x = 0; x < this.size.width; x++) {
       for (let z = 0; z < this.size.width; z++) {
@@ -219,11 +223,13 @@ export class WorldChunk extends THREE.Group {
           }
         }
       }
+      yield;
     }
   }
 
   /** v10 landscape: mountain ridges, layered rock and genuine hollow cave networks. */
-  generateAdvancedTerrain(rng) {
+  generateAdvancedTerrain(rng) {for(const _ of this.advancedTerrainSteps(rng)){} }
+  *advancedTerrainSteps(rng) {
     const wasGenerating=!!this._generatingTerrain;
     this._generatingTerrain=true;
     const simplex = new SimplexNoise(rng);
@@ -315,6 +321,8 @@ export class WorldChunk extends THREE.Group {
       // Tree placement is still deterministic and uses the same biome rules.
       if(!water && this.getBlockId(x,height,z)!==blocks.empty.id && height>this.params.terrain.waterOffset+1 && height<this.size.height-12 && rng.random()<this.params.trees.frequency)
         this.generateTree(rng,biome,x,height+1,z);
+      // A column is atomic; the scheduler may yield between columns.
+      yield;
     }
     this._generatingTerrain=wasGenerating;
   }
@@ -813,22 +821,29 @@ export class WorldChunk extends THREE.Group {
   /**
     * Generates the 3D representation of the world from the world data
     */
-  generateMeshes() {
+  generateMeshes() {for(const _ of this.meshSteps()){} }
+  *meshSteps() {
     this.clear();
     this.generateWater();
+    yield;
     // First collect visible cubes. The old implementation reserved 32768
     // matrices for EVERY material in EVERY chunk, even absent materials.
-    const visible=new Map();
-    for(let x=0;x<this.size.width;x++)for(let y=0;y<=this.maxFilledY;y++)for(let z=0;z<this.size.width;z++){
-      const id=this.getBlockId(x,y,z);
-      if(id===blocks.empty.id||this.isBlockObscured(x,y,z))continue;
-      if(!visible.has(id))visible.set(id,[]);
-      visible.get(id).push(this.voxels.index(x,y,z));
+    const {ids,width,height}=this.voxels, xStride=width*height;
+    const groups=Array.from({length:256},()=>null);
+    for(let x=0;x<width;x++){
+      for(let y=0;y<=this.maxFilledY;y++)for(let z=0;z<width;z++){
+        const i=x*xStride+y*width+z,id=ids[i];
+        if(!id)continue;
+        if(x>0&&x<width-1&&y>0&&y<height-1&&z>0&&z<width-1&&
+          OCCLUDES[ids[i-xStride]]&&OCCLUDES[ids[i+xStride]]&&OCCLUDES[ids[i-width]]&&OCCLUDES[ids[i+width]]&&OCCLUDES[ids[i-1]]&&OCCLUDES[ids[i+1]])continue;
+        (groups[id]??=[]).push(i);
+      }
+      yield;
     }
     const matrix=new THREE.Matrix4();
     for(const blockType of BLOCK_TYPES){
       if(blockType.id===blocks.empty.id)continue;
-      const positions=visible.get(blockType.id)||[];
+      const positions=groups[blockType.id]||[];
       if(!positions.length)continue;
       // Keep a modest amount of editing headroom. Grow on demand later.
       const capacity=Math.max(16,Math.ceil(positions.length*1.25)+32);
@@ -837,17 +852,20 @@ export class WorldChunk extends THREE.Group {
       // Explicit voxel identity survives instance transforms for thin ice.
       mesh.userData.blockIndices=positions.slice();
       mesh.castShadow=this.nearShadows && blockType.id!==7 && blockType.id!==12 && blockType.id!==9 && blockType.id!==21;mesh.receiveShadow=true;
-      positions.forEach((encoded,index)=>{
+      this.add(mesh);
+      for(let index=0;index<positions.length;index++){
+        const encoded=positions[index];
         const z=encoded%this.size.width;
         const t=(encoded-z)/this.size.width;
         const y=t%this.size.height;
         const x=(t-y)/this.size.height;
         this.setBlockMatrix(matrix,x,y,z,blockType.id);
         mesh.setMatrixAt(index,matrix);
-        this.setBlockInstanceId(x,y,z,index);
-      });
+        this.voxels.instances[encoded]=index;
+        if((index&511)===511)yield;
+      }
       if(positions.length)mesh.instanceMatrix.needsUpdate=true;
-      this.add(mesh);
+      yield;
     }
   }
 
@@ -1111,17 +1129,14 @@ export class WorldChunk extends THREE.Group {
     * @returns {boolean}
     */
   isBlockObscured(x, y, z) {
-    const up = this.getBlockId(x, y + 1, z);
-    const down = this.getBlockId(x, y - 1, z);
-    const left = this.getBlockId(x + 1, y, z);
-    const right = this.getBlockId(x - 1, y, z);
-    const forward = this.getBlockId(x, y, z + 1);
-    const back = this.getBlockId(x, y, z - 1);
+    // Short-circuit at the first exposed side without allocating an array.
 
     // If any of the block's sides is exposed, it is not obscured
     // Una roca rodeada de cristal u hojas debe seguir dibujándose, ya que
     // estos bloques dejan ver su interior. Sin ello aparecen huecos visuales.
-    return ![up, down, left, right, forward, back].some(id => NON_OCCLUDING.has(id));
+    return !NON_OCCLUDING.has(this.getBlockId(x,y+1,z)) && !NON_OCCLUDING.has(this.getBlockId(x,y-1,z)) &&
+      !NON_OCCLUDING.has(this.getBlockId(x+1,y,z)) && !NON_OCCLUDING.has(this.getBlockId(x-1,y,z)) &&
+      !NON_OCCLUDING.has(this.getBlockId(x,y,z+1)) && !NON_OCCLUDING.has(this.getBlockId(x,y,z-1));
   }
 
   disposeInstances() {

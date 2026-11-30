@@ -221,7 +221,7 @@ player.controls.addEventListener('unlock',()=>saves.playtime.pause());
 document.addEventListener('visibilitychange',()=>{
   previousTime=performance.now();
   if (document.hidden) saves.playtime.pause();
-  else if (player.controls.isLocked) saves.playtime.start();
+  else {world.scheduleChunkGeneration();if(player.controls.isLocked)saves.playtime.start();}
 });
 // Save only the active world. Movement and look direction are included.
 setInterval(() => {void saves.run('autosave');}, 15000);
