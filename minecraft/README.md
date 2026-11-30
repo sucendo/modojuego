@@ -1,4 +1,4 @@
-# Minecraft.js 11.8.4
+# Minecraft.js 11.9.0
 
 Publicado en GitHub Pages con controles táctiles para móviles.
 
@@ -68,3 +68,5 @@ Estabilidad 11.8.2: índice de aguas subterráneas persistente, cola deduplicada
 Controles móviles 11.8.3: relojes sincronizados durante juego activo, confirmación de creación dentro del menú, botones táctiles y mundos nuevos independientes.
 
 11.8.4: salto táctil inmediato, creación en un solo toque con diagnóstico persistente, tamaño estimado de partidas y exportación individual. Formato 19 intacto.
+
+11.9.0: IndexedDB, migración atómica de partidas antiguas sin eliminar localStorage, guardado asíncrono cada 15 s, indicador de cuota y solicitud de almacenamiento persistente. Formato de exportación 19 sin cambios. 435 pruebas automatizadas y migración real en Chromium verificadas. La división del guardado por regiones queda pendiente.
