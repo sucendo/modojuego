@@ -11,7 +11,7 @@ async function run(version,url,mobile){
  await page.goto(url,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>document.querySelector('#world-list')?.children.length===1);
  await page.locator('#open-performance').click();await page.waitForTimeout(500);
- const before=await page.locator('#performance-readout').textContent();
+ const before=await page.locator('.performance-readout').textContent();
  await page.locator('#performance-panel > button').click();
  await page.evaluate(()=>window.frameTimes=[]);
  if(mobile)await page.locator('#start-game').tap();else await page.locator('#start-game').click();
@@ -20,7 +20,7 @@ async function run(version,url,mobile){
  await page.waitForTimeout(10000);
  const frames=await page.evaluate(()=>{const a=window.frameTimes.slice(1).sort((a,b)=>a-b);return {samples:a.length,median:a[Math.floor(a.length*.5)],p95:a[Math.floor(a.length*.95)],max:a.at(-1),hitches:a.filter(v=>v>=100).length};});
  const clocks=await page.evaluate(()=>({time:document.querySelector('#game-time').textContent,session:document.querySelector('#timer-session').textContent}));
- let diagnostics=await page.locator('#performance-readout').textContent();
+ let diagnostics=await page.locator('.performance-readout').textContent();
  if(mobile)await page.locator('[data-touch="menu"]').tap();else {await page.evaluate(()=>document.exitPointerLock());await page.waitForFunction(()=>!document.querySelector('#overlay').hidden);}
  if(!await page.locator('#performance-panel').isHidden())await page.locator('#performance-panel > button').click();
  await page.locator('#new-world-type').selectOption('lava');await page.locator('#new-world-name').fill('Perf lava');await page.locator('#create-world').click();await page.waitForFunction(()=>!document.querySelector('#create-world').disabled);

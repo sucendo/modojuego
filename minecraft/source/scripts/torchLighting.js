@@ -21,6 +21,7 @@ export class TorchLighting {
     const matrix=new THREE.Matrix4();
     const point=new THREE.Vector3();
     for(const chunk of this.world.children){
+      if(!chunk.loaded)continue;
       const mesh=chunk.children.find(child=>child.name==='21');
       if(!mesh?.isInstancedMesh || !mesh.count)continue;
       for(let index=0;index<mesh.count;index++){
