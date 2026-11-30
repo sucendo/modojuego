@@ -29,6 +29,6 @@ async function run(version,url,mobile){
  console.log('AUDIT '+JSON.stringify({version,mobile,frames,clocks,before,diagnostics,result}));samples.push({version,mobile,frames});await context.close();
 }
 try{
- await run('11.9.0',base,false);await run('11.10.0',base+'source/dist/',false);await run('11.10.0',base+'source/dist/',true);
+ await run('11.10.0',base,false);await run('11.10.1',base+'source/dist/',false);await run('11.10.1',base+'source/dist/',true);
  console.log('AUDIT summary '+JSON.stringify(samples));
 }finally{await browser.close();}

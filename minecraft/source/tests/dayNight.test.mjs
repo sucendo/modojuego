@@ -58,3 +58,7 @@ test('statistics track unique discovered species and protect data encapsulation'
   assert.equal(stats.snapshot().blocksPlaced,3);
   assert.equal(stats.snapshot().nightsSlept,1);
 });
+
+test('active clock advances through slow rendered frames without changing the physics cap',()=>{
+ const clock=new DayNightClock();const initial=clock.timeMs;clock.tickActive(2500);assert.equal(clock.timeMs,initial+2500);clock.tick(2500);assert.equal(clock.timeMs,initial+2750);
+});

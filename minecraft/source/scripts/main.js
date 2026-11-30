@@ -25,6 +25,7 @@ import { setupPerformanceUI } from './performanceUI.js';
 import { DistantTerrain } from './distantTerrain.js';
 import { updateWaterAnimation } from './waterVisuals.js';
 import { EnvironmentVisuals, UnderwaterVision } from './environmentVisuals.js';
+import { ShadowRefresh } from './shadowRefresh.js';
 
 // UI Setup
 const stats = new Stats();
@@ -36,6 +37,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5)); // cap costly 4K/
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(0x80a0e0);
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
+const shadowRefresh=new ShadowRefresh();
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
@@ -104,7 +107,7 @@ const underwaterVision = new UnderwaterVision(scene,renderer,world,[
   lighting.sunMesh,lighting.moonMesh,lighting.stars,...atmosphere.clouds.meshes,
   atmosphere.precipitation.rain,atmosphere.precipitation.snow,atmosphere.precipitation.drips,distantTerrain
 ]);
-const performancePanel=setupPerformanceUI({renderer,world,sun,atmosphere});
+const performancePanel=setupPerformanceUI({renderer,world,sun,atmosphere,shadowRefresh});
 performancePanel.setDistantTerrain(distantTerrain);
 const orbitOffset=new THREE.Vector3(16,16,16);
 let previousTime = performance.now();
@@ -124,7 +127,7 @@ function animate() {
   if (player.controls.isLocked) {
     // Synchronize every active frame, including after a world restore or a missed lock event.
     saves.playtime.start();
-    saves.dayNight.tick(dt*1000);
+    saves.dayNight.tickActive(rawDt*1000);
     physics.update(dt, player, world);
     if(world.type==='lava' && player.position.y < world.params.terrain.waterOffset+1.7){
       player.respawn();saves.showStatus('lavaRespawn',true);
@@ -155,6 +158,9 @@ function animate() {
   torchLighting.update(player.position,currentTime);
   environmentVisuals.update(dt);
   underwaterVision.update(player.controls.isLocked ? player.camera : orbitCamera);
+  if(shadowRefresh.update({now:currentTime,enabled:sun.castShadow,revision:world.shadowRevision,
+    light:sun.position,target:sun.target.position,animated:player.controls.isLocked&&animals.entries.size>0,
+    quality:performancePanel.quality,force:sun.shadow.needsUpdate}))renderer.shadowMap.needsUpdate=true;
   renderer.render(scene, player.controls.isLocked ? player.camera : orbitCamera);
   stats.update();
   performancePanel.sample(rawDt,player.controls.isLocked&&!document.hidden);
@@ -214,6 +220,7 @@ lighting.update(saves.dayNight,player.position,world.type,performance.now(),true
 fogAtmosphere.update(initialWeather,player.position,0,true,atmosphere.precipitation.underRoof);
 // Keep the world clock paused while navigating menus or the browser is hidden.
 player.controls.addEventListener('lock',()=>{
+  previousTime=performance.now();
   if (!document.hidden&&!contextLost) saves.playtime.start();
   const panel=document.getElementById('performance-panel');if(panel)panel.hidden=true;
 });

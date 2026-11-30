@@ -22,7 +22,13 @@ export class DayNightClock {
   tick(deltaMs) {
     if (!Number.isFinite(deltaMs) || deltaMs <= 0) return false;
     // Explicitly bound long frame gaps; callers must only tick while playing.
-    const elapsed=Math.min(deltaMs,250);
+    return this.tickActive(Math.min(deltaMs,250));
+  }
+  // Active wall-clock time, independent of the physics budget. Callers reset
+  // the frame baseline on menu/visibility transitions.
+  tickActive(deltaMs){
+    if(!Number.isFinite(deltaMs)||deltaMs<=0)return false;
+    const elapsed=Math.min(deltaMs,DAY_MS);
     const sum=this.timeMs+elapsed;
     if(sum>=DAY_MS){this.day+=Math.floor(sum/DAY_MS);this.timeMs=sum%DAY_MS;}
     else this.timeMs=sum;

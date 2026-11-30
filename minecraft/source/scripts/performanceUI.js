@@ -11,7 +11,7 @@ const HAZE_KEY='minecraftjs_horizon_haze_v1051';
 const html=(name,tag='div')=>{const element=document.createElement(tag);element.className=name;return element;};
 
 /** Diagnostic overlay. 2 updates/s; no GPU queries or sync readbacks. */
-export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain=null}){
+export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain=null,shadowRefresh=null}){
   const panel=html('performance-panel');
   panel.id='performance-panel';panel.hidden=true;
   const heading=html('performance-title','strong');
@@ -184,7 +184,8 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
           `${t('perfChunkBuild')}     ${world.generationMsLast.toFixed(0)} ms`,
           `Chunk slice         ${world.generationSliceMsLast.toFixed(1)} ms`,
           `Worst chunk slice   ${world.generationSliceMsMax.toFixed(1)} ms`,
-          `Partial chunks      ${world.generationJobs.size}`
+          `Partial chunks      ${world.generationJobs.size}`,
+          `Shadow passes       ${shadowRefresh?.updates??0}`
         ];
         if(performance.memory?.usedJSHeapSize)lines.push(`JS heap             ${(performance.memory.usedJSHeapSize/1048576).toFixed(0)} MiB`);
         readout.textContent=lines.join('\n');

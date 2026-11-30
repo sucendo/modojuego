@@ -513,7 +513,7 @@ export class WorldChunk extends THREE.Group {
     const size=this.size.width;
     // Both static and simulated liquid use this same source of truth when
     // building a surface, a shoreline and a real vertical waterfall.
-    const simplex=advancedWater?new SimplexNoise(new RNG(this.params.seed)):null;
+    let simplex=null;
     const heightAt=advancedWater?(wx,wz)=>advancedSurfaceHeight(simplex,this.params,this.type,wx,wz,this.size.height):null;
     const boundaryCache=new Map();
     const readBoundary=(x,z)=>{
@@ -525,6 +525,7 @@ export class WorldChunk extends THREE.Group {
         const bed=this.hydrologyGroundLookup?.(wx,wz);
         return Number.isFinite(bed)?{bed}:null;
       }
+      simplex??=new SimplexNoise(new RNG(this.params.seed));
       const context=this.hybridNearby;
       const hydro=this.terrainVersion===TERRAIN_HYBRID_V112
         ? (context.protectedSet.has(`${Math.floor(wx/size)},${Math.floor(wz/size)}`)
@@ -567,14 +568,15 @@ export class WorldChunk extends THREE.Group {
     this.presentedWaterCells=this.waterColumns.map((c,i)=>{
       const v=voxelWaterColumn(c,this.hydrologyGround?.[i]);return v?{...v,finite:!!c?.finite}:renderCells[i]?.drying?previous[i]:null;
     });
-    const flowVectors=renderCells.map(c=>waterFlowVector(c));
+    if(!renderCells.some(Boolean)){timeline.end();return;}
+    const flowVectors=renderCells.map(c=>c?waterFlowVector(c):null);
     const newGroup=()=>({verts:[],indices:[],colors:[],falls:[],motion:[]});
 
     const blockAt=(x,y,z)=>x>=0&&x<size&&z>=0&&z<size
       ?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0;
     const debugSources=typeof window!=='undefined'&&
       /(?:\?|&)waterDebug(?:=1|(?=&|$))/.test(window.location?.search||'');
-    const voxelCache=new Map();
+    const voxelCache=new Map(),interiorVoxels=new Array(size*size);
     const readVoxel=(x,z)=>{
       const inside=x>=0&&x<size&&z>=0&&z<size;
       const cell=inside?renderCells[z*size+x]:boundary(x,z);
@@ -583,6 +585,7 @@ export class WorldChunk extends THREE.Group {
       return voxel?{...voxel,flow:inside?flowVectors[z*size+x]:waterFlowVector(cell),kind:cell.kind,dynamic:!!cell.dynamic,drying:!!cell.drying,open:exposedLiquidTop(voxel.top,y=>blockAt(x,y,z))}:null;
     };
     const voxelAt=(x,z)=>{
+      if(x>=0&&x<size&&z>=0&&z<size){const i=z*size+x;if(interiorVoxels[i]===undefined)interiorVoxels[i]=readVoxel(x,z);return interiorVoxels[i];}
       const key=`${x},${z}`;
       if(!voxelCache.has(key))voxelCache.set(key,readVoxel(x,z));
       return voxelCache.get(key);
@@ -598,7 +601,7 @@ export class WorldChunk extends THREE.Group {
       voxels[i]=voxel;
       if(voxel){
         if(!groups.has(cell.kind))groups.set(cell.kind,newGroup());
-        if(exposedLiquidTop(voxel.top,y=>blockAt(x,y,z)))
+        if(voxel.open)
           surfaces[i]={kind:cell.kind,top:voxel.top,flowKey:flowVectors[i].map(v=>Math.round(v*10)).join(','),sourceDebug:debugSources&&!!cell.source};
       }
     }
@@ -666,6 +669,7 @@ export class WorldChunk extends THREE.Group {
           const nx=x+dx,nz=z+dz;
           const inside=nx>=0&&nx<size&&nz>=0&&nz<size;
           const neighbor=inside?voxels[nz*size+nx]:voxelAt(nx,nz);
+          if(connectedWater(voxel,neighbor))continue;
           const neighborCell=inside?renderCells[nz*size+nx]:boundary(nx,nz);
           const dry=nx>=0&&nx<size&&nz>=0&&nz<size
             ?this.hydrologyGround?.[nz*size+nx]:boundary(nx,nz)?.bed;
@@ -676,7 +680,6 @@ export class WorldChunk extends THREE.Group {
           const cascades=(naturalRiver||cell.fallRate>0)&&(directed||inferred);
           const cavities=this.cavityLiquidLookup?.(this.position.x+nx,this.position.z+nz)??[];
           const mouth=cavities.some(c=>c.bottom<voxel.top&&c.roof>voxel.bottom);
-          if(connectedWater(voxel,neighbor))continue;
           const edgeFace=exposedVoxelSide(voxel,neighbor,mouth?undefined:dry,cascades);
           if(!edgeFace)continue;
           const {waterfall}=edgeFace;
@@ -779,9 +782,9 @@ export class WorldChunk extends THREE.Group {
       // Include both endpoints in culling bounds throughout a transition.
       if(geometry.computeBoundingBox){
       geometry.computeBoundingBox();
-      for(const m of heightMotion.filter((_,i)=>i%3===0)){
-        geometry.boundingBox.min.y=Math.min(geometry.boundingBox.min.y,m);
-        geometry.boundingBox.max.y=Math.max(geometry.boundingBox.max.y,m);
+      for(let i=0;i<heightMotion.length;i+=3){
+        geometry.boundingBox.min.y=Math.min(geometry.boundingBox.min.y,heightMotion[i]);
+        geometry.boundingBox.max.y=Math.max(geometry.boundingBox.max.y,heightMotion[i]);
       }
       geometry.boundingSphere=geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
       }
@@ -926,7 +929,7 @@ export class WorldChunk extends THREE.Group {
   * @returns {{id: number, instanceId: number}}
   */
   getBlock(x, y, z) {
-    if (!this.inBounds(x,y,z)) return null;
+    if (!this.voxels||!this.inBounds(x,y,z)) return null;
     const i=this.voxels.index(x,y,z);
     const instance=this.voxels.instances[i];
     return { id:this.voxels.ids[i], instanceId:instance<0?null:instance };
@@ -979,7 +982,7 @@ export class WorldChunk extends THREE.Group {
   deleteBlockInstance(x, y, z) {
     const block = this.getBlock(x, y, z);
 
-    if (block.id === blocks.empty.id || block.instanceId === null) return;
+    if (!block || block.id === blocks.empty.id || block.instanceId === null) return;
 
     // Get the mesh and instance id of the block
     const mesh = this.children.find((instanceMesh) => Number(instanceMesh.name) === block.id);

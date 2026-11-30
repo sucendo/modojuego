@@ -102,6 +102,7 @@ export class World extends THREE.Group {
   generationMsLast = 0;
   generationCount = 0;
   snowChunkRevision = 0;
+  shadowRevision = 0;
   generationMsTotal = 0;
   generationSliceMsLast = 0;
   generationSliceMsMax = 0;
@@ -148,14 +149,16 @@ export class World extends THREE.Group {
     for(const chunk of [...this.children]){
       const target=chunk.fadeTarget??1;
       if(chunk.fade!==target){
+        const previous=chunk.fade;
         const step=delta/this.fadeSeconds;
         const next=Math.abs(target-chunk.fade)<=step?target:chunk.fade+Math.sign(target-chunk.fade)*step;
         chunk.setFade(next);
+        if(chunk.loaded&&(next>=.995)!==(previous>=.995))this.shadowRevision++;
       }
       // Retired terrain can remain visible briefly, then releases all GPU resources.
       if(target===0&&chunk.fade<=.001){
         this.cancelPendingGeneration(chunk);
-        chunk.disposeInstances();this.remove(chunk);this.snowChunkRevision++;
+        chunk.disposeInstances();this.remove(chunk);this.snowChunkRevision++;this.shadowRevision++;
         this.chunkIndex.delete(`${chunk.userData.x},${chunk.userData.z}`);
       }
     }
@@ -277,7 +280,7 @@ export class World extends THREE.Group {
     for (const chunk of chunksToRemove) {
       if(!chunk.loaded){
         this.cancelPendingGeneration(chunk);
-        chunk.disposeInstances();this.remove(chunk);this.snowChunkRevision++;
+        chunk.disposeInstances();this.remove(chunk);this.snowChunkRevision++;this.shadowRevision++;
         this.chunkIndex.delete(`${chunk.userData.x},${chunk.userData.z}`);
       }else chunk.fadeTarget=0;
     }
@@ -431,6 +434,7 @@ export class World extends THREE.Group {
   }
 
   refreshChunkShadows(){
+    this.shadowRevision++;
     const limit=this.shadowRadius ?? this.getRenderDistance();
     for(const chunk of this.children){
       const dx=Math.abs(chunk.userData.x-this.activeChunkX);
@@ -454,7 +458,7 @@ export class World extends THREE.Group {
       this.generationJobs.delete(chunk);
       this.hydrology?.reconcileChunk(chunk);
       chunk.setFade(chunk.fade);chunk.visible=true;
-      this.generationCount++;this.snowChunkRevision++;
+      this.generationCount++;this.snowChunkRevision++;this.shadowRevision++;
     }
     const elapsed=performance.now()-start;job.cpu+=elapsed;
     this.generationSliceMsLast=elapsed;this.generationSliceMsMax=Math.max(this.generationSliceMsMax,elapsed);this.generationSlices++;
@@ -503,7 +507,7 @@ export class World extends THREE.Group {
     this.chunkIndex.clear();
     this.generationJobs.clear();
     this.hydrology?.basins.meshQueue.clear();
-    this.snowChunkRevision++;
+    this.snowChunkRevision++;this.shadowRevision++;
     this.waterTransitions.clear();
     this.lastVisibleKey=null;
   }
@@ -525,6 +529,7 @@ export class World extends THREE.Group {
     chunk.setBlockId(coords.block.x,y,coords.block.z,1);
     chunk.addBlockInstance(coords.block.x,y,coords.block.z);
     this.dataStore.set(chunk.position.x,chunk.position.z,coords.block.x,y,coords.block.z,1);
+    this.shadowRevision++;
     return true;
   }
 
@@ -534,6 +539,7 @@ export class World extends THREE.Group {
     c.deleteBlockInstance(block.x,y,block.z);c.setBlockId(block.x,y,block.z,id);c.addBlockInstance(block.x,y,block.z);
     this.dataStore.set(c.position.x,c.position.z,block.x,y,block.z,id);
     if(physical)this.hydrology?.onBlockEdit(x,y,z);
+    this.shadowRevision++;
     return true;
   }
 
@@ -549,6 +555,7 @@ export class World extends THREE.Group {
         blockId
       );
       if (!added) return false;
+      this.shadowRevision++;
       this.hydrology?.onBlockEdit(x,y,z);
 
       // Hide neighboring blocks if they are completely obscured
@@ -583,6 +590,7 @@ export class World extends THREE.Group {
         coords.block.z
       );
       if (!removed) return false;
+      this.shadowRevision++;
       this.hydrology?.onBlockEdit(x,y,z);
 
       // Reveal adjacent neighbors if they are hidden
@@ -607,7 +615,7 @@ export class World extends THREE.Group {
     const coords = this.worldToChunkCoords(x, y, z);
     const chunk = this.getChunk(coords.chunk.x, coords.chunk.z);
 
-    if (chunk) {
+    if (chunk?.loaded) {
       chunk.addBlockInstance(
         coords.block.x,
         coords.block.y,
@@ -626,7 +634,7 @@ export class World extends THREE.Group {
     const coords = this.worldToChunkCoords(x, y, z);
     const chunk = this.getChunk(coords.chunk.x, coords.chunk.z);
 
-    if (chunk && chunk.isBlockObscured(coords.block.x, coords.block.y, coords.block.z)) {
+    if (chunk?.loaded && chunk.isBlockObscured(coords.block.x, coords.block.y, coords.block.z)) {
       chunk.deleteBlockInstance(
         coords.block.x,
         coords.block.y,
