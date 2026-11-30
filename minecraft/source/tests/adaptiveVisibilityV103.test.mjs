@@ -110,6 +110,7 @@ function loadWorldWithStubs(){
     setNearShadows(v){this.nearShadows=v;}
     setFade(v){this.fade=v;this.fadeUniform.value=v;}
     generate(){this.loaded=true;}
+    *generateSteps(){yield;yield;this.generate();}
     disposeInstances(){this.disposed=true;}
   }
   return vm.runInNewContext(fakeSource,{
@@ -165,3 +166,10 @@ test('World transitions survive movement and can reverse a retirement',()=>{
   world.update({position:{x:64,y:20,z:0}});
   assert.equal(world.getChunk(2,0).loaded,true,'terrain under player ready after crossing chunk border');
 });
+
+ test('partially built chunks are cancelled safely on world change',()=>{
+  const World=loadWorldWithStubs();const world=new World();world.asyncLoading=false;world.generate(false,{x:0,y:20,z:0});
+  const chunk=world.getChunk(1,1);chunk.loaded=false;
+  assert.equal(world.advanceChunk(chunk,0),false);assert.equal(chunk.visible,false);assert.equal(world.generationJobs.size,1);
+  world.generate(false,{x:128,y:20,z:128});assert.equal(world.generationJobs.size,0);assert.ok(chunk.disposed);assert.equal(world.getChunk(4,4).loaded,true);
+ });
