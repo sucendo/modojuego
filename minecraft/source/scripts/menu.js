@@ -18,6 +18,7 @@ export function setupMenu(player, saves) {
   modeSelect.addEventListener('change',()=>{ starterSelect.disabled=modeSelect.value==='creative'; });
   starterSelect.disabled=true;
 
+  const run=(name,...args)=>saves.run(name,...args);
   function action(label, callback, isDanger = false) {
     const button = document.createElement('button');
     button.textContent = t(label);
@@ -30,7 +31,7 @@ export function setupMenu(player, saves) {
     list.replaceChildren();
     const items = saves.listWorlds();
     const usage=saves.storageUsage();
-    document.getElementById('world-storage-usage').textContent=usage===null?t('storageUnavailable'):`${t('worldStorageUsage')}: ${(usage/1048576).toFixed(2)} MiB · ${items.length}/50`;
+    document.getElementById('world-storage-usage').textContent=usage===null?t('storageUnavailable'):`IndexedDB · ${t('worldStorageUsage')}: ${(usage/1048576).toFixed(2)} MiB · ${items.length}/50`;
     for (const world of items) {
       const row = document.createElement('article');
       row.className = `world-row${world.active ? ' active' : ''}`;
@@ -46,16 +47,16 @@ export function setupMenu(player, saves) {
         const badge = document.createElement('span');
         badge.className = 'current-badge'; badge.textContent = t('activeWorld'); actions.append(badge);
       } else {
-        actions.append(action('openWorld', () => saves.switchWorld(world.id)));
+        actions.append(action('openWorld', () => run('switchWorld',world.id)));
       }
       actions.append(action('renameWorld',() => {
         const name = window.prompt(t('renamePrompt'),world.name);
-        if (name !== null && name.trim()) saves.renameWorld(world.id,name);
+        if (name !== null && name.trim()) run('renameWorld',world.id,name);
       }));
-      actions.append(action('duplicateWorld',() => saves.duplicateWorld(world.id)));
-      actions.append(action('export',()=>saves.exportFile(world.id)));
+      actions.append(action('duplicateWorld',() => run('duplicateWorld',world.id)));
+      actions.append(action('export',()=>run('exportFile',world.id)));
       if (items.length > 1) actions.append(action('deleteWorld',() => {
-        if (window.confirm(t('confirmDeleteWorld').replace('{name}',world.name))) saves.deleteWorld(world.id);
+        if (window.confirm(t('confirmDeleteWorld').replace('{name}',world.name))) run('deleteWorld',world.id);
       },true));
       row.append(details,actions); list.append(row);
     }
@@ -75,7 +76,7 @@ export function setupMenu(player, saves) {
   const result=document.getElementById('create-world-result');
   let creating=false;
   createButton.addEventListener('click',()=>{
-    if(creating)return;
+    if(creating||saves.busy)return;
     const seed=Number(seedInput.value);
     if(seedInput.value.trim()===''||!Number.isInteger(seed)||seed<0||seed>10000){
       saves.showStatus('invalidSeed',true);result.textContent=t('invalidSeed');result.dataset.error='true';return;
@@ -83,9 +84,9 @@ export function setupMenu(player, saves) {
     creating=true;createButton.disabled=true;result.dataset.error='false';result.textContent=t('worldCreating');
     const args=[nameInput.value.trim()||t('worldDefault'),seed,typeSelect.value,modeSelect.value,starterSelect.checked];
     // Yield one paint to show progress before generating the new world.
-    setTimeout(()=>{
+    setTimeout(async()=>{
       try{
-        const ok=saves.createWorld(...args);
+        const ok=await run('createWorld',...args);
         result.textContent=t(saves.lastStatusKey||(ok?'worldCreated':'worldCreateError'));
         result.dataset.error=String(!ok||saves.lastStatusError);
         if(ok){
@@ -105,22 +106,22 @@ export function setupMenu(player, saves) {
   document.addEventListener('webkitfullscreenchange',reflectFullscreen);
   reflectFullscreen();
 
-  const start = () => { player.debugCamera = false; player.controls.lock(); };
+  const start = () => { if(saves.busy||creating||!saves.index)return;player.debugCamera = false; player.controls.lock(); };
   document.getElementById('start-game').addEventListener('click',start);
-  document.getElementById('save-game').addEventListener('click',() => saves.saveLocal());
-  document.getElementById('load-game').addEventListener('click',() => saves.loadLocal());
-  document.getElementById('export-game').addEventListener('click',() => saves.exportFile());
+  document.getElementById('save-game').addEventListener('click',() => run('saveLocal'));
+  document.getElementById('load-game').addEventListener('click',() => run('loadLocal'));
+  document.getElementById('export-game').addEventListener('click',() => run('exportFile'));
   const input = document.getElementById('save-file-input');
   document.getElementById('import-game').addEventListener('click',() => input.click());
   input.addEventListener('change',async () => {
     const file = input.files?.[0]; input.value = '';
-    await saves.importFile(file);
+    await run('importFile',file);
   });
   document.addEventListener('keydown',event => {
     if (event.code === 'F1' || event.code === 'F2') {
       event.preventDefault();
       if (event.repeat) return;
-      if (event.code === 'F1') saves.saveLocal(); else saves.loadLocal();
+      if (event.code === 'F1') run('saveLocal'); else run('loadLocal');
       return;
     }
     if (!player.controls.isLocked && !player.inventoryVisible && event.code === 'Enter' &&

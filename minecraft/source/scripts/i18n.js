@@ -84,7 +84,7 @@ const MESSAGES = {
     createWorld: 'Crear mundo', worldNamePlaceholder: 'Nombre del nuevo mundo',
     worldCreated: 'Nuevo mundo creado.', worldLoaded: 'Mundo cargado.', worldDuplicated: 'Mundo duplicado.',
     worldDeleted: 'Mundo eliminado.', invalidSeed: 'La semilla debe ser un entero entre 0 y 10000.',
-    autosaveNote: 'Autoguardado cada 45 segundos y al salir. Cada mundo tiene su propia partida.',
+    autosaveNote: 'Autoguardado cada 15 segundos y al salir. Cada mundo tiene su propia partida.',
     autosaveError: 'El autoguardado ha fallado. Exporta una copia de tu mundo.',
     inventoryCrafting: 'Inventario y fabricación (E)', backToMenu: 'Volver al menú',
     gameMode: 'Modo de juego', creativeMode: 'Creativo (ilimitado)', survivalMode: 'Recolección (limitado)',

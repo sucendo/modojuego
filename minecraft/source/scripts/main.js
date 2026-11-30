@@ -7,7 +7,8 @@ import { Player } from './player.js';
 import { Physics } from './physics.js';
 import { setupUI } from './ui.js';
 import { ModelLoader } from './modelLoader.js';
-import { SaveManager } from './saveManager.js';
+import { IndexedSaveManager } from './saveManager.js';
+import { IndexedWorldStore } from './indexedWorldStore.js';
 import { setupMenu } from './menu.js';
 import { setupInventoryUI } from './inventoryUI.js';
 import { TorchLighting } from './torchLighting.js';
@@ -172,7 +173,7 @@ window.addEventListener('resize', () => {
 });
 
 const settingsPanel = setupUI(world, player, physics, scene);
-const saves = new SaveManager(world, player, physics, scene, () => {
+const saves = new IndexedSaveManager(world, player, physics, scene, () => {
   underwaterVision.restore();
   animals.reset();
   settingsPanel.refresh();
@@ -181,7 +182,7 @@ const saves = new SaveManager(world, player, physics, scene, () => {
   const weather=atmosphere.update(saves.dayNight,player.position,0,false,performance.now());
   lighting.update(saves.dayNight,player.position,world.type,performance.now(),true,weather);
   fogAtmosphere.update(weather,player.position,0,true,atmosphere.precipitation.underRoof);
-});
+},new IndexedWorldStore());
 settingsPanel.onChange(() => saves.markDirty());
 setupMenu(player, saves);
 setupInventoryUI(player, saves);
@@ -200,10 +201,13 @@ player.onSleep=()=>{
   return slept;
 };
 player.onFeedback = (key, error) => saves.showStatus(key,error);
-if(!saves.initialize()) world.generate(false,player.position);
+let worldMapUI=null;
+async function startGame(){
+const initialized=await saves.run('initialize');
+if(!initialized) world.generate(false,player.position);
 setupPlaytimeUI(saves,player);
 setupWorldProgressUI(saves,player);
-const worldMapUI=setupWorldMapUI(saves,player,world);
+worldMapUI=setupWorldMapUI(saves,player,world);
 atmosphere.lastUpdate=-Infinity;
 const initialWeather=atmosphere.update(saves.dayNight,player.position,0,false,performance.now());
 lighting.update(saves.dayNight,player.position,world.type,performance.now(),true,initialWeather);
@@ -220,6 +224,9 @@ document.addEventListener('visibilitychange',()=>{
   else if (player.controls.isLocked) saves.playtime.start();
 });
 // Save only the active world. Movement and look direction are included.
-setInterval(() => saves.autosave(), 45000);
-window.addEventListener('pagehide',() => { saves.playtime.endSession(); saves.autosave(); });
-animate();
+setInterval(() => {void saves.run('autosave');}, 15000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)void saves.run('autosave');});
+window.addEventListener('pagehide',() => { saves.playtime.endSession(); void saves.run('autosave'); });
+previousTime=performance.now();animate();
+}
+void startGame();

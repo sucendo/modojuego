@@ -346,7 +346,7 @@ export class SaveManager {
   // from the world ceiling. Legacy worlds keep their saved spawn unchanged.
   positionFreshSpawn(snapshot = null) {
     const world = this.world;
-    if(![TERRAIN_V10,TERRAIN_V11,TERRAIN_V112].includes(world.terrainVersion) || typeof world.getBlockId!=='function')return;
+    if(![TERRAIN_V10,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112].includes(world.terrainVersion) || typeof world.getBlockId!=='function')return;
     let surface=-1;
     for(let y=world.chunkSize.height-2;y>=0;y--){
       if(SPAWN_GROUND_IDS.has(world.getBlockId(32,y,32))){surface=y;break;}
@@ -997,6 +997,394 @@ export class SaveManager {
     } catch (error) {
       console.error('Cannot import:',error);
       this.showStatus(error.messageKey || 'importError',true);
+      return false;
+    }
+  }
+}
+
+// Browser storage manager: persistent writes are awaited; existing legacy API remains available for compatibility tests.
+export class IndexedSaveManager extends SaveManager {
+  constructor(world,player,physics,scene,onRestored,store){super(world,player,physics,scene,onRestored);this.store=store;this.sizes=new Map();this.changeSerial=0;this.busy=false;}
+  markDirty(){super.markDirty();this.changeSerial=(this.changeSerial||0)+1;}
+  storageUsage(){return this.index?[...this.sizes.values()].reduce((a,b)=>a+b,0):null;}
+  async run(operation,...args){
+    if(this.busy)return false;
+    this.busy=true;
+    try{return await this[operation](...args);}catch(error){console.error(error);this.showStatus(storageErrorKey(error),true);return false;}finally{this.busy=false;}
+  }
+  async prepareStoredSlot(id,raw) {
+    const original=this.decode(raw);
+    try {
+      const upgraded=this.upgradeSnapshot(raw,original);
+      if(!upgraded)return original;
+      const serialized=JSON.stringify(upgraded);await this.store.setItem(this.slotKey(id),serialized);this.sizes.set(id,serialized.length*2);
+      return this.decode(upgraded);
+    }catch(error){
+      console.warn('Automatic world migration unavailable; original world retained',error);
+      return original;
+    }
+  }
+
+  async writeIndex(index) {
+    await this.store.setItem(INDEX_KEY, JSON.stringify(index));
+    this.index = index;
+    this.notifyWorlds();
+  }
+
+  async addSlot(name, snapshot, makeActive = true) {
+    if(this.index.worlds.length>=50)throw new SaveFileError('worldLimit');
+    const id = newId();
+    const metadata = { id, name: worldName(name, t('worldDefault')), createdAt: new Date().toISOString(),
+      savedAt: snapshot.savedAt || new Date().toISOString(), seed: snapshot.world.params.seed, type: normalizeWorldType(snapshot.world.type), terrainVersion: snapshot.world.terrainVersion || 1 };
+    const next = { version: 2, activeId: makeActive ? id : this.index.activeId,
+      worlds: [...this.index.worlds, metadata] };
+    await this.store.commit([[this.slotKey(id),JSON.stringify(snapshot)],[INDEX_KEY,JSON.stringify(next)]]);
+    this.index=next;this.sizes.set(id,JSON.stringify(snapshot).length*2);this.notifyWorlds();
+    return metadata;
+  }
+
+  async initialize() {
+    if (this.index) return true;
+    try {
+      await this.store.open();
+      await this.store.migrateLegacy(raw=>this.decode(raw),raw=>{const index=JSON.parse(raw);if(!isObject(index)||index.version!==2||!Array.isArray(index.worlds)||!index.worlds.length||index.worlds.length>50||!index.worlds.some(w=>w.id===index.activeId)||index.worlds.some(w=>!isObject(w)||!/^w[a-z\d]{5,40}$/.test(w.id)||typeof w.name!=='string')||new Set(index.worlds.map(w=>w.id)).size!==index.worlds.length)invalidFile();return index;});
+      const stored = await this.store.getItem(INDEX_KEY);
+      if (stored !== null) {
+        const index = JSON.parse(stored);
+        if (!isObject(index) || index.version !== 2 || !Array.isArray(index.worlds) ||
+            !index.worlds.length || index.worlds.length > 50 ||
+            !index.worlds.some(w => w.id === index.activeId) ||
+            index.worlds.some(w => !isObject(w) || !/^w[a-z\d]{5,40}$/.test(w.id) || typeof w.name !== 'string')) invalidFile();
+        const saved = await this.store.getItem(this.slotKey(index.activeId));
+        if (saved === null || saved.length > MAX_FILE_BYTES) invalidFile();
+        const normalized = await this.prepareStoredSlot(index.activeId,JSON.parse(saved));
+        this.index = index;
+        this.sizes=await this.store.sizes(index.worlds.map(w=>w.id));
+        this.apply(normalized);
+        if(normalized.world.terrainVersion===TERRAIN_HYBRID_V112)
+          await this.updateTerrainMetadata(index.activeId,TERRAIN_HYBRID_V112);
+        this.notifyWorlds();
+        return true;
+      }
+      this.index = { version: 2, activeId: null, worlds: [] };
+      let restoredSnapshot = null;
+      const old = await this.store.getItem(PREVIOUS_KEY);
+      if (old !== null) {
+        if (old.length > MAX_FILE_BYTES) throw new SaveFileError('fileTooLarge');
+        const raw = JSON.parse(old);
+        const normalized = this.decode(raw);
+        restoredSnapshot = this.upgradeSnapshot(raw,normalized) || clone(raw);
+        this.apply(this.decode(restoredSnapshot));
+      } else {
+        const params = await this.store.getItem(OLD_PARAMS_KEY);
+        const blocks = await this.store.getItem(OLD_DATA_KEY);
+        if (params !== null && blocks !== null) {
+          this.apply(this.decodeLegacy(params,blocks));
+          const legacySnapshot=this.createSnapshot();
+          restoredSnapshot=this.upgradeSnapshot(legacySnapshot,this.decode(legacySnapshot)) || legacySnapshot;
+          this.apply(this.decode(restoredSnapshot));
+        }
+      }
+      if(!restoredSnapshot){
+        this.world.terrainVersion=TERRAIN_HYBRID_V112;
+        this.world.hybrid={sourceVersion:TERRAIN_V112,
+          protectedChunks:['1,1'],blendBlocks:HYBRID_BLEND_BLOCKS,hydrographyVersion:3};
+        this.world.hybridProtectedSet=new Set(['1,1']);
+        this.world.hybridV1Set=new Set();
+        this.world.hybridV2Set=new Set();
+        this.world.hybridLegacySet=new Set();
+        this.world.chunkSize.height=V10_HEIGHT;
+        this.player.position.fromArray([32,72,32]);
+        this.player.respawnPoint=[32,72,32];
+      }
+      const snapshot = restoredSnapshot || this.createSnapshot();
+      if (!restoredSnapshot) {
+        snapshot.player.inventory = createStartingInventory('creative');
+        snapshot.world.landmarksEnabled = true;
+        this.world.landmarksEnabled = true;
+        this.world.generate(false,this.player.position);
+        this.positionFreshSpawn(snapshot);
+      }
+      await this.addSlot(t('worldDefault'),snapshot);
+      this.rememberPose();
+      return true;
+    } catch (error) {
+      console.error('Cannot initialize worlds:',error);
+      this.index = null; // Never overwrite unreadable legacy/index data.
+      this.showStatus(storageErrorKey(error),true);
+      return false;
+    }
+  }
+
+  async saveLocal(showMessage = true) {
+    if (!this.index && !await this.initialize()) return false;
+    try {
+      const snapshot = this.createSnapshot();
+      const current = this.currentWorld();
+      const serialized=JSON.stringify(snapshot);
+      const updated = { ...this.index, worlds: this.index.worlds.map(w => w.id === current.id
+        ? { ...w, savedAt: snapshot.savedAt, seed: snapshot.world.params.seed, type: normalizeWorldType(snapshot.world.type), terrainVersion: snapshot.world.terrainVersion || 1 } : w) };
+      const change=this.changeSerial,pose=[...snapshot.player.position,...snapshot.player.quaternion];
+      await this.store.commit([[this.slotKey(current.id),serialized],[INDEX_KEY,JSON.stringify(updated)]]);
+      this.index=updated;this.sizes.set(current.id,serialized.length*2);this.notifyWorlds();
+      this.dirty=this.changeSerial!==change;
+      this.lastSavedPlaytimeMs = snapshot.playtime.totalMs;
+      this.lastPose=pose;
+      this.lastSaveError=null;
+      if (showMessage) this.showStatus('saved');
+      return true;
+    } catch (error) {
+      console.error('Cannot save locally:',error);
+      this.lastSaveError=storageErrorKey(error);
+      if (showMessage) this.showStatus(this.lastSaveError,true);
+      return false;
+    }
+  }
+
+  async updateTerrainMetadata(id,version) {
+    if(!this.index)return;
+    const next={...this.index,worlds:this.index.worlds.map(w=>w.id===id?{...w,terrainVersion:version}:w)};
+    try{await this.writeIndex(next);}catch(error){console.warn('World listing update postponed',error);}
+  }
+
+  async autosave() {
+    if (!this.index) return;
+    if (this.dirty || this.poseChanged() || this.playtime.total() - this.lastSavedPlaytimeMs >= 1000) {
+      if (!await this.saveLocal(false)) this.showStatus(this.lastSaveError||'autosaveError',true);
+    }
+  }
+
+  async loadLocal() {
+    if (!this.index && !await this.initialize()) return false;
+    try {
+      const json = await this.store.getItem(this.slotKey(this.index.activeId));
+      if (json === null) throw new SaveFileError('noSave');
+      if (json.length > MAX_FILE_BYTES) throw new SaveFileError('fileTooLarge');
+      if (!window.confirm(t('confirmLoad'))) return false;
+      const normalized = await this.prepareStoredSlot(this.index.activeId,JSON.parse(json));
+      this.apply(normalized);
+      await this.updateTerrainMetadata(this.index.activeId,normalized.world.terrainVersion);
+      this.showStatus('loaded');
+      return true;
+    } catch (error) {
+      console.error('Cannot load:',error);
+      this.showStatus(storageErrorKey(error,'invalidFile'),true);
+      return false;
+    }
+  }
+
+  async switchWorld(id) {
+    if (!this.index || id === this.index.activeId) return false;
+    const target = this.index.worlds.find(w => w.id === id);
+    if (!target) return false;
+    try {
+      const json = await this.store.getItem(this.slotKey(id));
+      if (!json) invalidFile();
+      if (!await this.saveLocal(false)) { this.showStatus(this.lastSaveError||'saveError',true); return false; }
+      const normalized = await this.prepareStoredSlot(id,JSON.parse(json));
+      const previous=this.index.activeId;
+      try{this.apply(normalized);await this.writeIndex({...this.index,activeId:id});}
+      catch(error){const old=await this.store.getItem(this.slotKey(previous));if(old)this.apply(this.decode(JSON.parse(old)));throw error;}
+      await this.updateTerrainMetadata(id,normalized.world.terrainVersion);
+      this.notifyWorlds();
+      this.showStatus('worldLoaded');
+      return true;
+    } catch (error) {
+      console.error('Cannot switch world:',error);
+      this.showStatus(storageErrorKey(error,'invalidFile'),true);
+      return false;
+    }
+  }
+
+  async createWorld(name, seed, type = 'classic', mode = 'creative', starterKit = true) {
+    if (!this.index && !await this.initialize()) return false;
+    if(this.index.worlds.length>=50){this.showStatus('worldLimit',true);return false;}
+    if (!['creative','survival'].includes(mode)) { this.showStatus('invalidFile',true); return false; }
+    if (!WORLD_TYPES.includes(type)) { this.showStatus('invalidWorldType',true); return false; }
+    if (!Number.isInteger(seed) || seed < 0 || seed > 10000) { this.showStatus('invalidSeed',true); return false; }
+    if (!await this.saveLocal(false)) { this.showStatus(this.lastSaveError||'saveError',true); return false; }
+    try {
+      const snapshot = this.createSnapshot();
+      snapshot.world.params = clone(this.defaultParams);
+      snapshot.world.params.seed = seed;
+      snapshot.world.type = type;
+      snapshot.world.terrainVersion = TERRAIN_HYBRID_V112;
+      snapshot.world.hybrid={sourceVersion:TERRAIN_V112,
+        protectedChunks:['1,1'],blendBlocks:HYBRID_BLEND_BLOCKS,hydrographyVersion:3};
+      applyWorldPreset(snapshot.world.params,type);
+      snapshot.settings.weatherEnabled = true;
+      snapshot.world.blocks = {};
+      snapshot.world.legacyIceEdits = [];
+      snapshot.world.hydrology = {version:2,cells:[]};
+      snapshot.world.stations = {};
+      snapshot.world.removedAnimals = [];
+      snapshot.world.landmarksEnabled = true;
+      snapshot.player.position = [32,72,32];
+      snapshot.player.respawnPoint = [32,72,32];
+      snapshot.player.quaternion = [0,0,0,1];
+      snapshot.player.activeBlockId = 0;
+      snapshot.player.mineMode = true;
+      snapshot.player.equippedToolId=mode==='survival'&&starterKit?'wood_pickaxe':'basic_pickaxe';
+      snapshot.player.rightObjectId=21;
+      snapshot.player.inventory = createStartingInventory(mode,starterKit);
+      snapshot.playtime = emptyPlaytime(); // Each newly created world starts at zero.
+      snapshot.dayNight = freshDayNight();
+      snapshot.progress = freshProgress();
+      snapshot.exploration = freshExploration();
+      snapshot.achievements = freshAchievements();
+      snapshot.savedAt = new Date().toISOString();
+      // Validate before touching the persistent index; addSlot rolls back its own failed index write.
+      const normalized=this.decode(snapshot);
+      const previous=this.index.activeId;
+      const created=await this.addSlot(name,snapshot,false);
+      try{this.apply(normalized);this.positionFreshSpawn();await this.writeIndex({...this.index,activeId:created.id});}
+      catch(error){const old=await this.store.getItem(this.slotKey(previous));if(old)this.apply(this.decode(JSON.parse(old)));throw error;}
+      if(!await this.saveLocal(false)){this.showStatus('worldCreatedSaveWarning',true);return true;}
+      this.showStatus('worldCreated');
+      return true;
+    } catch (error) {
+      console.error('Cannot create world:',error);
+      this.showStatus(storageErrorKey(error,'worldCreateError'),true);
+      return false;
+    }
+  }
+
+  async enableMixedGeneration() {
+    if(!this.index || this.world.terrainVersion!==1)return false;
+    if(!await this.saveLocal(false)) {this.showStatus(this.lastSaveError||'saveError',true);return false;}
+    const current=this.currentWorld();
+    const savedBefore=await this.store.getItem(this.slotKey(current.id));
+    try {
+      const old=this.createSnapshot();
+      const legacyChunks=collectProtectedChunks({
+        explored:this.exploration.data.explored,
+        blocks:old.world.blocks,stations:old.world.stations,
+        markers:this.exploration.data.markers,
+        player:old.player.position,spawn:old.player.respawnPoint,
+        visible:[...this.world.chunkIndex.keys()]
+      });
+      old.version=SAVE_VERSION;
+      old.world.terrainVersion=TERRAIN_HYBRID;
+      old.world.hybrid={legacyChunks,blendBlocks:HYBRID_BLEND_BLOCKS};
+      const valid=this.decode(old);
+      // Persist the frozen protection list before exposing the new terrain.
+      await this.store.setItem(this.slotKey(current.id),JSON.stringify(old));
+      this.apply(valid);
+      try {await this.writeIndex({...this.index,worlds:this.index.worlds.map(w=>w.id===current.id?
+        {...w,terrainVersion:TERRAIN_HYBRID,savedAt:old.savedAt}:w)});}catch(error){console.warn('Hybrid metadata update failed',error);}
+      this.showStatus('hybridEnabled');
+      return true;
+    } catch(error) {
+      // If the conversion was rejected, retain the original local save.
+      if(this.world.terrainVersion===1 && savedBefore!==null){
+        try{await this.store.setItem(this.slotKey(current.id),savedBefore);}catch{}
+      }
+      console.error('Cannot enable mixed terrain',error);
+      this.showStatus(this.lastSaveError||'saveError',true);
+      return false;
+    }
+  }
+
+  async renameWorld(id,name) {
+    if (!this.index || !this.index.worlds.some(w => w.id === id)) return false;
+    try {
+      await this.writeIndex({ ...this.index, worlds: this.index.worlds.map(w => w.id === id
+        ? { ...w, name: worldName(name,w.name) } : w) });
+      return true;
+    } catch { this.showStatus(this.lastSaveError||'saveError',true); return false; }
+  }
+
+  async duplicateWorld(id) {
+    if (!this.index || !this.index.worlds.some(w => w.id === id)) return false;
+    if (id === this.index.activeId && !await this.saveLocal(false)) { this.showStatus(this.lastSaveError||'saveError',true); return false; }
+    try {
+      const source = this.index.worlds.find(w => w.id === id);
+      const snapshot = JSON.parse(await this.store.getItem(this.slotKey(id)));
+      this.decode(snapshot);
+      const copy = clone(snapshot);
+      copy.savedAt = new Date().toISOString();
+      copy.playtime = emptyPlaytime(); // Duplicate the construction, not the other world's time log.
+      copy.dayNight = freshDayNight();
+      copy.progress = freshProgress();
+      copy.exploration = freshExploration();
+      copy.achievements = freshAchievements();
+      await this.addSlot(`${source.name} (${t('copy')})`,copy,false);
+      this.showStatus('worldDuplicated');
+      return true;
+    } catch (error) { console.error(error); this.showStatus(this.lastSaveError||'saveError',true); return false; }
+  }
+
+  async deleteWorld(id) {
+    if (!this.index || this.index.worlds.length < 2 || !this.index.worlds.some(w => w.id === id)) return false;
+    try {
+      const nextActive = this.index.activeId === id
+        ? this.index.worlds.find(w => w.id !== id).id : this.index.activeId;
+      const normalized = nextActive !== this.index.activeId
+        ? await this.prepareStoredSlot(nextActive,JSON.parse(await this.store.getItem(this.slotKey(nextActive)))) : null;
+      const next={...this.index,activeId:nextActive,worlds:this.index.worlds.filter(w=>w.id!==id)};
+      await this.store.commit([[INDEX_KEY,JSON.stringify(next)]],[this.slotKey(id)]);
+      this.index=next;this.sizes.delete(id);
+      if (normalized) this.apply(normalized);
+      this.notifyWorlds();
+      this.showStatus('worldDeleted');
+      return true;
+    } catch (error) { console.error(error); this.showStatus(this.lastSaveError||'saveError',true); return false; }
+  }
+
+  async exportFile(id=this.index?.activeId) {
+    try {
+      const metadata=this.index?.worlds.find(w=>w.id===id);
+      const snapshot=id&&id!==this.index?.activeId?JSON.parse(await this.store.getItem(this.slotKey(id))):this.createSnapshot();
+      if(!snapshot)throw new SaveFileError('noSave');
+      snapshot.name = metadata?.name || this.currentWorld()?.name || t('worldDefault');
+      const blob = new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json;charset=utf-8'});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const cleanName = snapshot.name.replace(/[^a-z0-9-_áéíóúüñ ]/gi,'').trim().replace(/\s+/g,'-') || 'world';
+      link.download = `${cleanName}-${new Date().toISOString().slice(0,10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url),1500);
+      this.showStatus('exported');
+    } catch (error) { console.error(error); this.showStatus('exportError',true); }
+  }
+
+  async importFile(file) {
+    if (!file) return false;
+    if (file.size > MAX_FILE_BYTES) { this.showStatus('fileTooLarge',true); return false; }
+    try {
+      const raw = JSON.parse(await file.text());
+      const normalized = this.decode(raw);
+      if (!this.index && !await this.initialize()) return false;
+      if (!await this.saveLocal(false)) { this.showStatus(this.lastSaveError||'saveError',true); return false; }
+      const name = worldName(raw.name, file.name?.replace(/\.json$/i,'') || t('worldDefault'));
+      const snapshot = this.upgradeSnapshot(raw,normalized) || clone(raw);
+      // Canonicalize old saves to the new schema (inventory + newly supported block types).
+      snapshot.format = SAVE_FORMAT;
+      snapshot.version = SAVE_VERSION;
+      snapshot.world.type = normalized.world.type;
+      const prepared=this.decode(snapshot);
+      snapshot.world.terrainVersion = prepared.world.terrainVersion;
+      if(prepared.world.hybrid)snapshot.world.hybrid=prepared.world.hybrid;
+      else delete snapshot.world.hybrid;
+      if (normalized.player) snapshot.player.inventory = normalized.player.inventory;
+      snapshot.playtime = normalized.playtime;
+      snapshot.dayNight = normalized.dayNight;
+      snapshot.progress = normalized.progress;
+      snapshot.exploration = normalized.exploration;
+      snapshot.achievements = normalized.achievements;
+      snapshot.world.landmarksEnabled = normalized.world.landmarksEnabled;
+      const previous=this.index.activeId;
+      const created=await this.addSlot(name,snapshot,false);
+      try{this.apply(prepared);await this.writeIndex({...this.index,activeId:created.id});}
+      catch(error){const old=await this.store.getItem(this.slotKey(previous));if(old)this.apply(this.decode(JSON.parse(old)));throw error;}
+      this.showStatus('imported');
+      return true;
+    } catch (error) {
+      console.error('Cannot import:',error);
+      this.showStatus(storageErrorKey(error,'importError'),true);
       return false;
     }
   }
