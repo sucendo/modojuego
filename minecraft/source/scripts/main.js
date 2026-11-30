@@ -204,7 +204,12 @@ player.onFeedback = (key, error) => saves.showStatus(key,error);
 let worldMapUI=null;
 async function startGame(){
 const initialized=await saves.run('initialize');
-if(!initialized) world.generate(false,player.position);
+// A failed restore must not regenerate a half-applied saved world or start
+// autosave on an invalid index. Keep the menu available for retry/export.
+if(!initialized){
+  console.error('World initialization failed; original stored data retained.');
+  return;
+}
 setupPlaytimeUI(saves,player);
 setupWorldProgressUI(saves,player);
 worldMapUI=setupWorldMapUI(saves,player,world);

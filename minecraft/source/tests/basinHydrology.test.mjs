@@ -400,3 +400,27 @@ test('water spreading onto originally dry land never creates a new ocean outlet'
  const b=f.world.hydrology.basins;b.edit(4,1,1);
  assert.ok(b.columns.has('4,1'));assert.ok(b.columns.get('4,1').nodes.every(c=>!Number.isFinite(c.oceanHead)));
 });
+
+// Regression for an upgraded legacy world with saved finite basins crossing
+// into a protected pre-hydrology chunk, where both water arrays start null.
+function legacyBasinFixture(){
+ const f=worldFixture();f.chunk.waterColumns=null;f.chunk.naturalWaterColumns=null;f.chunk.hydrologyGround=null;f.chunk.naturalWaterGround=null;
+ // A flat floor, with the reproduced column at local index 584 (8,18).
+ f.world.getBlockId=(x,y,z)=>y===0?3:0;f.chunk.getBlockId=f.world.getBlockId;
+ return f;
+}
+test('restore finite water into a loaded protected legacy chunk with null water arrays',()=>{
+ const f=legacyBasinFixture(),e=f.world.hydrology,b=e.basins;
+ const saved={version:2,cells:[],basins:{focus:[8,18],columns:[[8,18,[[.5,1.49,'river']]]],displaced:[]}};
+ e.restore(saved);const before=b.total();assert.doesNotThrow(()=>e.reconcileChunk(f.chunk));
+ assert.equal(f.chunk.waterColumns.length,1024);assert.equal(f.chunk.waterColumns[584].depth,1.49);assert.equal(f.chunk.naturalWaterColumns[584],null);
+ assert.equal(b.total(),before);assert.equal(b.balanceError(),0);assert.equal(f.chunk.hydrologyGround,null);
+ assert.equal(b.snapshot().columns.length,1);assert.deepEqual(b.snapshot().columns[0],[8,18,[[.5,1.49,'river']]]);
+ b.flushMeshes();
+});
+test('parked distant finite basin also restores into legacy chunk without losing volume or creating springs',()=>{
+ const f=legacyBasinFixture(),b=f.world.hydrology.basins;
+ const columns=[[8,18,[[.5,1.49,'river']]],...Array.from({length:2050},(_,i)=>[1000+i,1000,[[.5,.01,'river']]])];
+ b.restore({focus:[1000,1000],columns,displaced:[]});const before=b.total();
+ assert.doesNotThrow(()=>b.reconcileChunk(f.chunk));assert.ok(b.restored.has('8,18'));assert.equal(f.chunk.waterColumns[584].depth,1.49);assert.equal(f.chunk.naturalWaterColumns[584],null);assert.equal(b.total(),before);assert.equal(b.snapshot().columns.length,columns.length);
+});

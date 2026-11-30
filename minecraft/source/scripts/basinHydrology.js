@@ -207,6 +207,16 @@ export class BasinHydrology {
     }
     return this.environmentIndex.get(id)||[];
   }
+  // Frozen pre-hydrology terrain has no procedural water array. A restored
+  // finite basin still needs a writable surface buffer, without inventing
+  // natural springs, changing its generator or touching solid voxels.
+  ensureColumnStorage(chunk){
+    if(!chunk.waterColumns){
+      const count=this.world.chunkSize.width**2;
+      chunk.waterColumns=new Array(count).fill(null);
+      if(!chunk.naturalWaterColumns)chunk.naturalWaterColumns=new Array(count).fill(null);
+    }
+  }
   seedColumn(x,z){
     const id=ck(x,z);if(this.columns.has(id))return this.columns.get(id);
     const chunk=this.chunkAt(x,z);if(!chunk||this.columns.size>=BASIN_COLUMNS)return null;
@@ -214,6 +224,7 @@ export class BasinHydrology {
     const prior=this.restored.get(id);
     const savedNodes=this.savedNodes-(prior?.length||0)+spans.length;
     if((!prior&&this.columns.size+this.restored.size>=BASIN_SAVED_COLUMNS)||savedNodes>BASIN_SAVED_NODES)return null;
+    this.ensureColumnStorage(chunk);
     const width=this.world.chunkSize.width,ix=x-chunk.position.x,iz=z-chunk.position.z,index=iz*width+ix;
     const wasRestored=this.restored.has(id),saved=this.restored.get(id);
     if(!chunk.naturalWaterColumns&&chunk.waterColumns)chunk.naturalWaterColumns=chunk.waterColumns.map(c=>c?{...c}:null);
@@ -419,7 +430,7 @@ export class BasinHydrology {
     for(const id of this.flowDirty){
       const column=this.columns.get(id);if(!column||this.chunkAt(column.x,column.z)!==column.chunk)continue;
       if(!this.dirty.has(id)){
-        const outdoor=column.nodes.find(c=>c.outdoor),cell=column.chunk.waterColumns[column.index];
+        const outdoor=column.nodes.find(c=>c.outdoor),cell=column.chunk.waterColumns?.[column.index];
         if(outdoor&&cell?.finite&&Math.abs(cell.bed-outdoor.bottom)<.001){cell.flowX=outdoor.flowX||0;cell.flowZ=outdoor.flowZ||0;}
         for(const c of column.nodes)c.renderedFlow=waterFlowVector(c);
       }
@@ -434,6 +445,7 @@ export class BasinHydrology {
   writeColumn(id,column,refresh=this.meshQueue){
     const env=this.engine.environment;let caveChanged=false;
     const {chunk,index,x,z}=column;
+    this.ensureColumnStorage(chunk);
     // Delete only this column's old spans, never scan the whole water map.
     const oldCavities=env.columns.get(id)?.cavities||[];
     for(const c of oldCavities)env.water.delete(nk(c));
