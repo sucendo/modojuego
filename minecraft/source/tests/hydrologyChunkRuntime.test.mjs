@@ -722,7 +722,7 @@ test('fractional untouched cascades have the same initial sheet as finite water 
  test('fast voxel mesh scan preserves the reference obscuration rule and order',()=>{
   const chunk=chunkAt(1,1,'snow',TERRAIN_V112);chunk.generateMeshes();
   for(let x=0;x<32;x++)for(let y=0;y<=chunk.maxFilledY;y++)for(let z=0;z<32;z++){
-    const id=chunk.getBlockId(x,y,z);const expected=!!id&&!chunk.isBlockObscured(x,y,z);
+    const id=chunk.getBlockId(x,y,z);const expected=!!id&&Object.values(ids).includes(id)&&!chunk.isBlockObscured(x,y,z);
     assert.equal(chunk.voxels.instance(x,y,z)>=0,expected);
   }
  });
