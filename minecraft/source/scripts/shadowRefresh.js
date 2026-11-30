@@ -3,9 +3,9 @@
 const intervals={high:83,medium:125,low:167};
 export class ShadowRefresh {
   constructor(){this.last=-Infinity;this.signature=null;this.active=false;this.updates=0;}
-  update({now,enabled,revision,light,target,animated=false,quality='high',force=false}){
+  update({now,enabled,revision,light,target,casters=0,animated=false,quality='high',force=false}){
     if(!enabled){this.active=false;return false;}
-    const signature=[revision,light.x,light.y,light.z,target.x,target.y,target.z].join('|');
+    const signature=[revision,casters,light.x,light.y,light.z,target.x,target.y,target.z].join('|');
     const due=force||!this.active||signature!==this.signature||
       (animated&&now-this.last>=(intervals[quality]??intervals.high));
     this.active=true;

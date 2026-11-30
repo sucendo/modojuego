@@ -492,6 +492,8 @@ export class WorldChunk extends THREE.Group {
       side: THREE.DoubleSide,depthWrite:false
     }),baseKind);
 
+    // A single flat transparent sheet does not need separate back/front passes.
+    material.forceSinglePass=true;
     const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(), material);
     waterMesh.rotateX(-Math.PI / 2.0);
     waterMesh.position.set(

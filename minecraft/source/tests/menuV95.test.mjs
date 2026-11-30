@@ -38,6 +38,6 @@ test('hay traducción de las acciones en los tres idiomas',()=>{
 
 test('la atmósfera se inicializa antes de entregarla al panel F3',()=>{
   const atmosphere=main.indexOf('const atmosphere = new Atmosphere(scene,world);');
-  const panel=main.indexOf('const performancePanel=setupPerformanceUI({renderer,world,sun,atmosphere});');
+  const panel=main.indexOf('const performancePanel=setupPerformanceUI({renderer,world,sun,atmosphere,shadowRefresh});');
   assert.ok(atmosphere>=0 && panel>atmosphere);
 });

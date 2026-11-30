@@ -159,7 +159,7 @@ function animate() {
   environmentVisuals.update(dt);
   underwaterVision.update(player.controls.isLocked ? player.camera : orbitCamera);
   if(shadowRefresh.update({now:currentTime,enabled:sun.castShadow,revision:world.shadowRevision,
-    light:sun.position,target:sun.target.position,animated:player.controls.isLocked&&animals.entries.size>0,
+    light:sun.position,target:sun.target.position,casters:animals.entries.size,animated:player.controls.isLocked&&animals.entries.size>0,
     quality:performancePanel.quality,force:sun.shadow.needsUpdate}))renderer.shadowMap.needsUpdate=true;
   renderer.render(scene, player.controls.isLocked ? player.camera : orbitCamera);
   stats.update();
