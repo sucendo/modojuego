@@ -9,7 +9,7 @@ export class WaterImpactVisuals{
   const a=new THREE.BufferAttribute(this.positions,3);a.setUsage(THREE.DynamicDrawUsage);this.geometry.setAttribute('position',a);
   this.geometry.setDrawRange(0,0);
   this.material=new THREE.PointsMaterial({color:0xb6e5f3,size:.075,transparent:true,opacity:.65,depthWrite:false});
-  this.material.onBeforeCompile=shader=>{shader.fragmentShader=shader.fragmentShader.replace('#include <alphatest_fragment>','if(length(gl_PointCoord-vec2(0.5))>0.5)discard;\\n#include <alphatest_fragment>');};
+  this.material.onBeforeCompile=shader=>{shader.fragmentShader=shader.fragmentShader.replace('#include <alphatest_fragment>','if(length(gl_PointCoord-vec2(0.5))>0.5)discard;\n#include <alphatest_fragment>');};
   this.material.customProgramCacheKey=()=> 'minecraft-water-impact-1198';
   this.points=new THREE.Points(this.geometry,this.material);this.points.frustumCulled=false;this.points.layers.set(1);scene.add(this.points);
  }

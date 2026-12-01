@@ -36,7 +36,14 @@ export function particlePosition(e,index,time){
   return [e.x,e.high-.5*9.81*t*t,e.z];
  }
  const period=e.drip?Math.max(fallTime+.12,Math.min(5,.12/Math.max(.001,e.rate))):.65+seed*.4;
- const t=(time+seed*period)%period;
+ const clockSeed=e.drip?(()=>{const v=Math.sin(e.x*12.9898+e.z*78.233)*43758.5453;return v-Math.floor(v);})():seed;
+ const t=(time+clockSeed*period)%period;
+ // A few tiny surface-bound highlights suggest foam in wet, powerful impacts.
+ if(!e.drip&&e.wet&&index>=4&&index%2===0){
+  if(t>period*.65)return null;
+  const r=.035+.11*e.strength*(.4+.6*t/period);
+  return [e.x+Math.cos(angle)*r,e.low+.018,e.z+Math.sin(angle)*r];
+ }
  const flight=.16+.18*e.strength;
  const splashTime=e.drip?t-fallTime:t;
  if(splashTime<0||splashTime>flight)return null;
