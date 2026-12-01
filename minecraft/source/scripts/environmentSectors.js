@@ -27,6 +27,7 @@ export class EnvironmentSectors{
    for(const c of column.cavities){
     const id=key(x,z)+','+c.bottom,old=this.caves.get(id),raw=model.water.get(id)||0,wet=raw>=(c.finite?.001:.025);
     for(const fall of c.incomingFalls??[]){
+     if(!loadedChunk(this.world,fall.x,fall.z))continue;
      const fid=id+':'+fall.x+','+fall.z+','+fall.bottom+','+Number(fall.vertical);
      const shape=caveFallShape(c,fall,raw,y=>this.world.getBlockId(x,y,z));if(!shape)continue;
      const prev=this.falls.get(fid);
@@ -61,7 +62,7 @@ export class EnvironmentSectors{
    const chunk=loadedChunk(this.world,old.x,old.z),column=model.columns.get(key(old.x,old.z));
    const target=column?.cavities.find(c=>c.bottom===old.target.bottom&&c.roof===old.target.roof);
    const until=old.until??now+.45;
-   if(chunk===old.chunk&&target&&now<until){
+   if(chunk===old.chunk&&target&&loadedChunk(this.world,old.fall.x,old.fall.z)&&now<until){
     const shape=caveFallShape(target,old.fall,model.water.get(key(old.x,old.z)+','+target.bottom)||0,y=>this.world.getBlockId(old.x,y,old.z));
     if(shape){const entry={...old,shape,drying:true,until};falls.set(id,entry);add(groups,sectorKey(old.x,old.z),entry);this.nextExpiry=Math.min(this.nextExpiry,until+.001);if(!old.drying)dirtyNeighbours(dirty,old.x,old.z);continue;}
    }

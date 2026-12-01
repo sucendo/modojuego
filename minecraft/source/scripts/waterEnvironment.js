@@ -50,12 +50,13 @@ export function waterAtPoint(world,position) {
 // Equal-sized 1x1 cavity columns, separated by their REAL floors and roofs.
 // A full tunnel transmits head from connected higher water without creating
 // extra volume or rendering water through its roof. No compressible springs.
-export function stepCavities(nodes,volumes,dt=CAVITY_STEP,drainScale=1,inPlace=false) {
+export function stepCavities(nodes,volumes,dt=CAVITY_STEP,drainScale=1,inPlace=false,preserveIncoming=false) {
   dt=clamp(Number(dt)||0,0,CAVITY_STEP);
   const delta=new Map(),heads=new Map(),spent=new Map();
   const add=(k,v)=>delta.set(k,(delta.get(k)||0)+v);
   const columns=new Map();
   for(const [k,c] of nodes){
+    if(!preserveIncoming)c.incomingFalls=null;
     const ck=key(c.x,c.z);
     if(!columns.has(ck))columns.set(ck,[]);
     columns.get(ck).push([k,c]);
@@ -298,7 +299,7 @@ export class WaterEnvironment {
       v+=incoming;inflow+=incoming;this.water.set(k,v);
     }
     const before=[...nodes.keys()].reduce((s,k)=>s+(this.water.get(k)||0),0);
-    const result=stepCavities(nodes,this.water,dt,1,true);
+    const result=stepCavities(nodes,this.water,dt,1,true,true);
     // Retain ColumnWaterMap and its column index across simulation ticks.
     this.ledger.inflow+=inflow;this.ledger.drainage+=result.drained;
     for(const [k,c] of nodes){

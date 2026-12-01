@@ -453,15 +453,16 @@ export class BasinHydrology {
     const {chunk,index,x,z}=column;
     this.ensureColumnStorage(chunk);
     // Delete only this column's old spans, never scan the whole water map.
-    const oldCavities=env.columns.get(id)?.cavities||[];
+    const oldColumn=env.columns.get(id),oldCavities=oldColumn?.cavities||[];
     for(const c of oldCavities)env.water.delete(nk(c));
     const outdoor=column.nodes.find(c=>c.outdoor),wet=outdoor?.volume>.00001?outdoor:null;
     chunk.waterColumns[index]=wet?{kind:wet.kind,bed:wet.bottom,y:wet.bottom+wet.volume-.25,depth:wet.volume,
       dynamic:true,finite:true,stable:false,source:wet.sourceRate>0,flowing:true,
       flowX:wet.flowX||0,flowZ:wet.flowZ||0,fallRate:wet.fallRate||0,fallEdges:wet.fallEdges,fallWidth:fallWidth(wet.fallRate||0)}:null;
     const cavities=column.nodes.filter(c=>!c.outdoor);
-    env.columns.set(id,{x,z,chunk,top:column.top,cavities,basinOwned:true});
-    if(oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001||c.incomingFalls?.length))caveChanged=true;
+    const incomingVisual=cavities.some(c=>c.incomingFalls?.length);
+    env.columns.set(id,{x,z,chunk,top:column.top,cavities,basinOwned:true,incomingVisual});
+    if(oldColumn?.incomingVisual||incomingVisual||oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001||c.incomingFalls?.length))caveChanged=true;
     for(const c of cavities)env.water.set(nk(c),c.volume);
     for(const c of column.nodes){c.renderedVolume=c.volume;c.renderedFallRate=c.fallRate||0;c.renderedFallWidths=fallWidths(c);c.renderedFlow=waterFlowVector(c);}
     this.columnNeighbours(column,refresh);

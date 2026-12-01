@@ -55,3 +55,19 @@ test('runtime queue publishes shared borders together, preserves old mesh during
  assert.notDeepEqual(Array.from(a.array),before);assert.equal(f.vis.lastWaterRebuilt,2);
  f.model.water.set('15,4,2.5',1.4);f.vis.enqueueWater(f.model,3,{x:15,z:4});f.model.clear();f.vis.resetIfNeeded(f.model);assert.equal(f.vis.work.pending,0);assert.equal(f.vis.meshes.length,0);
 });
+
+test('cave waterfall vertices use animated shader attribute and disappear after a stopped transfer',()=>{
+ const f=fixture();f.water(5,5,.3);const target=f.model.columns.get('5,5').cavities[0];
+ target.incomingFalls=[{x:4,z:5,bottom:5.5,top:5.525,rate:.03,vertical:false}];
+ // Fixture's solid floor is above this cave; the fall occupies free space.
+ f.vis.rebuild(f.model,1);assert.equal(f.vis.sectors.falls.size,1);
+ let g=f.vis.waterSectors.get('0,0').meshes[0].geometry;
+ assert.ok(g.getAttribute('waterFall').array.some(v=>v>0));
+ target.incomingFalls=null;f.vis.rebuild(f.model,2);
+ assert.equal([...f.vis.sectors.falls.values()][0].drying,true);
+ g=f.vis.waterSectors.get('0,0').meshes[0].geometry;
+ const attr=g.getAttribute('waterFall'),alpha=g.getAttribute('waterAlphaMotion');
+ for(let i=0;i<attr.count;i++)if(attr.getX(i)>0)assert.equal(alpha.getY(i),0);
+ f.vis.rebuild(f.model,2.5);assert.equal(f.vis.sectors.falls.size,0);
+ assert.ok(f.vis.waterSectors.get('0,0').meshes[0].geometry.getAttribute('waterFall').array.every(v=>v===0));
+});
