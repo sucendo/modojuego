@@ -18,7 +18,7 @@ test('interior change retains unrelated water sectors, stable submillimetre volu
  const distant=f.vis.waterSectors.get('2,0').meshes[0],local=f.vis.waterSectors.get('0,0').meshes[0];
  f.model.water.set('5,5,2.5',1.001);f.vis.rebuild(f.model,2);assert.equal(f.vis.lastWaterRebuilt,0);
  f.model.water.set('5,5,2.5',1.2);f.vis.rebuild(f.model,3);assert.equal(f.vis.lastWaterRebuilt,1);
- assert.equal(f.vis.waterSectors.get('2,0').meshes[0],distant);assert.notEqual(f.vis.waterSectors.get('0,0').meshes[0],local);
+ assert.equal(f.vis.waterSectors.get('2,0').meshes[0],distant);assert.equal(f.vis.waterSectors.get('0,0').meshes[0],local,'same topology reuses mesh and position buffer');assert.ok(f.vis.reusedBuffers>0);
  assert.equal(f.model.water.get('5,5,2.5'),1.2);
 });
 test('water crossing a sector boundary shares exact heights and interpolation clocks, no internal walls',()=>{
@@ -44,4 +44,14 @@ test('dry fade expires without revision; unload and world reset release mesh and
  f.water(-1,4);f.vis.rebuild(f.model,3);f.chunk(-1,4).loaded=false;f.vis.rebuild(f.model,4);assert.equal(f.vis.meshes.length,0);
  f.chunk(-1,4).loaded=true;f.vis.rebuild(f.model,5);f.model.clear();f.vis.update(1);assert.equal(f.vis.meshes.length,0);assert.equal(f.vis.transitions.owners.size,0);
  const d=new Set();dirtyNeighbours(d,-1,15);assert.deepEqual([...d].sort(),['-1,0','-1,1','0,0','0,1']);
+});
+
+test('runtime queue publishes shared borders together, preserves old mesh during preparation and clears on reset',()=>{
+ const f=fixture();f.water(15,4,1);f.water(16,4,1.3);f.vis.rebuild(f.model,1);
+ const a=f.vis.waterSectors.get('0,0').meshes[0].geometry.getAttribute('position'),before=Array.from(a.array);
+ f.model.water.set('15,4,2.5',1.2);f.vis.enqueueWater(f.model,2,{x:15,z:4});assert.ok(f.vis.work.pending>=2);
+ let tick=0;f.vis.work.pump(1,()=>++tick);assert.deepEqual(Array.from(a.array),before);
+ while(f.vis.work.pending)f.vis.work.pump(Infinity);
+ assert.notDeepEqual(Array.from(a.array),before);assert.equal(f.vis.lastWaterRebuilt,2);
+ f.model.water.set('15,4,2.5',1.4);f.vis.enqueueWater(f.model,3,{x:15,z:4});f.model.clear();f.vis.resetIfNeeded(f.model);assert.equal(f.vis.work.pending,0);assert.equal(f.vis.meshes.length,0);
 });

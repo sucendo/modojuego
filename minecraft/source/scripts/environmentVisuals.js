@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { waterAtPoint, surfaceWater } from './waterEnvironment.js';
 import { exposedLiquidIntervals, exposedLiquidTop, mergeLiquidTiles } from './liquidShell.js';
 import { applyWaterMotion } from './waterVisuals.js';
-import {EnvironmentSectors} from './environmentSectors.js';
+import {EnvironmentSectors,dirtyNeighbours} from './environmentSectors.js';
 import {VisualWorkQueue,connectedDirty} from './visualWorkQueue.js';
 
 export function immersionTarget(depth) {
@@ -67,8 +67,8 @@ export class EnvironmentVisuals {
     this.lastWaterRebuilt=0;this.lastSnowRebuilt=0;this.totalWaterRebuilt=0;this.totalSnowRebuilt=0;
     world.environmentVisuals=this;
   }
-  invalidate(x,z){this.cancelWork();this.sectors.invalidate(x,z);}
-  cancelWork(){const pending=this.work.cancel();for(const id of pending.water)this.sectors.dirtyWater.add(id);for(const id of pending.snow)this.sectors.dirtySnow.add(id);}
+  invalidate(x,z){const ids=new Set();dirtyNeighbours(ids,x,z);this.cancelWork(j=>j.ids.some(id=>ids.has(id)));this.sectors.invalidate(x,z);}
+  cancelWork(predicate){const pending=this.work.cancel(predicate);for(const id of pending.water)this.sectors.dirtyWater.add(id);for(const id of pending.snow)this.sectors.dirtySnow.add(id);}
   attribute(geometry,name,values,size){
     const old=geometry.getAttribute(name);
     if(old&&old.array.length===values.length&&old.itemSize===size){old.array.set(values);old.needsUpdate=true;this.reusedBuffers++;return old;}

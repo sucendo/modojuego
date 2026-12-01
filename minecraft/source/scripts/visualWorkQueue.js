@@ -20,7 +20,7 @@ export class VisualWorkQueue{
  constructor(){this.jobs=[];this.completed=0;this.maxSliceMs=0;this.lastSliceMs=0;}
  get pending(){return this.jobs.reduce((n,j)=>n+j.ids.length,0);}
  enqueue(kind,groups,make,publish){for(const ids of groups)this.jobs.push({kind,ids,make,publish,index:0,prepared:[],iterator:null});}
- cancel(){const pending={water:new Set(),snow:new Set()};for(const j of this.jobs){j.iterator?.return?.();for(const id of j.ids)pending[j.kind].add(id);}this.jobs=[];return pending;}
+ cancel(predicate=()=>true){const pending={water:new Set(),snow:new Set()},keep=[];for(const j of this.jobs){if(!predicate(j)){keep.push(j);continue;}j.iterator?.return?.();for(const id of j.ids)pending[j.kind].add(id);}this.jobs=keep;return pending;}
  has(kind){return this.jobs.some(j=>j.kind===kind);}
  pump(budget=4,clock=()=>performance.now(),measure=(_,fn)=>fn()){
   const start=clock();
