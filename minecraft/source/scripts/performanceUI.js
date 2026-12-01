@@ -1,6 +1,7 @@
 import { t,onLanguageChange } from './i18n.js';
 import { graphicsProfile, normalizeGraphicsQuality } from './graphicsQuality.js';
 import { AdaptiveVisibility } from './adaptiveVisibility.js';
+import {AdaptiveRenderLoad,effectiveRenderProfile,RENDER_SCALES} from './adaptiveRenderLoad.js';
 import { HorizonVisibility,clampHorizonRadius,QUALITY_HORIZON_CAP } from './lodHorizon.js';
 import {normalizeHazeMode,HAZE_MODES} from './horizonHaze.js';
 
@@ -78,6 +79,8 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
   let selected=mobile?'low':'high';
   try{const stored=localStorage.getItem(qualityKey);if(stored)selected=normalizeGraphicsQuality(stored);}catch { /* optional */ }
   const adaptive=new AdaptiveVisibility(nearMaximum());
+  const renderLoad=new AdaptiveRenderLoad();
+  let appliedProfile=null;
   let maximumHorizon=mobile?6:12;
   try{maximumHorizon=clampHorizonRadius(localStorage.getItem(horizonKey)||maximumHorizon);}catch{/* optional */}
   world.horizonDistance=maximumHorizon;
@@ -94,6 +97,7 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
   try {autoEnabled=localStorage.getItem(AUTO_KEY)!=='false';}catch{/* optional */}
   function setAutoEnabled(enabled){
     autoEnabled=!!enabled;autoCheck.checked=autoEnabled;
+    renderLoad.reset();if(appliedProfile)applyRenderProfile();
     adaptive.reset(nearMaximum());
     horizon.reset(Math.min(maximumHorizon,world.horizonQualityCap));
     world.setAdaptiveDrawDistance(autoEnabled?adaptive.radius:(mobile?nearMaximum():null));
@@ -102,18 +106,27 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
   }
   autoCheck.addEventListener('change',()=>setAutoEnabled(autoCheck.checked));
   setAutoEnabled(autoEnabled);
-  const setQuality=name=>{
-    selected=normalizeGraphicsQuality(name);select.value=selected;
-    const profile=graphicsProfile(selected,window.devicePixelRatio);
-    renderer.setPixelRatio(mobile&&selected==='low'?Math.min(.85,profile.pixelRatio):profile.pixelRatio);
-    renderer.setSize(window.innerWidth,window.innerHeight);
+  function applyRenderProfile(){
+    const base=graphicsProfile(selected,window.devicePixelRatio);
+    if(mobile&&selected==='low')base.pixelRatio=Math.min(.85,base.pixelRatio);
+    const profile=effectiveRenderProfile(base,renderLoad.level);
+    if(!appliedProfile||Math.abs(renderer.getPixelRatio()-profile.pixelRatio)>.001)
+      renderer.setPixelRatio(profile.pixelRatio);
     if(sun.shadow.mapSize.x!==profile.shadowMapSize){
       sun.shadow.mapSize.set(profile.shadowMapSize,profile.shadowMapSize);
       if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
       sun.shadow.needsUpdate=true;
     }
-    atmosphere.precipitation.setQualityFactor(profile.precipitation);
+    if(!appliedProfile||appliedProfile.precipitation!==profile.precipitation)
+      atmosphere.precipitation.setQualityFactor(profile.precipitation);
+    const shadowChanged=world.shadowRadius!==profile.shadowRadius;
     world.shadowRadius=profile.shadowRadius;
+    if(shadowChanged)world.refreshChunkShadows();
+    appliedProfile=profile;
+  }
+  const setQuality=name=>{
+    selected=normalizeGraphicsQuality(name);select.value=selected;
+    renderLoad.reset();applyRenderProfile();
     world.horizonQualityCap=QUALITY_HORIZON_CAP[selected];
     adaptive.reset(nearMaximum());world.setAdaptiveDrawDistance(autoEnabled?adaptive.radius:(mobile?nearMaximum():null));
     horizon.reset(Math.min(maximumHorizon,world.horizonQualityCap));
@@ -139,10 +152,13 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
       const gameplayActive=active;
       if(gameplayActive&&dt>=.1){hitches++;worstMs=Math.max(worstMs,dt*1000);}
       if(autoEnabled){
+        const level=renderLoad.sample(dt,active);
+        if(level!==null)applyRenderProfile();
         // Sacrifice the cheap far LOD first; preserve full nearby blocks.
         // After the horizon reaches 6, sustained low FPS may shrink near detail.
         const canGrowFar=world.getRenderDistance()>=nearMaximum();
-        const farChange=horizon.sample(dt,active,Math.min(maximumHorizon,world.horizonQualityCap),canGrowFar);
+        const renderCap=renderLoad.level>=2?6:renderLoad.level===1?8:Infinity;
+        const farChange=horizon.sample(dt,active,Math.min(maximumHorizon,world.horizonQualityCap,renderCap),canGrowFar);
         if(farChange!==null)world.setAdaptiveHorizonDistance(farChange);
         // Keep v10.3's near-radius controller but freeze it until far LOD is
         // already at its minimum: only then sacrifice close-up voxel detail.
@@ -168,6 +184,7 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
           `Hitches ≥100 ms      ${hitches}`,
           `Worst frame          ${worstMs.toFixed(0)} ms`,
           `Water mesh queue     ${world.hydrology?.basins.meshQueue.size??0}`,
+          `Render scale         ${Math.round(RENDER_SCALES[renderLoad.level]*100)}% · L${renderLoad.level}`,
           `${t('perfChunks')}         ${loaded.length} / ${(2*world.getRenderDistance()+1)**2}`,
           `${t('perfViewRadius')}     ${world.getRenderDistance()} / ${world.drawDistance} ${t('perfChunksUnit')}`,
           `${t('perfAutoStatus')}       ${autoEnabled?t('perfAutoOn'):t('perfAutoOff')}`,
@@ -190,6 +207,8 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
     },
     setDistantTerrain(value){lodReference=value;lodReference?.setHazeMode(selectedHaze);},
     get quality(){return selected;},
+    get renderLevel(){return renderLoad.level;},
+    get renderScale(){return RENDER_SCALES[renderLoad.level];},
     setQuality,
     setAutoEnabled,
     get autoEnabled(){return autoEnabled;},
