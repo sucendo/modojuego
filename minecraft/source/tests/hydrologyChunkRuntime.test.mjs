@@ -594,7 +594,7 @@ test('neighboring chunks share the complete interpolation on rising and falling 
   timeline.release(left);timeline.release(right);assert.equal(timeline.records.size,0);
 });
 
-test('finite lake discharge draws a broad but tapered falling sheet rather than a full-width water cube',()=>{
+test('finite lake discharge draws a continuous full-width falling sheet',()=>{
   const c=syntheticSheet();c.hybridNearby={hybrid:{hydrographyVersion:3},protectedSet:new Set(),legacySet:new Set()};
   c.terrainVersion=TERRAIN_HYBRID_V112;
   c.waterColumns[5]={kind:'lake',bed:4.5,y:4.35,depth:.1,finite:true,dynamic:true,flowX:.01,flowZ:0,fallRate:.01,fallEdges:[.01,0,0,0]};c.hydrologyGround[5]=4.5;
@@ -603,7 +603,7 @@ test('finite lake discharge draws a broad but tapered falling sheet rather than 
   const mesh=c.children.find(m=>m.geometry?.waterFall),f=mesh.geometry.waterFall.array,p=mesh.geometry.position.array;
   let found=false;
   for(let i=0;i<f.length;i+=4)if(f[i]===1){
-    found=true;const width=Math.abs(p[(i+2)*3+2]-p[(i+3)*3+2]);assert.ok(width>=.64-1e-6&&width<1);assert.ok(Math.abs(width-2*waterfallHalfWidth(.01))<1e-6);
+    found=true;const width=Math.abs(p[(i+2)*3+2]-p[(i+3)*3+2]);assert.ok(Math.abs(width-1)<1e-6);
     assert.ok(p[i*3+1]-p[(i+2)*3+1]>1);
   }
   assert.ok(found);
@@ -661,7 +661,7 @@ test('an untouched natural waterfall already reaches its lower river as a shaped
  const mesh=c.children.find(m=>m.geometry?.waterFall),f=mesh.geometry.waterFall.array,p=mesh.geometry.position.array;
  let found=false;
  for(let i=0;i<f.length;i+=4)if(f[i]===1&&p[i*3+1]-p[(i+2)*3+1]>3){
-  found=true;assert.ok(Math.abs(p[(i+2)*3+2]-p[(i+3)*3+2])<1,'an isolated natural curtain is not a full-width prism');
+  found=true;assert.ok(Math.abs(p[(i+2)*3+2]-p[(i+3)*3+2]-1)<1e-6,'a full-width curtain closes the receiver seam');
  }
  assert.ok(found,'the natural waterfall reaches the lower surface before any edit');
  assert.equal(JSON.stringify(c.waterColumns),before,'rendering alone does not activate or change the natural water');
@@ -678,7 +678,7 @@ test('a wide untouched waterfall joins interior curtain seams instead of narrowi
  for(let i=0;i<f.length;i+=4)if(f[i]===1&&p[i*3+1]-p[(i+2)*3+1]>3)bottomEdges.push([p[(i+2)*3+2],p[(i+3)*3+2]].sort((a,b)=>a-b));
  assert.equal(bottomEdges.length,2);bottomEdges.sort((a,b)=>a[0]-b[0]);
  assert.equal(bottomEdges[0][1],1.5);assert.equal(bottomEdges[1][0],1.5,'neighbouring curtains share the lower seam without a gap');
- assert.ok(bottomEdges[0][0]>.5&&bottomEdges[1][1]<2.5,'only the two outer edges taper');
+ assert.equal(bottomEdges[0][0],.5);assert.equal(bottomEdges[1][1],2.5,'no missing triangles at outer edges');
 });
 
 test('natural and finite isolated cascades use the same curtain shape at equivalent discharge',()=>{
@@ -730,4 +730,18 @@ test('isolated exterior waterfall keeps original endpoints and adds a bounded be
  assert.ok(f.some((v,i)=>v>1&&p[i*3]>1.5&&p[i*3]<1.75));
  assert.ok(c.waterImpactEmitters.some(e=>e.high-e.low>3&&e.wet));
  assert.equal(JSON.stringify(c.waterColumns),before);
+});
+
+test('stepped neighboring falls retain full-width bottom edges even at different heights',()=>{
+ const c=syntheticSheet();c.hydrologyLookup=()=>null;c.hydrologyGroundLookup=()=>.5;
+ for(const z of [1,2]){
+  const bed=z===1?4.5:6.5;
+  c.hydrologyGround[z*4+1]=bed;
+  c.waterColumns[z*4+1]={kind:'river',bed,y:bed+.75,depth:1,flowX:1,flowZ:0,waterfall:true};
+  c.waterColumns[z*4+2]={kind:'river',bed:.5,y:1.25,depth:1};
+ }
+ c.generateWater();
+ const g=c.children.find(m=>m.geometry?.waterFall).geometry,p=g.position.array,f=g.waterFall.array;
+ let count=0;for(let i=0;i<f.length;i+=4)if(f[i]===1&&p[i*3+1]-p[(i+2)*3+1]>3){count++;assert.equal(Math.abs(p[(i+2)*3+2]-p[(i+3)*3+2]),1);}
+ assert.equal(count,2);
 });

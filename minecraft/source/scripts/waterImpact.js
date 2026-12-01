@@ -25,8 +25,7 @@ export function impactEmitter(x,z,low,high,rate,vertical=false,wet=true,sheet=nu
 export function particleBudget(quality,level){
  return level>=3?20:level>=2||quality==='low'?36:level===1||quality==='medium'?64:120;
 }
-// Sample the rendered curtain itself. A particle follows the same bend,
-// taper and uneven receiving heights as the geometry, not a central column.
+// Sample the rendered curtain's landing edge, including uneven receiving heights.
 const mixPoint=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 const lanes=[.5,.075,.925,.285,.715];
 export function sheetPoint(sheet,lane,depth){
@@ -42,16 +41,11 @@ export function particlePosition(e,index,time){
  const seed=f-Math.floor(f),angle=seed*6.2831853;
  const h=e.high-e.low,fallTime=Math.sqrt(2*h/9.81);
  if(e.sheet&&!e.drip){
-  // Falling lanes cover the full width even for a weak or narrow fall.
-  // Reserve the first five indices for moving droplets, not just splash.
-  const lane=lanes[index%5],top=sheetPoint(e.sheet,lane,0),foot=sheetPoint(e.sheet,lane,1);
-  const height=Math.max(.04,top[1]-foot[1]),duration=Math.sqrt(2*height/9.81);
-  if(index<5){
-   const t=(time+seed*duration)%duration;
-   return sheetPoint(e.sheet,lane,Math.min(1,.5*9.81*t*t/height));
-  }
+  // Waterfall particles are ONLY impact spray and foam. Separate ceiling
+  // drips below still fall under gravity. Five lanes cover the landing edge.
+  const lane=lanes[index%5],foot=sheetPoint(e.sheet,lane,1);
   const period=.65+seed*.4,t=(time+seed*period)%period;
-  if(e.wet&&index%2===0){
+  if(e.wet&&index>=5){
    if(t>period*.65)return null;
    const r=.035+.11*e.strength*(.4+.6*t/period);
    return [foot[0]+Math.cos(angle)*r,foot[1]+.018,foot[2]+Math.sin(angle)*r];
