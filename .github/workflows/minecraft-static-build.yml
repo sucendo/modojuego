@@ -1,7 +1,7 @@
 name: Minecraft 11.9.8 verified static files
 on:
   push:
-    branches: ['minecraft/build-11.9.8-final']
+    branches: ['minecraft/build-11.9.8-verified']
 permissions:
   contents: write
 jobs:
@@ -30,4 +30,4 @@ jobs:
           git add minecraft/
           git diff --cached --quiet && exit 0
           git commit -m 'build(minecraft): verified 11.9.8 public static files'
-          git push origin HEAD:refs/heads/minecraft/build-11.9.8-final
+          git push origin HEAD:refs/heads/minecraft/build-11.9.8-verified

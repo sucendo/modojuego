@@ -742,10 +742,10 @@ export class WorldChunk extends THREE.Group {
               const a=group.verts.slice(base*3,base*3+3),b=group.verts.slice((base+1)*3,(base+2)*3);
               const c=group.verts.slice((base+2)*3,(base+3)*3),d=group.verts.slice((base+3)*3,(base+4)*3);
               const mix=(v,w)=>v.map((n,j)=>n+(w[j]-n)*t+(j===0?dx:j===2?dz:0)*bow*4*t*(1-t));
-              const left=mix(a,d),right=mix(b,c);group.verts.push(...left,...right);
+              const left=mix(a,d),right=mix(b,c);group.verts.push(...left,...right,...left,...right);
               const fixed=(p,i)=>({...group.motion[base],key:`fall-bend:${x},${z},${dx},${dz},${bottom},${i}`,fixed:true,normal:null,initial:p[1]});
-              group.motion.push(fixed(left,0),fixed(right,1));group.colors.push(...tint,...tint);group.falls.push(1,1);
-              group.indices.splice(-6,6,...(front?[base,base+1,mid+1,base,mid+1,mid,mid,mid+1,base+2,mid,base+2,base+3]:[base,mid+1,base+1,base,mid,mid+1,mid,base+2,mid+1,mid,base+3,base+2]));
+              group.motion.push(fixed(left,0),fixed(right,1),fixed(left,2),fixed(right,3));group.colors.push(...tint,...tint,...tint,...tint);group.falls.push(1.05,1.05,1.05,1.05);
+              group.indices.splice(-6,6,...(front?[base,base+1,mid+1,base,mid+1,mid,mid+2,mid+3,base+2,mid+2,base+2,base+3]:[base,mid+1,base+1,base,mid,mid+1,mid+2,base+2,mid+3,mid+2,base+3,base+2]));
             }
             if(this.waterImpactEmitters.length<128){
               const e=impactEmitter(this.position.x+x+dx*.68,this.position.z+z+dz*.68,(bottomA+bottomB)*.5,(upperA+upperB)*.5,edgeRate,false,!!joinsLower);
