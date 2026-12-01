@@ -79,6 +79,19 @@ function basinTopology(nodes){
  * transmit pressure above its roof; it never stores water inside the wall. */
 export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0,topology=null}={}){
   dt=Math.min(BASIN_STEP,Math.max(0,Number(dt)||0));
+  // A completely dry domain with no source or fall history needs no graph
+  // solve. Recheck on every tick so edits, rain and new inlets wake it.
+  let dormant=true;
+  for(const c of nodes.values()){
+    if(c.volume!==0||c.sourceRate>0||c.visualIncomingFalls?.length||
+       c.visualOutgoingFalls?.length||c.visualFallEdges){dormant=false;break;}
+  }
+  if(dormant){
+    for(const c of nodes.values()){
+      c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];c.incomingFalls=null;c.outgoingFalls=null;
+    }
+    return {supplied:0,evaporated:0,infiltrated:0,discharged:0,transferred:0};
+  }
   const volumes=new Map(),heads=new Map();
   let supplied=0,evaporated=0,infiltrated=0,discharged=0;
   for(const [k,c] of nodes){
@@ -100,6 +113,8 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
   }
   const requests=[],out=new Map(),incoming=new Map();
   for(const e of edges){
+    // With no available volume at either endpoint neither can donate.
+    if(volumes.get(e.a)<=eps&&volumes.get(e.b)<=eps)continue;
     let from=e.a,to=e.b,dx=e.dx,dz=e.dz;
     if(heads.get(from)<heads.get(to)){[from,to]=[to,from];dx=-dx;dz=-dz;}
     const head=heads.get(from),difference=head-Math.max(heads.get(to),e.sill);
@@ -432,7 +447,15 @@ export class BasinHydrology {
     for(const [id,v] of this.displaced){
       const [x,z]=id.split(',').map(Number);let remaining=v;
       for(const [dx,dz] of [[0,0],...SIDES]){
-        const c=this.columns.get(ck(x+dx,z+dz));if(c&&this.chunkAt(c.x,c.z)===c.chunk){remaining=this.assignVolume(c,-Infinity,remaining);this.dirty.add(ck(c.x,c.z));}
+        if(remaining<=0)break;
+        const c=this.columns.get(ck(x+dx,z+dz));
+        if(c&&this.chunkAt(c.x,c.z)===c.chunk){
+          const before=remaining;
+          remaining=this.assignVolume(c,-Infinity,remaining);
+          // A sealed, full span must not request identical water meshes
+          // every tick while its displaced water waits for free capacity.
+          if(remaining<before)this.dirty.add(ck(c.x,c.z));
+        }
       }
       if(remaining>0)this.displaced.set(id,remaining);else this.displaced.delete(id);
     }

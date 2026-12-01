@@ -449,3 +449,44 @@ test('bridge over the waterfall lip preserves transfer and publishes the outdoor
  const c=e.environment.readColumn(41,1);assert.equal(c.outdoorFallReceiver,b);assert.ok(c.outdoorFallReceiver.visualIncomingFalls?.length);assert.ok(!c.cavities.includes(b));assert.equal(e.environment.water.has('41,1,'+b.bottom),false);
  assert.ok(Math.abs(e.basins.balanceError())<1e-8);
 });
+
+test('dry basins skip the graph but wake immediately on a new spring or water exchange',()=>{
+ const a=cell(0,0,0),b=cell(1,0,0);
+ const nodes=new Map([['a',a],['b',b]]);
+ const unused={get edges(){throw Error('dry graph must not be evaluated');}};
+ assert.deepEqual(stepBasinWater(nodes,.1,{topology:unused}),{supplied:0,evaporated:0,infiltrated:0,discharged:0,transferred:0});
+ a.sourceRate=.25;a.sourceHead=2;
+ assert.ok(stepBasinWater(nodes).supplied>0);
+ assert.ok(b.volume>0);
+ a.sourceRate=0;a.volume=0;b.volume=0;b.volume=.2;
+ assert.ok(stepBasinWater(nodes).transferred>0);
+});
+
+test('trapped displaced water stays conserved without repeatedly dirtying full spans',()=>{
+ const f=publicationFixture();const a=f.put(10,10,20);
+ f.b.displaced.set('10,10',.5);f.b.ledger.initial=20.5;
+ f.b.publish();while(f.b.meshQueue.size)f.b.flushMeshes();
+ for(let i=0;i<20;i++)f.b.releaseDisplaced();
+ assert.equal(f.b.dirty.size,0);assert.equal(f.b.displaced.get('10,10'),.5);
+ assert.equal(f.b.balanceError(),0);
+ const b=f.put(11,10,0);f.b.dirty.clear();f.b.releaseDisplaced();
+ assert.equal(b.volume,.5);assert.equal(a.volume,20);
+ assert.equal(f.b.displaced.size,0);assert.deepEqual([...f.b.dirty],['11,10']);
+ assert.equal(f.b.balanceError(),0);
+});
+
+test('fed waterfalls remain continuous for five simulated minutes across all roof transitions',()=>{
+ for(const aRoof of [false,true])for(const bRoof of [false,true]){
+  const a={...cell(0,0,.2,4.5,aRoof?9.5:20.5,!aRoof),kind:'river',sourceRate:.25,sourceHead:5.5};
+  const b={...cell(1,0,.1,.5,bRoof?9.5:20.5,!bRoof),kind:'river',oceanHead:.6};
+  const nodes=new Map([['a',a],['b',b]]);let supply=0,loss=0;
+  for(let i=0;i<3000;i++){
+   const r=stepBasinWater(nodes,.1,{evaporation:.00008,infiltration:1});supply+=r.supplied;loss+=r.discharged+r.evaporated+r.infiltrated;
+   if(i>100){assert.ok(a.fallRate>.001);assert.equal(!!b.visualIncomingFalls?.length,aRoof||bRoof);assert.equal(!!a.visualOutgoingFalls?.length,!aRoof&&!bRoof);}
+  }
+  assert.ok(Math.abs(total(nodes)-(.3+supply-loss))<1e-7);
+  assert.ok(b.bottom+b.volume<1,'downstream outlet remains bounded');
+  a.sourceRate=0;simulate(nodes,60);
+  assert.ok(a.fallRate<.001);assert.ok(!a.visualOutgoingFalls?.length);assert.ok(!b.visualIncomingFalls?.length);
+ }
+});
