@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {impactEmitter,particleBudget,particlePosition} from './waterImpact.js';
+import {impactEmitter,particleBudget,particlePosition,particleCount,curveCurtain,isCeilingDrip} from './waterImpact.js';
 // A single bounded point cloud for all nearby drips and splashes. Reuse its
 // buffer; no per-drop Mesh, texture, light, collision or physical update.
 export class WaterImpactVisuals{
@@ -23,7 +23,13 @@ export class WaterImpactVisuals{
    if(entry.drying)continue;
    const {shape,fall,target}=entry;
    const dx=fall.vertical?0:fall.x-target.x,dz=fall.vertical?0:fall.z-target.z;
-   collect(impactEmitter(target.x+dx*.32,target.z+dz*.32,shape.low,shape.high,fall.rate,fall.vertical,!!shape.foam));
+   const quad=shape.curtains[0];
+   let sheet=null;
+   if(quad&&!isCeilingDrip(fall)){
+    const strips=curveCurtain(quad,-dx,-dz,fall.rate);
+    sheet={quad,bend:strips.length>1?[strips[0][3],strips[0][2]]:null};
+   }
+   collect(impactEmitter(target.x+dx*.32,target.z+dz*.32,shape.low,shape.high,fall.rate,fall.vertical,!!shape.foam,sheet));
   }
   const width=this.world.chunkSize.width,cx=Math.floor(position.x/width),cz=Math.floor(position.z/width);
   for(let z=cz-1;z<=cz+1;z++)for(let x=cx-1;x<=cx+1;x++){
@@ -38,19 +44,23 @@ export class WaterImpactVisuals{
   if(!this.points.visible){this.geometry.setDrawRange(0,0);this.sources=[];this.elapsed=1;this.count=0;this.drips=0;return;}
   this.elapsed+=dt;if(this.elapsed>=.35){this.elapsed=0;this.refresh(position);}
   const budget=particleBudget(quality,level);let count=0,drips=0;
+  const visible=[];
+  // Nearest emitters get a minimum lane budget, then share remaining slots
+  // round-robin: one busy tile cannot consume all particles of a wide fall.
   for(const e of this.sources){
-   if(count>=budget)break;
-   // Reject sources whose path is newly blocked, rather than draw through edits.
    const x=Math.floor(e.x+.5),z=Math.floor(e.z+.5),y=Math.floor((e.low+e.high)*.5+.5);
    const id=this.world.getBlockId(x,y,z);if(id!==0&&id!==9&&id!==21)continue;
    if(e.drip)drips++;
-   const n=e.drip?2:Math.min(9,2+Math.floor(e.strength*7));
-   for(let i=0;i<n&&count<budget;i++){
-    const p=particlePosition(e,i,time);if(!p)continue;
-    const voxel=this.world.getBlockId(Math.floor(p[0]+.5),Math.floor(p[1]+.5),Math.floor(p[2]+.5));
-    if(voxel!==0&&voxel!==9&&voxel!==21)continue;
-    this.positions.set(p,count++*3);
-   }
+   visible.push(e);
+   if(visible.length>=Math.max(1,Math.floor(budget/3)))break;
+  }
+  for(let i=0;i<10&&count<budget;i++)for(const e of visible){
+   if(count>=budget)break;
+   if(i>=particleCount(e))continue;
+   const p=particlePosition(e,i,time);if(!p)continue;
+   const voxel=this.world.getBlockId(Math.floor(p[0]+.5),Math.floor(p[1]+.5),Math.floor(p[2]+.5));
+   if(voxel!==0&&voxel!==9&&voxel!==21)continue;
+   this.positions.set(p,count++*3);
   }
   this.count=count;this.drips=drips;this.geometry.setDrawRange(0,count);
   if(count)this.geometry.attributes.position.needsUpdate=true;
