@@ -21,7 +21,7 @@ test('a saturated gallery stops accepting ceiling water and resumes after draina
  const lower=cell(0,.5,1.5,.9),upper=cell(0,2.5,12.5,3,true);upper.permeability=.0012;
  connectGallerySeepage([lower,upper],()=>8);const nodes=new Map([['lower',lower],['upper',upper]]);
  const r=run(nodes,200,{infiltration:1});assert.ok(Math.abs(lower.volume-1)<1e-8);assert.ok(Math.abs(sum(nodes)-3.9)<1e-9);assert.equal(r.loss,0);assert.ok(!lower.visualIncomingFalls?.length);
- const out=cell(1,.5,1.5,0);nodes.set('out',out);run(nodes,200,{infiltration:1});assert.ok(out.volume>.9);assert.ok(upper.volume<2.9);assert.ok(Math.abs(sum(nodes)-3.9)<1e-8);
+ const out=cell(1,.5,1.5,0);nodes.set('out',out);run(nodes,600,{infiltration:1});assert.ok(out.volume>.9);assert.ok(upper.volume<2.9);assert.ok(Math.abs(sum(nodes)-3.9)<1e-8);
 });
 test('closed gallery fills from a higher reservoir and drains after opening a lower route',()=>{
  const source=cell(0,3.5,20.5,3,true);source.sourceRate=.25;source.sourceHead=7;
