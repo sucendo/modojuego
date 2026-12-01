@@ -14,6 +14,7 @@ import { TERRAIN_V11, hydrologyColumn } from './hydrology.js';
 import { TERRAIN_V112, hydrologyColumnV112, freezeColumn, ICE_THICKNESS } from './hydrologyV112.js';
 import { TERRAIN_HYBRID_V112, hybridHydrologyColumn, makeHybridContext } from './hybridHydrology.js';
 import { waterDepthColor, waterOpacity, applyWaterMotion, waterfallHalfWidth } from './waterVisuals.js';
+import {fallBow,impactEmitter} from './waterImpact.js';
 import { voxelWaterColumn, exposedVoxelSide, sourceWaterBlocked, isDownstreamWaterfallEdge, mergeCoplanarWaterSurfaces } from './waterVoxelsV1134.js';
 import { hydraulicBedAfterEdit } from './hydraulicColumnV1147.js';
 import { exposedLiquidIntervals, exposedLiquidTop } from './liquidShell.js';
@@ -465,6 +466,7 @@ export class WorldChunk extends THREE.Group {
     }
   }
   generateWater() {
+    this.waterImpactEmitters=[];
     const advancedWater=this.terrainVersion===TERRAIN_V112||this.terrainVersion===TERRAIN_HYBRID_V112;
     // The legacy blanket water plane used to overlap voxel rivers, creating
     // hovering transparent patches. New terrain has water ONLY where a
@@ -730,6 +732,26 @@ export class WorldChunk extends THREE.Group {
           const animateFall=waterfall&&cascades;
           group.falls.push(animateFall?1:0,animateFall?1:0,
             animateFall?1:0,animateFall?1:0);
+          if(animateFall&&cell.kind!=='lava'&&this.type!=='lava'){
+            const h=Math.max(upperA-bottomA,upperB-bottomB);
+            // Shared curtains stay planar to preserve exact adjoining seams.
+            // Isolated falls add one bend, leaving lip and landing fixed.
+            const bow=!continues(-1)&&!continues(1)?fallBow(edgeRate,h):0;
+            if(bow){
+              const t=.38,mid=group.verts.length/3;
+              const a=group.verts.slice(base*3,base*3+3),b=group.verts.slice((base+1)*3,(base+2)*3);
+              const c=group.verts.slice((base+2)*3,(base+3)*3),d=group.verts.slice((base+3)*3,(base+4)*3);
+              const mix=(v,w)=>v.map((n,j)=>n+(w[j]-n)*t+(j===0?dx:j===2?dz:0)*bow*4*t*(1-t));
+              const left=mix(a,d),right=mix(b,c);group.verts.push(...left,...right,...left,...right);
+              const fixed=(p,i)=>({...group.motion[base],key:`fall-bend:${x},${z},${dx},${dz},${bottom},${i}`,fixed:true,normal:null,initial:p[1]});
+              group.motion.push(fixed(left,0),fixed(right,1),fixed(left,2),fixed(right,3));group.colors.push(...tint,...tint,...tint,...tint);group.falls.push(1.05,1.05,1.05,1.05);
+              group.indices.splice(-6,6,...(front?[base,base+1,mid+1,base,mid+1,mid,mid+2,mid+3,base+2,mid+2,base+2,base+3]:[base,mid+1,base+1,base,mid,mid+1,mid+2,base+2,mid+3,mid+2,base+3,base+2]));
+            }
+            if(this.waterImpactEmitters.length<128){
+              const e=impactEmitter(this.position.x+x+dx*.68,this.position.z+z+dz*.68,(bottomA+bottomB)*.5,(upperA+upperB)*.5,edgeRate,false,!!joinsLower);
+              if(e)this.waterImpactEmitters.push(e);
+            }
+          }
           }
         }
       }

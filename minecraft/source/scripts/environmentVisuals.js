@@ -7,6 +7,7 @@ import { exposedLiquidIntervals, exposedLiquidTop, mergeLiquidTiles } from './li
 import { applyWaterMotion } from './waterVisuals.js';
 import {EnvironmentSectors,dirtyNeighbours} from './environmentSectors.js';
 import {VisualWorkQueue,connectedDirty} from './visualWorkQueue.js';
+import {curveCurtain,isCeilingDrip} from './waterImpact.js';
 
 export function immersionTarget(depth) {
   const d=Math.max(0,depth);
@@ -130,7 +131,14 @@ export class EnvironmentVisuals {
         if(entry.fallOnly){
           const {id,shape,drying}=entry,seen=previous.has(id);nextPresented.set(id,{fall:true});
           const meta=(strength,alpha=1)=>({key:'fall-height:'+id,fixed:true,alphaKey:'fall-alpha:'+id+':'+alpha,alpha:drying?0:alpha,fromAlpha:seen?alpha:0,flow:[0,0],fall:strength});
-          for(const q of shape.curtains)pushWater(...q,q.map((_,i)=>meta(i>=2?1.35:1)));
+          // Ceiling seepage becomes sparse animated drops instead of a
+          // permanent thread. Strong vertical flows retain both curtains.
+          if(!isCeilingDrip(entry.fall)){
+            const dx=entry.fall.vertical?0:entry.x-entry.fall.x,dz=entry.fall.vertical?0:entry.z-entry.fall.z;
+            for(const q of shape.curtains){
+              for(const strip of curveCurtain(q,dx,dz,entry.fall.rate))pushWater(...strip,strip.map((_,i)=>meta(i>=2?1.35:1)));
+            }
+          }
           // Use the receiving curtain's foot as a soft highlight instead of a
           // second overlapping horizontal plane (which produced bright stripes).
           // Geometry stays in the same sector mesh and render pass.
