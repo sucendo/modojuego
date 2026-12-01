@@ -30,7 +30,7 @@ export function setupCaptureUI(capture){
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='minecraft-diagnostico-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
- window.addEventListener('error',e=>capture.event('javascript-error',{message:String(e.message||'Error').slice(0,300)}));
- window.addEventListener('unhandledrejection',e=>capture.event('unhandled-rejection',{message:String(e.reason?.message||e.reason||'Error').slice(0,300)}));
+ window.addEventListener('error',e=>capture.event('javascript-error',{message:String(e.message||'Error').slice(0,300),stack:String(e.error?.stack||'').slice(0,2000),line:e.lineno,column:e.colno,source:String(e.filename||'').slice(0,300)}));
+ window.addEventListener('unhandledrejection',e=>capture.event('unhandled-rejection',{message:String(e.reason?.message||e.reason||'Error').slice(0,300),stack:String(e.reason?.stack||'').slice(0,2000)}));
  document.addEventListener('visibilitychange',()=>{if(document.hidden)capture.pause();});
 }

@@ -12,6 +12,7 @@ export function surfaceTemperature(type,weather={},height=12){
 
 export function evolveSnow(record={},weather={},dt=0,type='classic',height=12){
  dt=Math.min(8,Math.max(0,dt));
+ record=record??{};
  let depth=record.depth||0,ice=Math.min(depth,record.ice||0),cold=record.cold||0;
  const temperature=surfaceTemperature(type,weather,height),snow=Math.max(0,weather.snow||0);
  if(snow>.12&&temperature<=1)depth=Math.min(.18,depth+snow*.0025*dt);

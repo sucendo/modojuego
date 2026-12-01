@@ -32,7 +32,7 @@ export class EnvironmentSectors{
     const same=old&&old.chunk===chunk&&old.roof===c.roof&&old.finite===!!c.finite&&old.wet===wet;
     const capped=Math.min(c.roof-c.bottom,wet?raw:c.finite?.0011:.026);
     const volume=same&&close(old.volume,capped)&&(old.volume>=c.roof-c.bottom-.001)===(capped>=c.roof-c.bottom-.001)?old.volume:capped;
-    const v={c,x,z,id,chunk,roof:c.roof,finite:!!c.finite,wet,dryStart,volume};
+    const v={c:{...c},x,z,id,chunk,roof:c.roof,finite:!!c.finite,wet,dryStart,volume};
     next.set(id,v);add(groups,sectorKey(x,z),v);add(columns,key(x,z),v);relevant=true;
     if(!same||old.volume!==volume)dirtyNeighbours(dirty,x,z);
    }
@@ -43,7 +43,8 @@ export class EnvironmentSectors{
   for(const [id,v] of this.caves)if(!next.has(id))dirtyNeighbours(dirty,v.x,v.z);
   const surfaces=new Map();
   for(const [id,[x,z]] of needed){
-   const value={chunk:loadedChunk(this.world,x,z),water:surfaceWater(this.world,x,z)};
+   const water=surfaceWater(this.world,x,z);
+   const value={chunk:loadedChunk(this.world,x,z),water:water?{...water,column:{...water.column}}:null};
    surfaces.set(id,value);if(!sameSurface(this.surfaces.get(id),value))dirtyNeighbours(dirty,x,z);
   }
   for(const [id] of this.surfaces)if(!surfaces.has(id)){const [x,z]=id.split(',').map(Number);dirtyNeighbours(dirty,x,z);}
