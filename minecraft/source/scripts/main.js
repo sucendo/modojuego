@@ -108,11 +108,13 @@ const underwaterVision = new UnderwaterVision(scene,renderer,world,[
 ]);
 const performancePanel=setupPerformanceUI({renderer,world,sun,atmosphere});
 performancePanel.setDistantTerrain(distantTerrain);
+let diagnosticGPU;
 const diagnostics=new PerformanceCapture({context:()=>{
+  if(diagnosticGPU===undefined){try{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');diagnosticGPU={vendor:gl.getParameter(ext?.UNMASKED_VENDOR_WEBGL??gl.VENDOR),renderer:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER)};}catch{diagnosticGPU=null;}}
   const h=world.hydrology,b=h?.basins,e=h?.environment,draw=renderer.info.render,mem=renderer.info.memory;
   const loaded=[...world.chunkIndex.values()].filter(c=>c.loaded),p=player.position;
   return {position:[p.x,p.y,p.z],world:{type:world.type,seed:world.params.seed,terrainVersion:world.terrainVersion,day:saves.dayNight.day,timeMs:saves.dayNight.timeMs},
-    device:{userAgent:navigator.userAgent,logicalCores:navigator.hardwareConcurrency??null,deviceMemoryGiB:navigator.deviceMemory??null,viewport:[innerWidth,innerHeight],pixelRatio:renderer.getPixelRatio(),jsHeapBytes:performance.memory?.usedJSHeapSize??null},
+    device:{gpu:diagnosticGPU,userAgent:navigator.userAgent,logicalCores:navigator.hardwareConcurrency??null,deviceMemoryGiB:navigator.deviceMemory??null,viewport:[innerWidth,innerHeight],pixelRatio:renderer.getPixelRatio(),jsHeapBytes:performance.memory?.usedJSHeapSize??null},
     graphics:{quality:performancePanel.quality,adaptive:performancePanel.autoEnabled,shadowEnabled:renderer.shadowMap.enabled,shadowSize:sun.shadow.mapSize.x,calls:draw.calls,triangles:draw.triangles,geometries:mem.geometries,textures:mem.textures},
     terrain:{loaded:loaded.length,pending:world.pendingChunks.length,nearRadius:world.getRenderDistance(),horizonRadius:world.getHorizonDistance(),generationCount:world.generationCount,lastBuildMs:world.generationMsLast,totalBuildMs:world.generationMsTotal,voxelBytes:loaded.reduce((sum,c)=>sum+(c.voxels?.byteLength||0),0),lodTriangles:distantTerrain.triangles,lodPending:distantTerrain.pendingTiles},
     water:{managedColumns:b?.columns.size,activeNodes:b?.active?.size??0,managedNodes:b?.nodes.size,parkedColumns:b?.restored.size,meshQueue:b?.meshQueue.size,activationQueue:b?.activation.length,cachedColumns:e?.columns.size,environmentRecords:e?.water.size,revision:e?.revision},

@@ -20,8 +20,17 @@ jobs:
           npm ci
           npm test
           npm run build
-          cp -a dist/. ../
-          rm -rf node_modules dist
+          npm install --no-save --package-lock=false playwright
+          npx playwright install chromium
+      - name: Verify actual desktop and touch capture export
+        run: |
+          python3 -m http.server 4173 > /tmp/minecraft-http.log 2>&1 &
+          cd minecraft/source
+          node audit-capture.mjs
+      - name: Copy compiled files
+        run: |
+          cp -a minecraft/source/dist/. minecraft/
+          rm -rf minecraft/source/node_modules minecraft/source/dist
       - name: Commit verified static files
         run: |
           git config user.name 'github-actions[bot]'

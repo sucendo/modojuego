@@ -10,6 +10,7 @@ export function setupCaptureUI(capture){
  for(const [button,id] of [[start,'capture-start'],[stop,'capture-stop'],[save,'capture-export']]){button.type='button';button.id=id;button.className='game-button';}
  const hud=document.createElement('div');hud.id='capture-hud';hud.hidden=true;document.body.append(hud);
  section.append(title,help,duration,start,stop,save,status);panel.insertBefore(section,panel.querySelector('.performance-readout'));
+ let hudTimeout;
  const refresh=()=>{
   const s=capture.session,elapsed=Math.floor((s?.activeMs||0)/1000);
   title.textContent=t('captureTitle');help.textContent=t('captureHelp');
@@ -17,7 +18,8 @@ export function setupCaptureUI(capture){
   duration.setAttribute('aria-label',t('captureDuration'));
   start.disabled=capture.running;duration.disabled=capture.running;stop.disabled=!capture.running;save.disabled=!s||capture.running;
   status.textContent=capture.running?t('captureRunning')+' '+elapsed+'/'+s.durationSeconds+' s':s?t('captureReady')+' ('+s.frames.length+' frames)':t('captureIdle');
-  hud.hidden=!capture.running;hud.textContent='● '+status.textContent;
+  clearTimeout(hudTimeout);hud.hidden=!s;hud.textContent=(capture.running?'● ':'✓ ')+status.textContent;
+  if(s&&!capture.running)hudTimeout=setTimeout(()=>{hud.hidden=true;},5000);
  };
  capture.onState=refresh;onLanguageChange(refresh);refresh();
  start.addEventListener('click',()=>{capture.start(Number(duration.value));panel.hidden=true;});
