@@ -25,6 +25,7 @@ import { setupPerformanceUI } from './performanceUI.js';
 import { DistantTerrain } from './distantTerrain.js';
 import { updateWaterAnimation } from './waterVisuals.js';
 import { EnvironmentVisuals, UnderwaterVision } from './environmentVisuals.js';
+import {WaterImpactVisuals} from './waterImpactVisuals.js';
 import {PerformanceCapture} from './performanceCapture.js';
 import {setupCaptureUI} from './performanceCaptureUI.js';
 
@@ -102,6 +103,7 @@ const lighting = new DayNightLighting(scene,renderer,sun,ambient);
 const atmosphere = new Atmosphere(scene,world);
 const fogAtmosphere = new FogAtmosphere(scene,world);
 const environmentVisuals = new EnvironmentVisuals(scene,world);
+const waterImpacts=new WaterImpactVisuals(scene,world,environmentVisuals);
 const underwaterVision = new UnderwaterVision(scene,renderer,world,[
   lighting.sunMesh,lighting.moonMesh,lighting.stars,...atmosphere.clouds.meshes,
   atmosphere.precipitation.rain,atmosphere.precipitation.snow,atmosphere.precipitation.drips,distantTerrain
@@ -118,7 +120,7 @@ const diagnostics=new PerformanceCapture({context:()=>{
     graphics:{quality:performancePanel.quality,adaptive:performancePanel.autoEnabled,renderLevel:performancePanel.renderLevel,renderScale:performancePanel.renderScale,shadowEnabled:renderer.shadowMap.enabled,shadowSize:sun.shadow.mapSize.x,calls:draw.calls,triangles:draw.triangles,geometries:mem.geometries,textures:mem.textures},
     terrain:{loaded:loaded.length,pending:world.pendingChunks.length,nearRadius:world.getRenderDistance(),horizonRadius:world.getHorizonDistance(),generationCount:world.generationCount,lastBuildMs:world.generationMsLast,totalBuildMs:world.generationMsTotal,voxelBytes:loaded.reduce((sum,c)=>sum+(c.voxels?.byteLength||0),0),lodTriangles:distantTerrain.triangles,lodPending:distantTerrain.pendingTiles},
     water:{managedColumns:b?.columns.size,activeNodes:b?.active?.size??0,managedNodes:b?.nodes.size,parkedColumns:b?.restored.size,meshQueue:b?.meshQueue.size,activationQueue:b?.activation.length,cachedColumns:e?.columns.size,environmentRecords:e?.water.size,revision:e?.revision},
-    snow:{records:e?.snow.size,revision:e?.snowRevision,meshes:environmentVisuals.snowMeshes.length,sectors:environmentVisuals.snowSectors.size,lastRebuilt:environmentVisuals.lastSnowRebuilt,totalRebuilt:environmentVisuals.totalSnowRebuilt},caveVisuals:{falls:environmentVisuals.sectors.falls.size,sectors:environmentVisuals.waterSectors.size,lastRebuilt:environmentVisuals.lastWaterRebuilt,totalRebuilt:environmentVisuals.totalWaterRebuilt,pending:environmentVisuals.work.pending,lastSliceMs:environmentVisuals.work.lastSliceMs,maxSliceMs:environmentVisuals.work.maxSliceMs,reusedBuffers:environmentVisuals.reusedBuffers,createdBuffers:environmentVisuals.createdBuffers},soil:{records:e?.soil.size},animals:animals.entries.size,save:{estimatedBytes:saves.storageUsage?.(),lastSuccessfulSave:saves.lastSaveSuccess,lastFailure:saves.lastSaveFailure}};
+    snow:{records:e?.snow.size,revision:e?.snowRevision,meshes:environmentVisuals.snowMeshes.length,sectors:environmentVisuals.snowSectors.size,lastRebuilt:environmentVisuals.lastSnowRebuilt,totalRebuilt:environmentVisuals.totalSnowRebuilt},caveVisuals:{impactParticles:waterImpacts.count,dripSources:waterImpacts.drips,falls:environmentVisuals.sectors.falls.size,sectors:environmentVisuals.waterSectors.size,lastRebuilt:environmentVisuals.lastWaterRebuilt,totalRebuilt:environmentVisuals.totalWaterRebuilt,pending:environmentVisuals.work.pending,lastSliceMs:environmentVisuals.work.lastSliceMs,maxSliceMs:environmentVisuals.work.maxSliceMs,reusedBuffers:environmentVisuals.reusedBuffers,createdBuffers:environmentVisuals.createdBuffers},soil:{records:e?.soil.size},animals:animals.entries.size,save:{estimatedBytes:saves.storageUsage?.(),lastSuccessfulSave:saves.lastSaveSuccess,lastFailure:saves.lastSaveFailure}};
 }});
 world.diagnostics=diagnostics;world.hydrology.basins.diagnostics=diagnostics;world.hydrology.environment.diagnostics=diagnostics;environmentVisuals.diagnostics=diagnostics;
 const orbitOffset=new THREE.Vector3(16,16,16);
@@ -179,6 +181,7 @@ function animate() {
   distantTerrain.update(player.position,dt,weather);diagnostics.end('distantTerrain',phase);phase=diagnostics.begin();
   torchLighting.update(player.position,currentTime);diagnostics.end('torches',phase);phase=diagnostics.begin();
   environmentVisuals.update(dt,player.position);diagnostics.end('environmentMeshes',phase);phase=diagnostics.begin();
+  waterImpacts.update(dt,player.position,currentTime*.001,performancePanel.quality,performancePanel.renderLevel,player.controls.isLocked);diagnostics.end('waterImpacts',phase);phase=diagnostics.begin();
   underwaterVision.update(player.controls.isLocked ? player.camera : orbitCamera);
   renderer.render(scene, player.controls.isLocked ? player.camera : orbitCamera);diagnostics.end('renderSubmit',phase);
   stats.update();

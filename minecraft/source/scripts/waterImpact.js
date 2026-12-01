@@ -1,0 +1,46 @@
+// Presentation only. No particle can add or remove a physical water volume.
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+export const DRIP_MAX_RATE=.035;
+export const isCeilingDrip=f=>!!f.vertical&&f.rate<=DRIP_MAX_RATE;
+export function fallImpact(rate,height){
+ const q=Math.max(0,Number(rate)||0),h=Math.max(0,Number(height)||0);
+ return clamp(Math.sqrt(q/.3)*Math.sqrt(h/3),0,1);
+}
+// A short horizontal launch that bends down into the receiver. Keep the
+// endpoints fixed, and stay inside the free receiving voxel.
+export function fallBow(rate,height){
+ return rate<.06||height<.75?0:Math.min(.24,.09*Math.sqrt(rate/.1)*Math.sqrt(height));
+}
+export function curveCurtain(q,dx,dz,rate){
+ const h=Math.max(q[0][1]-q[3][1],q[1][1]-q[2][1]),bow=fallBow(rate,h);
+ if(!bow||!dx&&!dz)return [q];
+ const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t+(i===0?dx:i===2?dz:0)*bow*4*t*(1-t));
+ const left=mix(q[0],q[3],.38),right=mix(q[1],q[2],.38);
+ return [[q[0],q[1],right,left],[left,right,q[2],q[3]]];
+}
+export function impactEmitter(x,z,low,high,rate,vertical=false,wet=true){
+ if(!Number.isFinite(rate)||rate<=0||high-low<.04)return null;
+ return {x,z,low,high,rate,drip:vertical&&rate<=DRIP_MAX_RATE,wet,strength:fallImpact(rate,high-low)};
+}
+export function particleBudget(quality,level){
+ return level>=3?20:level>=2||quality==='low'?36:level===1||quality==='medium'?64:120;
+}
+export function particlePosition(e,index,time){
+ const f=(Math.sin(e.x*12.9898+e.z*78.233+index*17.71)*43758.5453);
+ const seed=f-Math.floor(f),angle=seed*6.2831853;
+ const h=e.high-e.low,fallTime=Math.sqrt(2*h/9.81);
+ if(e.drip&&index===0){
+  const period=Math.max(fallTime+.12,Math.min(5,.12/Math.max(.001,e.rate)));
+  const t=(time+seed*period)%period;
+  if(t>fallTime)return null;
+  return [e.x,e.high-.5*9.81*t*t,e.z];
+ }
+ const period=e.drip?Math.max(fallTime+.12,Math.min(5,.12/Math.max(.001,e.rate))):.65+seed*.4;
+ const t=(time+seed*period)%period;
+ const flight=.16+.18*e.strength;
+ const splashTime=e.drip?t-fallTime:t;
+ if(splashTime<0||splashTime>flight)return null;
+ const u=splashTime/flight;
+ const radius=(.025+.12*e.strength)*u;
+ return [e.x+Math.cos(angle)*radius,e.low+.015+(.045+.16*e.strength)*4*u*(1-u),e.z+Math.sin(angle)*radius];
+}

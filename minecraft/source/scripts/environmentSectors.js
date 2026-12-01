@@ -3,6 +3,7 @@ import {surfaceWater} from './waterEnvironment.js';
 import {waterFlowVector} from './waterFlow.js';
 import {caveFallShape} from './caveFalls.js';
 import {liquidOccluder} from './liquidShell.js';
+import {fallBow,isCeilingDrip} from './waterImpact.js';
 export const ENV_VISUAL_SECTOR=16;
 export const VISUAL_LEVEL_EPS=.004;
 const key=(x,z)=>x+','+z;
@@ -36,7 +37,7 @@ export class EnvironmentSectors{
      const fid=id+':'+fall.x+','+fall.z+','+fall.bottom+','+Number(fall.vertical);
      const shape=caveFallShape(c,fall,raw,y=>this.world.getBlockId(x,y,z));if(!shape)continue;
      const prev=this.falls.get(fid);
-     const stable=prev&&prev.chunk===chunk&&!prev.drying&&Math.abs(prev.shape.low-shape.low)<.004&&Math.abs(prev.shape.high-shape.high)<.004&&Math.abs(prev.shape.half-shape.half)<.008&&!!prev.shape.foam===!!shape.foam;
+     const stable=prev&&prev.chunk===chunk&&!prev.drying&&Math.abs(prev.shape.low-shape.low)<.004&&Math.abs(prev.shape.high-shape.high)<.004&&Math.abs(prev.shape.half-shape.half)<.008&&!!prev.shape.foam===!!shape.foam&&isCeilingDrip(prev.fall)===isCeilingDrip(fall)&&Math.abs(fallBow(prev.fall.rate,prev.shape.high-prev.shape.low)-fallBow(fall.rate,shape.high-shape.low))<.015;
      const entry={fallOnly:true,id:fid,x,z,chunk,shape:stable?prev.shape:shape,fall:{...fall},target:{x,z,bottom:c.bottom,roof:c.roof,outdoor:!!c.outdoor},drying:false};
      falls.set(fid,entry);add(groups,sectorKey(x,z),entry);if(!stable)dirtyNeighbours(dirty,x,z);
     }
