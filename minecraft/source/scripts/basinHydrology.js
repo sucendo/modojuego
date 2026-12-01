@@ -1,4 +1,5 @@
 import { waterFlowVector, waterFlowChanged } from './waterFlow.js';
+import {recordCaveFall} from './caveFalls.js';
 import { liquidOccluder } from './liquidShell.js';
 import { voxelWaterColumn } from './waterVoxelsV1134.js';
 
@@ -82,7 +83,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     let v=Math.max(0,c.volume);
     const supply=Math.min(Math.max(0,(c.sourceHead??c.bottom)-c.bottom-v),Math.max(0,c.sourceRate||0)*dt,Math.max(0,capacity(c)-v));
     v+=supply;supplied+=supply;volumes.set(k,v);heads.set(k,c.bottom+v);
-    c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];
+    c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];c.incomingFalls=null;
   }
   const {edges,adjacency,covered}=topology||basinTopology(nodes);
   // Hydrostatic pressure in filled spans is determined by connected heads,
@@ -129,6 +130,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     c.flowX+=r.dx*rate;c.flowZ+=r.dz*rate;
     n.flowX+=r.dx*rate;n.flowZ+=r.dz*rate;
     if(c.bottom>n.bottom+.5){c.fallRate+=rate;c.fallEdges[r.dx>0?0:r.dx<0?1:r.dz>0?2:3]+=rate;}
+    if(!n.outdoor&&c.bottom>n.bottom+.49)recordCaveFall(c,n,r.amount,dt,Math.min(c.roof,c.bottom+volumes.get(r.from)));
     if(r.amount>0&&volumes.get(r.to)<1e-7)n.kind=c.kind;
   }
   for(const [k,c] of nodes){
@@ -405,6 +407,8 @@ export class BasinHydrology {
       for(const c of active.values()){
         const id=ck(c.x,c.z);
         if(waterFlowChanged(c))this.flowDirty.add(id);
+        const incoming=c.incomingFalls?.map(f=>f.x+','+f.z+','+f.bottom+','+Math.round(f.rate*1000)+','+Math.round(f.top*250)).join(';')||'';
+        if(incoming!==(c.renderedIncomingFalls||'')){this.dirty.add(id);c.renderedIncomingFalls=incoming;}
         if((c.volume>.001)!==((c.renderedVolume||0)>.001)||Math.abs(c.volume-(c.renderedVolume??-1))>LEVEL_DELTA||fallChanged(c))this.dirty.add(id);
       }
       this.accumulator-=BASIN_STEP;
@@ -457,7 +461,7 @@ export class BasinHydrology {
       flowX:wet.flowX||0,flowZ:wet.flowZ||0,fallRate:wet.fallRate||0,fallEdges:wet.fallEdges,fallWidth:fallWidth(wet.fallRate||0)}:null;
     const cavities=column.nodes.filter(c=>!c.outdoor);
     env.columns.set(id,{x,z,chunk,top:column.top,cavities,basinOwned:true});
-    if(oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001))caveChanged=true;
+    if(oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001||c.incomingFalls?.length))caveChanged=true;
     for(const c of cavities)env.water.set(nk(c),c.volume);
     for(const c of column.nodes){c.renderedVolume=c.volume;c.renderedFallRate=c.fallRate||0;c.renderedFallWidths=fallWidths(c);c.renderedFlow=waterFlowVector(c);}
     this.columnNeighbours(column,refresh);

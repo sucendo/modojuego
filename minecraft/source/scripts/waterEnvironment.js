@@ -3,6 +3,7 @@ import {evolveSoil} from './soilEvolution.js';
 // seconds. Solid geometry is authoritative, including player-built seals.
 import { evolveSnow } from './snowEvolution.js';
 import { voxelWaterColumn } from './waterVoxelsV1134.js';
+import {recordCaveFall} from './caveFalls.js';
 
 export const ENVIRONMENT_LIMIT = 16384;
 export const CAVITY_STEP = .25;
@@ -99,6 +100,7 @@ export function stepCavities(nodes,volumes,dt=CAVITY_STEP,drainScale=1,inPlace=f
     const room=Math.max(0,n.roof-n.bottom-(volumes.get(to)||0)-(delta.get(to)||0));
     const moved=Math.min(scaled,room,Math.max(0,donor-(spent.get(from)||0)));
     add(from,-moved);add(to,moved);spent.set(from,(spent.get(from)||0)+moved);
+    const source=nodes.get(from);recordCaveFall(source,n,moved,dt,Math.min(source.roof,source.bottom+donor));
   }
   let drained=0;
   // Proposals are complete; only each node's own original volume is read below.
@@ -244,6 +246,7 @@ export class WaterEnvironment {
     }
     let inflow=0,inletBudget=.25*dt;
     for(const [k,c] of nodes){
+      c.incomingFalls=null;
       let v=this.water.get(k)||0;
       const shared=surfaceWater(this.world,c.x,c.z);
       if(shared&&shared.bottom<=c.bottom+.001&&shared.top>c.bottom+.001){
@@ -265,7 +268,7 @@ export class WaterEnvironment {
         for(let y=Math.ceil(c.roof);y<own.bottom;y++)
           conductance=Math.min(conductance,permeability(this.world.getBlockId(c.x,y,c.z)));
         if(Number.isFinite(conductance)&&conductance>0)
-          requests.push([own,Math.min(.03,conductance)*dt]);
+          requests.push([own,Math.min(.03,conductance)*dt,true]);
       }
       // Open side entrances connect cave water to real surface water. Each
       // boundary inlet is capped; the natural surface is a declared reservoir.
@@ -286,10 +289,11 @@ export class WaterEnvironment {
           v-=returned;this.ledger.drainage+=returned;
         }
       }
-      for(const [source,wanted] of requests){
+      for(const [source,wanted,vertical=false] of requests){
         const request=Math.min(wanted,Math.max(0,c.roof-c.bottom-v-incoming),inletBudget);
         const admitted=this.takeSurface(source,request);
         incoming+=admitted;inletBudget-=admitted;
+        recordCaveFall(source,c,admitted,dt,source.top,vertical);
       }
       v+=incoming;inflow+=incoming;this.water.set(k,v);
     }

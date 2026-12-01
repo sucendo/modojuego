@@ -1,6 +1,7 @@
 // Render-only spatial partition; never writes physical volumes or save data.
 import {surfaceWater} from './waterEnvironment.js';
 import {waterFlowVector} from './waterFlow.js';
+import {caveFallShape} from './caveFalls.js';
 export const ENV_VISUAL_SECTOR=16;
 export const VISUAL_LEVEL_EPS=.004;
 const key=(x,z)=>x+','+z;
@@ -15,16 +16,24 @@ const close=(a,b)=>Math.abs(a-b)<Math.min(VISUAL_LEVEL_EPS,Math.max(.00005,Math.
 const sameSurface=(a,b)=>a?.chunk===b?.chunk&&a?.water?.bottom===b?.water?.bottom&&a?.water?.top===b?.water?.top&&a?.water?.kind===b?.water?.kind;
 export class EnvironmentSectors{
  constructor(world){this.world=world;this.clear();}
- clear(){this.caves=new Map();this.surfaces=new Map();this.snow=new Map();this.snowSupports=new Map();this.dirtyWater=new Set();this.dirtySnow=new Set();this.edited=new Set();this.nextExpiry=Infinity;}
+ clear(){this.caves=new Map();this.falls=new Map();this.surfaces=new Map();this.snow=new Map();this.snowSupports=new Map();this.dirtyWater=new Set();this.dirtySnow=new Set();this.edited=new Set();this.nextExpiry=Infinity;}
  invalidate(x,z){dirtyNeighbours(this.dirtyWater,x,z);dirtyNeighbours(this.dirtySnow,x,z);this.edited.add(key(x,z));}
  waterPlan(model,now){
-  const next=new Map(),groups=new Map(),columns=new Map(),needed=new Map(),dirty=this.dirtyWater;
+  const next=new Map(),falls=new Map(),groups=new Map(),columns=new Map(),needed=new Map(),dirty=this.dirtyWater;
   this.dirtyWater=new Set();this.nextExpiry=Infinity;
   for(const column of model.columns.values()){
    const {x,z,chunk}=column;if(!chunk.loaded||loadedChunk(this.world,x,z)!==chunk)continue;
    let relevant=false;
    for(const c of column.cavities){
     const id=key(x,z)+','+c.bottom,old=this.caves.get(id),raw=model.water.get(id)||0,wet=raw>=(c.finite?.001:.025);
+    for(const fall of c.incomingFalls??[]){
+     const fid=id+':'+fall.x+','+fall.z+','+fall.bottom+','+Number(fall.vertical);
+     const shape=caveFallShape(c,fall,raw,y=>this.world.getBlockId(x,y,z));if(!shape)continue;
+     const prev=this.falls.get(fid);
+     const stable=prev&&prev.chunk===chunk&&!prev.drying&&Math.abs(prev.shape.low-shape.low)<.004&&Math.abs(prev.shape.high-shape.high)<.004&&Math.abs(prev.shape.half-shape.half)<.008&&!!prev.shape.foam===!!shape.foam;
+     const entry={fallOnly:true,id:fid,x,z,chunk,shape:stable?prev.shape:shape,fall:{...fall},target:{x,z,bottom:c.bottom,roof:c.roof},drying:false};
+     falls.set(fid,entry);add(groups,sectorKey(x,z),entry);if(!stable)dirtyNeighbours(dirty,x,z);
+    }
     if(!wet&&!old)continue;
     const dryStart=wet?undefined:old.dryStart??now;
     if(!wet&&now-dryStart>.32)continue;
@@ -48,7 +57,17 @@ export class EnvironmentSectors{
    surfaces.set(id,value);if(!sameSurface(this.surfaces.get(id),value))dirtyNeighbours(dirty,x,z);
   }
   for(const [id] of this.surfaces)if(!surfaces.has(id)){const [x,z]=id.split(',').map(Number);dirtyNeighbours(dirty,x,z);}
-  this.caves=next;this.surfaces=surfaces;
+  for(const [id,old] of this.falls)if(!falls.has(id)){
+   const chunk=loadedChunk(this.world,old.x,old.z),column=model.columns.get(key(old.x,old.z));
+   const target=column?.cavities.find(c=>c.bottom===old.target.bottom&&c.roof===old.target.roof);
+   const until=old.until??now+.45;
+   if(chunk===old.chunk&&target&&now<until){
+    const shape=caveFallShape(target,old.fall,model.water.get(key(old.x,old.z)+','+target.bottom)||0,y=>this.world.getBlockId(old.x,y,old.z));
+    if(shape){const entry={...old,shape,drying:true,until};falls.set(id,entry);add(groups,sectorKey(old.x,old.z),entry);this.nextExpiry=Math.min(this.nextExpiry,until+.001);if(!old.drying)dirtyNeighbours(dirty,old.x,old.z);continue;}
+   }
+   dirtyNeighbours(dirty,old.x,old.z);
+  }
+  this.caves=next;this.falls=falls;this.surfaces=surfaces;
   const volumeCache=new Map(),surfaceAt=(x,z)=>surfaces.get(key(x,z))?.water??null;
   const volumesAt=(x,z)=>{
    const k=key(x,z);if(volumeCache.has(k))return volumeCache.get(k);

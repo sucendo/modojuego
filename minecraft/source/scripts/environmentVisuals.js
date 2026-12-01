@@ -55,7 +55,7 @@ export class EnvironmentVisuals {
   constructor(scene,world){
     this.world=world;this.group=new THREE.Group();scene.add(this.group);
     this.waterMaterial=applyWaterMotion(new THREE.MeshLambertMaterial({color:0x377d8b,
-      transparent:true,opacity:.48,depthWrite:false,side:THREE.DoubleSide}),'river',false,true,true);
+      transparent:true,opacity:.48,depthWrite:false,side:THREE.DoubleSide}),'river',true,true,true);
     this.waterMaterial.forceSinglePass=true;
     this.snowMaterial=new THREE.MeshLambertMaterial({color:0xf2f5fa,side:THREE.DoubleSide});
     this.iceMaterial=new THREE.MeshLambertMaterial({color:0xa6cddd,side:THREE.DoubleSide});
@@ -126,6 +126,13 @@ export class EnvironmentVisuals {
     let workCount=0;
     for(const entry of entries){
         if(workCount++%16===15)yield;
+        if(entry.fallOnly){
+          const {id,shape,drying}=entry,seen=previous.has(id);nextPresented.set(id,{fall:true});
+          const meta=(strength,alpha=1)=>({key:'fall-height:'+id,fixed:true,alphaKey:'fall-alpha:'+id+':'+alpha,alpha:drying?0:alpha,fromAlpha:seen?alpha:0,flow:[0,0],fall:strength});
+          for(const q of shape.curtains)pushWater(...q,q.map((_,i)=>meta(i>=2?1:.8)));
+          if(shape.foam)pushWater(...shape.foam,shape.foam.map(()=>meta(1,.65)));
+          continue;
+        }
         const {c,id,volume:v}=entry,drying=!entry.wet;
         nextPresented.set(id,{top:c.bottom+v,dryStart:entry.dryStart});
         const top=Math.min(c.roof,c.bottom+v),x=c.x,z=c.z;
@@ -185,17 +192,18 @@ export class EnvironmentVisuals {
       if(!positions.length)continue;
       const mesh=this.reusableMesh(old?.meshes,positions,material,layer),geometry=mesh.geometry;
       if(layer===1){
-        const heights=[],alphas=[],flow=[];
+        const heights=[],alphas=[],flow=[],falls=[];
         for(let i=0;i<motion.length;i++){
           const m=motion[i],y=positions[i*3+1];
           const h=m.fixed?{from:y,start:now,duration:0}:timeline.target(m.key,y,now,m.from);
           const a=timeline.target(m.alphaKey,m.alpha,now,m.fromAlpha);
-          flow.push(...(m.flow||[0,0]));heights.push(h.from,h.start,h.duration);alphas.push(a.from,a.to,a.start,a.duration);
+          falls.push(m.fall||0);flow.push(...(m.flow||[0,0]));heights.push(h.from,h.start,h.duration);alphas.push(a.from,a.to,a.start,a.duration);
           if(m.normal)geometry.attributes.normal.setXYZ(i,...m.normal);
         }
         this.attribute(geometry,'waterHeightMotion',heights,3);
         this.attribute(geometry,'waterAlphaMotion',alphas,4);
         this.attribute(geometry,'waterFlow',flow,2);
+        this.attribute(geometry,'waterFall',falls,1);
         if(THREE.DynamicDrawUsage!==undefined)geometry.getAttribute?.('waterFlow')?.setUsage?.(THREE.DynamicDrawUsage);
         bindWaterFlow(geometry,motion);
         geometry.computeBoundingBox();
