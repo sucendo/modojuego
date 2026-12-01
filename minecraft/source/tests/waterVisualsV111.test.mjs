@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {waterDepthColor,waterOpacity,applyWaterMotion,updateWaterAnimation} from '../scripts/waterVisuals.js';
+import {waterDepthColor,waterOpacity,applyWaterMotion,updateWaterAnimation,waterfallHalfWidth} from '../scripts/waterVisuals.js';
 
 test('water gets naturally darker with depth, including ocean and oasis palettes',()=>{
   for(const [kind,type] of [['river','classic'],['lake','jungle'],['lake','ocean'],['oasis','desert']]){
@@ -61,4 +61,11 @@ test('water height and shoreline opacity interpolate on the GPU with one unwrapp
   assert.match(sa.vertexShader,/modelMatrix\*vec4\(transformed/);
   updateWaterAnimation(9000000,'low',false);
   assert.equal(sa.uniforms.waterAnimationTime.value,9000,'transition time never wraps at the wave animation period');
+});
+
+test('shared waterfall profile and shader maintain descending movement in low quality',()=>{
+ assert.ok(waterfallHalfWidth(.001)>=.32);assert.ok(waterfallHalfWidth(.3)>waterfallHalfWidth(.001));assert.ok(waterfallHalfWidth(.6)<.5);assert.ok(waterfallHalfWidth(.6,true)<=.0751);
+ const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>\n#include <emissivemap_fragment>'};
+ applyWaterMotion({},'river',true,true,true).onBeforeCompile(shader);
+ assert.match(shader.fragmentShader,/waterWorldPosition.y\*6.8\+waterClock\*9.0/);assert.match(shader.fragmentShader,/max\(\.45,waterWaves\)/);assert.match(shader.fragmentShader,/totalEmissiveRadiance\+=/);
 });

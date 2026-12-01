@@ -31,6 +31,14 @@ export function waterOpacity(kind,type){
   return type==='ocean'?.69:kind==='lake'?.58:.52;
 }
 
+// Same visual discharge curve for surface and cave curtains. A free-falling
+// sheet keeps at least 64% of a voxel's width; seepage remains a narrow drip.
+// This is visual only, not a physical cross-section used by the solver.
+export function waterfallHalfWidth(rate,seepage=false){
+  const q=Math.sqrt(clamp((Number(rate)||0)/.6));
+  return seepage?.025+.05*q:.32+.175*q;
+}
+
 /** Shader-local highlights: no extra geometry, render passes or texture fetches. */
 export function applyWaterMotion(material,kind,withFalls=false,withTransition=false,withFlow=false){
   // Ice has a fixed surface. Its lighting and depth tint still respond to day/night.
@@ -63,10 +71,15 @@ export function applyWaterMotion(material,kind,withFalls=false,withTransition=fa
       (withTransition?'diffuseColor.a*=waterOpacityMix; if(diffuseColor.a<0.001)discard;\n':'')+
       (withFalls?
         'if(waterfallMix>0.01){\n'+
-        ' float streak=sin(waterWorldPosition.y*5.2+waterClock*4.5+waterWorldPosition.x*.8+waterWorldPosition.z*.8);\n'+
+        ' float fallStrength=min(1.0,waterfallMix);\n'+
+        ' float streak=sin(waterWorldPosition.y*6.8+waterClock*9.0+waterWorldPosition.x*2.7+waterWorldPosition.z*2.1);\n'+
+        ' float verticalLane=0.55+0.45*sin(waterWorldPosition.x*17.0+waterWorldPosition.z*13.0);\n'+
+        ' float movingStreak=pow(max(0.0,streak),3.0)*verticalLane;\n'+
         (lava?
           ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.0,.48,.13),waterfallMix*(.07+.18*waterWaves*max(0.0,streak)));\n':
-          ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.73,.90,.99),waterfallMix*(.13+.26*waterWaves*max(0.0,streak)));\n')+
+          ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.77,.94,1.0),fallStrength*(.23+.40*max(.45,waterWaves)*movingStreak));\n'+
+          ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.85,.96,1.0),clamp(waterfallMix-1.0,0.0,.35)*.45);\n'+
+          ' diffuseColor.a=min(1.0,diffuseColor.a*(1.0+fallStrength*.24));\n')+
         '}\n':'')+
       (withFlow?
         'float currentSpeed=length(waterCurrent);\n'+
@@ -95,8 +108,10 @@ export function applyWaterMotion(material,kind,withFalls=false,withTransition=fa
        ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.71,.88,.96),waterWaves*(.038+.17*fresnel+.13*sparkle));\n'+
        ' diffuseColor.a*=1.0-waterWaves*.095*(1.0-fresnel);\n')+
       '}');
+    if(withFalls&&!lava)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n totalEmissiveRadiance+=vec3(.055,.105,.13)*min(1.0,waterfallMix);');
   };
-  material.customProgramCacheKey=()=>`minecraft-water-v1166-${kind==='lava'?'lava':'liquid'}-${withFalls?'falls':'flat'}-${withTransition?'transition':'fixed'}-${withFlow?'current':'still'}`;
+  material.customProgramCacheKey=()=>`minecraft-water-v11952-${kind==='lava'?'lava':'liquid'}-${withFalls?'falls':'flat'}-${withTransition?'transition':'fixed'}-${withFlow?'current':'still'}`;
   return material;
 }
 

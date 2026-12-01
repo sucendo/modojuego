@@ -1,5 +1,6 @@
 // Transient visual evidence of actual transfers, never saved or counted as water.
 import {exposedLiquidIntervals,exposedLiquidTop} from './liquidShell.js';
+import {waterfallHalfWidth} from './waterVisuals.js';
 export const CAVE_FALL_MIN=.0005;
 export function recordCaveFall(source,target,amount,dt,top,vertical=false){
  if(!target||target.outdoor||!(dt>0)||!(amount/dt>=CAVE_FALL_MIN))return;
@@ -17,14 +18,18 @@ export function caveFallShape(target,fall,volume,blockAt){
  if(!span||span.top-span.bottom<.04)return null;
  const dx=fall.x-target.x,dz=fall.z-target.z;
  if(!fall.vertical&&Math.abs(dx)+Math.abs(dz)!==1)return null;
- const half=Math.max(.025,Math.min(fall.vertical?.075:.46,Math.sqrt(fall.rate/.6)*.5));
+ const half=waterfallHalfWidth(fall.rate,fall.vertical),lower=fall.vertical?half:half*.94;
  const x=target.x+(fall.vertical?0:dx*.485),z=target.z+(fall.vertical?0:dz*.485);
- const points=(w,axis)=>axis==='x'?[[x-w,span.top,z],[x+w,span.top,z],[x+w,span.bottom,z],[x-w,span.bottom,z]]:
- [[x,span.top,z-w],[x,span.top,z+w],[x,span.bottom,z+w],[x,span.bottom,z-w]];
+ // Slight overlap into the receiving liquid closes tiny visual gaps caused
+ // by the independent surface hysteresis; never penetrate a dry solid floor.
+ const landing=volume>.025&&Math.abs(span.bottom-low)<.002&&exposedLiquidTop(low,blockAt);
+ const foot=landing?Math.max(target.bottom,span.bottom-.006):span.bottom;
+ const points=(w,axis)=>axis==='x'?[[x-w,span.top,z],[x+w,span.top,z],[x+lower,foot,z],[x-lower,foot,z]]:
+ [[x,span.top,z-w],[x,span.top,z+w],[x,foot,z+lower],[x,foot,z-lower]];
  const curtains=fall.vertical?[points(half,'x'),points(half,'z')]:[points(half,dx?'z':'x')];
  let foam=null;
- if(volume>.025&&Math.abs(span.bottom-low)<.002&&exposedLiquidTop(low,blockAt)){
-  const fx=target.x+dx*.32*(fall.vertical?0:1),fz=target.z+dz*.32*(fall.vertical?0:1),w=Math.min(.13,half*.8),y=low+.006;
+ if(landing){
+  const fx=target.x+dx*.32*(fall.vertical?0:1),fz=target.z+dz*.32*(fall.vertical?0:1),w=Math.min(.18,half*.65),y=low+.012;
   foam=[[fx-w,y,fz-w],[fx-w,y,fz+w],[fx+w,y,fz+w],[fx+w,y,fz-w]];
  }
  return {curtains,foam,low:span.bottom,high:span.top,half};

@@ -13,7 +13,7 @@ import { landmarkForChunk, paintLandmark } from './landmarks.js';
 import { TERRAIN_V11, hydrologyColumn } from './hydrology.js';
 import { TERRAIN_V112, hydrologyColumnV112, freezeColumn, ICE_THICKNESS } from './hydrologyV112.js';
 import { TERRAIN_HYBRID_V112, hybridHydrologyColumn, makeHybridContext } from './hybridHydrology.js';
-import { waterDepthColor, waterOpacity, applyWaterMotion } from './waterVisuals.js';
+import { waterDepthColor, waterOpacity, applyWaterMotion, waterfallHalfWidth } from './waterVisuals.js';
 import { voxelWaterColumn, exposedVoxelSide, sourceWaterBlocked, isDownstreamWaterfallEdge, mergeCoplanarWaterSurfaces } from './waterVoxelsV1134.js';
 import { hydraulicBedAfterEdit } from './hydraulicColumnV1147.js';
 import { exposedLiquidIntervals, exposedLiquidTop } from './liquidShell.js';
@@ -682,13 +682,14 @@ export class WorldChunk extends THREE.Group {
           const lower=joinsLower?cornersAt(nx,nz):null;
           const lowerCorners=!lower?null:dx>0?[lower[0],lower[3]]:dx<0?[lower[1],lower[2]]:
             dz>0?[lower[0],lower[1]]:[lower[3],lower[2]];
+          // Keep the receiving height at the shared boundary; do not extend a clipped span through rock.
           const bottomA=lowerCorners?.[0]?.top??bottom,bottomB=lowerCorners?.[1]?.top??bottom;
           const flowLength=Math.hypot(cell.flowX||0,cell.flowZ||0);
           // Outside simulation, use a nominal natural river discharge only
           // for shaping the curtain; never create or activate physical water.
           const nominal=.3*(voxel.top-voxel.bottom)*(flowLength?Math.abs(dx?cell.flowX:cell.flowZ)/flowLength:1);
           const edgeRate=cell.finite?(cell.fallEdges?.[dx>0?0:dx<0?1:dz>0?2:3]??cell.fallRate):nominal;
-          const halfWidth=waterfall&&cascades?Math.max(.04,Math.min(.5,Math.sqrt(Math.max(0,edgeRate||0)/.6)*.5)):.5;
+          const halfWidth=waterfall&&cascades?waterfallHalfWidth(edgeRate):.5;
           const continues=(side)=>{
             if(!waterfall||!cascades||!neighbor)return false;
             const tx=dx?0:side,tz=dx?side:0,up=voxelAt(x+tx,z+tz),down=voxelAt(nx+tx,nz+tz);
@@ -702,17 +703,19 @@ export class WorldChunk extends THREE.Group {
           // share the exact seam instead of tapering every tile separately.
           const lowA=continues(-1)?-.5:-halfWidth,lowB=continues(1)?.5:halfWidth;
           if(topA<=bottom&&topB<=bottom)continue;
+          // A receiving slope must never invert the waterfall's upper edge.
+          const upperA=Math.max(bottom,bottomA,topA),upperB=Math.max(bottom,bottomB,topB);
           if(dx){
             const edge=x+dx*.5;
-            group.verts.push(edge,Math.max(bottom,topA),z-.5,edge,Math.max(bottom,topB),z+.5,
+            group.verts.push(edge,upperA,z-.5,edge,upperB,z+.5,
               edge,bottomB,z+lowB,edge,bottomA,z+lowA);
           }else{
             const edge=z+dz*.5;
-            group.verts.push(x-.5,Math.max(bottom,topA),edge,x+.5,Math.max(bottom,topB),edge,
+            group.verts.push(x-.5,upperA,edge,x+.5,upperB,edge,
               x+lowB,bottomB,edge,x+lowA,bottomA,edge);
           }
-          group.motion.push({...motionFor(x,z,edgeCorners[0],Math.max(bottom,topA)),normal:null},
-            {...motionFor(x,z,edgeCorners[1],Math.max(bottom,topB)),normal:null},
+          group.motion.push({...motionFor(x,z,edgeCorners[0],upperA),normal:null},
+            {...motionFor(x,z,edgeCorners[1],upperB),normal:null},
             lowerCorners?.[1]?{...motionFor(x,z,lowerCorners[1],bottomB),normal:null}:
               {...motionFor(x,z,{key:`fixed:${x},${z},${dx},${dz},1,${bottom}`},bottom),fixed:true},
             lowerCorners?.[0]?{...motionFor(x,z,lowerCorners[0],bottomA),normal:null}:

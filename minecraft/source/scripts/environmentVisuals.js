@@ -57,6 +57,7 @@ export class EnvironmentVisuals {
     this.waterMaterial=applyWaterMotion(new THREE.MeshLambertMaterial({color:0x377d8b,
       transparent:true,opacity:.48,depthWrite:false,side:THREE.DoubleSide}),'river',true,true,true);
     this.waterMaterial.forceSinglePass=true;
+    this.waterMaterial.polygonOffset=true;this.waterMaterial.polygonOffsetFactor=-1;this.waterMaterial.polygonOffsetUnits=-1;
     this.snowMaterial=new THREE.MeshLambertMaterial({color:0xf2f5fa,side:THREE.DoubleSide});
     this.iceMaterial=new THREE.MeshLambertMaterial({color:0xa6cddd,side:THREE.DoubleSide});
     this.snowMeshes=[];this.snowRevision=-1;this.snowChunkRevision=-1;
@@ -129,8 +130,10 @@ export class EnvironmentVisuals {
         if(entry.fallOnly){
           const {id,shape,drying}=entry,seen=previous.has(id);nextPresented.set(id,{fall:true});
           const meta=(strength,alpha=1)=>({key:'fall-height:'+id,fixed:true,alphaKey:'fall-alpha:'+id+':'+alpha,alpha:drying?0:alpha,fromAlpha:seen?alpha:0,flow:[0,0],fall:strength});
-          for(const q of shape.curtains)pushWater(...q,q.map((_,i)=>meta(i>=2?1:.8)));
-          if(shape.foam)pushWater(...shape.foam,shape.foam.map(()=>meta(1,.65)));
+          for(const q of shape.curtains)pushWater(...q,q.map((_,i)=>meta(i>=2?1.35:1)));
+          // Use the receiving curtain's foot as a soft highlight instead of a
+          // second overlapping horizontal plane (which produced bright stripes).
+          // Geometry stays in the same sector mesh and render pass.
           continue;
         }
         const {c,id,volume:v}=entry,drying=!entry.wet;

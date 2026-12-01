@@ -16,7 +16,7 @@ import {TERRAIN_HYBRID_V112,hybridHydrologyColumn,makeHybridContext} from '../sc
 import {hydrographyDebugSources} from '../scripts/hydrographyV1140.js';
 import {hydrographyDebugNetworkV1141} from '../scripts/hydrographyV1141.js';
 import {hydrographyDebugNetworkV1142} from '../scripts/hydrographyV1142.js';
-import {waterDepthColor,waterOpacity,applyWaterMotion} from '../scripts/waterVisuals.js';
+import {waterDepthColor,waterOpacity,applyWaterMotion,waterfallHalfWidth} from '../scripts/waterVisuals.js';
 import {waterCornerHeight,exposedBankFace} from '../scripts/waterGeometry.js';
 import {voxelWaterColumn,exposedVoxelSide,isDownstreamWaterfallEdge,mergeCoplanarWaterSurfaces} from '../scripts/waterVoxelsV1134.js';
 import {hydraulicBedAfterEdit} from '../scripts/hydraulicColumnV1147.js';
@@ -69,7 +69,7 @@ const WorldChunk=vm.runInNewContext(raw,{waterFlowVector,bindWaterFlow,refreshWa
  makeFadeMaterial:()=>{},disposeFadeMaterial:()=>{},clampFade:a=>a,
  biomeForType,terrainHeight,advancedSurfaceHeight,isCave,geologyColumn,advancedUndergroundBlock,
  TERRAIN_V10,TERRAIN_HYBRID,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112,LEGACY_HEIGHT,hybridSurfaceHeight,transitionWeight,hybridHydrologyColumn,makeHybridContext,
- hydrologyColumn,hydrologyColumnV112,freezeColumn,waterfallFaces,ICE_THICKNESS,waterTint,waterDepthColor,waterOpacity,applyWaterMotion,
+ hydrologyColumn,hydrologyColumnV112,freezeColumn,waterfallFaces,ICE_THICKNESS,waterTint,waterDepthColor,waterOpacity,applyWaterMotion,waterfallHalfWidth,
  waterCornerHeight,exposedBankFace,voxelWaterColumn,exposedVoxelSide,
  isDownstreamWaterfallEdge,mergeCoplanarWaterSurfaces,
  hydraulicBedAfterEdit,exposedLiquidIntervals,exposedLiquidTop,
@@ -709,4 +709,13 @@ test('fractional untouched cascades have the same initial sheet as finite water 
   const natural=render(false),finite=render(true);assert.equal(natural.length,finite.length);
   assert.ok(natural.every((value,i)=>Math.abs(value-finite[i])<1e-6),'natural and simulated liquid share the complete mesh, not just the falling face');
  }
+});
+
+test('low-discharge outdoor cascade retains a broad lower edge instead of a pointed triangle',()=>{
+ const c=syntheticSheet();c.hydrologyLookup=()=>null;c.hydrologyGroundLookup=()=>.5;
+ c.waterColumns[5]={kind:'river',bed:4.5,y:4.35,depth:.1,flowX:1,flowZ:0,dynamic:true,finite:true,fallRate:.001,fallEdges:[.001,0,0,0]};c.hydrologyGround[5]=4.5;
+ c.waterColumns[6]={kind:'river',bed:.5,y:.35,depth:.1,dynamic:true,finite:true};
+ c.generateWater();const g=c.children.find(m=>m.geometry?.waterFall).geometry,p=g.position.array,f=g.waterFall.array;
+ let found=false;for(let i=0;i<f.length;i+=4)if(f[i]===1&&p[i*3+1]-p[(i+2)*3+1]>3){found=true;assert.ok(Math.abs(p[(i+2)*3+2]-p[(i+3)*3+2])>=.64-1e-6);}
+ assert.ok(found);
 });
