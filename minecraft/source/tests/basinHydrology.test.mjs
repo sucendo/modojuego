@@ -490,3 +490,89 @@ test('fed waterfalls remain continuous for five simulated minutes across all roo
   assert.ok(a.fallRate<.001);assert.ok(!a.visualOutgoingFalls?.length);assert.ok(!b.visualIncomingFalls?.length);
  }
 });
+
+function borderFlowFixture(permanent=true){
+ const f=waterfallFixture(),b=f.world.hydrology.basins;
+ const a=f.chunks.get('0,0'),d=f.chunks.get('1,0');
+ for(let y=1;y<=4;y++)f.blocks.delete(`32,${y},1`);
+ const wet=(bed,source)=>({kind:'river',bed,y:bed+.75,depth:1,flowX:1,flowZ:0,source,stable:true});
+ a.waterColumns[63]=wet(4.5,permanent);a.naturalWaterColumns[63]=wet(4.5,permanent);
+ d.waterColumns[32]=wet(.5,false);d.naturalWaterColumns[32]=wet(.5,false);d.hydrologyGround[32]=.5;d.naturalWaterGround[32]=.5;
+ // Isolate exactly two known columns; no artificial frontier sources.
+ if(!permanent){a.waterColumns[62]=null;a.naturalWaterColumns[62]=null;}
+ b.seedColumn(31,1);b.seedColumn(32,1);b.expand=()=>{};
+ return {...f,b,a,d};
+}
+test('a known spring and its waterfall transfer remain active after upstream chunk unload',()=>{
+ const f=borderFlowFixture(),b=f.b;
+ const lip=()=>b.columns.get('31,1').nodes.find(n=>n.outdoor);
+ const receiver=()=>b.columns.get('32,1').nodes.find(n=>n.outdoor);
+ for(let i=0;i<30;i++)b.update(.1);
+ const supplied=b.ledger.supplied,volume=receiver().volume;
+ f.a.loaded=false;
+ for(let i=0;i<80;i++)b.update(.1);
+ assert.equal(b.columns.get('31,1').chunk,null,'no retained upstream terrain reference');
+ assert.ok(b.active.has('31,1,4.5'));
+ assert.ok(b.ledger.supplied>supplied+.1);assert.ok(receiver().volume>volume);
+ assert.ok(lip().fallRate>0||receiver().volume>3);
+ assert.ok(Math.abs(b.balanceError())<1e-8);
+ const snapshot=JSON.parse(JSON.stringify(b.snapshot())),before=b.total();
+ const reload=borderFlowFixture();reload.b.clear();reload.a.loaded=false;reload.b.restore(snapshot);reload.b.reconcileChunk(reload.d);
+ assert.ok(Math.abs(reload.b.total()-before)<1e-9);
+ const previous=reload.b.ledger.supplied;for(let i=0;i<80;i++)reload.b.update(.1);
+ assert.ok(reload.b.ledger.supplied>previous);
+ assert.ok(Math.abs(reload.b.balanceError())<1e-8);
+});
+test('detached finite water debits the same stored volume and cannot become a spring',()=>{
+ const f=borderFlowFixture(false),b=f.b;f.a.loaded=false;
+ const before=b.total(),initial=b.columns.get('31,1').nodes[0].volume;
+ for(let i=0;i<100;i++)b.update(.1);
+ assert.equal(b.ledger.supplied,0);
+ assert.ok(b.columns.get('31,1').nodes[0].volume<initial);
+ assert.ok(Math.abs(b.total()+b.ledger.evaporated+b.ledger.infiltrated+b.ledger.discharged-before)<1e-8);
+ f.a.loaded=true;b.reconcileChunk(f.a);
+ assert.equal(b.columns.get('31,1').chunk,f.a);
+ assert.ok(Math.abs(b.balanceError())<1e-8);
+});
+test('a previously observed external river inlet survives unloading but a managed dam invalidates it',()=>{
+ const f=waterfallFixture(),b=f.world.hydrology.basins;
+ b.seedColumn(32,1);b.expand=()=>{};
+ const c=b.columns.get('32,1').nodes.find(n=>n.outdoor);
+ assert.ok(c.sourceRate>0);const upstream=f.chunks.get('0,0');upstream.loaded=false;
+ b.update(.1);assert.ok(c.sourceRate>0);
+ upstream.loaded=true;
+ for(let y=5;y<=15;y++)f.blocks.set(`31,${y},1`,3);
+ b.seedColumn(31,1);b.update(.1);
+ assert.equal(c.sourceRate,0,'managed blocked neighbor is not a permanent source');
+ upstream.loaded=false;b.update(.1);assert.equal(c.sourceRate,0);
+});
+test('an unobserved unloaded neighbor does not create an infinite inlet',()=>{
+ const f=waterfallFixture(),b=f.world.hydrology.basins;
+ f.chunks.get('0,0').loaded=false;b.seedColumn(32,1);b.expand=()=>{};b.update(.1);
+ assert.equal(b.columns.get('32,1').nodes.find(n=>n.outdoor).sourceRate,0);
+ assert.equal(b.ledger.supplied,0);
+});
+
+test('a known 500-column upstream path is not retired just because the player is at its downstream end',()=>{
+ const f=borderFlowFixture(false),b=f.b;
+ f.a.loaded=false;
+ const lip=b.columns.get('31,1').nodes.find(n=>n.outdoor);
+ lip.volume=.5;
+ // Explicitly known, already explored hydraulic spans. This is not a
+ // reconstruction of unknown terrain or a fabricated inlet at the lip.
+ for(let x=-469;x<=30;x++){
+  const n={x,z:1,bottom:4.5,roof:15.5,outdoor:true,kind:'river',volume:.5+(31-x)*.002,
+    ...(x===-469?{springHead:6.5}:{}),backgroundInlets:[]};
+  b.nodes.set(`${x},1,4.5`,n);b.columns.set(`${x},1`,{x,z:1,chunk:null,nodes:[n]});
+ }
+ b.savedNodes=b.nodes.size;b.ledger.initial=b.total();
+ b.setFocus(32,1);
+ const before=b.columns.get('32,1').nodes.find(n=>n.outdoor).volume;
+ for(let i=0;i<80;i++)b.update(.1,{x:32,z:1});
+ assert.ok(b.active.has('-469,1,4.5'));assert.ok(b.topology.edges.length>=501);
+ assert.equal(b.detachedColumns(),501);
+ assert.ok(b.ledger.supplied>.1);
+ assert.ok(lip.sourceRate===0,'no artificial local supply');
+ assert.ok(b.columns.get('32,1').nodes.find(n=>n.outdoor).volume>before);
+ assert.ok(Math.abs(b.balanceError())<1e-8);
+});

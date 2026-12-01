@@ -1,4 +1,4 @@
-import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES } from './basinHydrology.js';
+import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES, BASIN_COLUMNS, BASIN_NODES } from './basinHydrology.js';
 import { resources } from './blocks.js';
 import { migrateFogPreferences } from './fogAtmosphere.js';
 import { t } from './i18n.js';
@@ -154,7 +154,31 @@ function validateHydrology(raw) {
       if(!Array.isArray(b.focus)||b.focus.length!==2||b.focus.some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000))invalidFile();
       focus=[...b.focus];
     }
-    basins={columns,displaced,...(focus?{focus}:{})};
+    let continuity;
+    if(b.continuity!==undefined){
+      if(!Array.isArray(b.continuity)||b.continuity.length>BASIN_COLUMNS)invalidFile();
+      const byColumn=new Map(columns.map(c=>[c.slice(0,2).join(','),c[2]])),seen=new Set();let nodes=0;
+      continuity=b.continuity.map(row=>{
+        if(!Array.isArray(row)||row.length!==3||!Array.isArray(row[2]))invalidFile();
+        const [x,z,spans]=row,id=[x,z].join(','),records=byColumn.get(id);
+        if(!Number.isSafeInteger(x)||!Number.isSafeInteger(z)||seen.has(id)||!records||records.length!==spans.length)invalidFile();
+        seen.add(id);const floors=new Map(records.map(r=>[r[0],r[1]])),checked=new Set();
+        for(const n of spans){
+          if(!Array.isArray(n)||n.length!==9||++nodes>BASIN_NODES)invalidFile();
+          const [bottom,roof,outdoor,perm,seepTo,seepRate,oceanHead,springHead,links]=n;
+          if(!floors.has(bottom)||checked.has(bottom)||!validNumber(roof,bottom,255)||roof<=bottom||roof-bottom+1e-8<floors.get(bottom)||typeof outdoor!=='boolean'||!validNumber(perm,0,.0012)||!validNumber(seepRate,0,.03)||
+            !(seepTo===null||floors.has(seepTo)&&seepTo<bottom)||!(oceanHead===null||validNumber(oceanHead,bottom,255))||!(springHead===null||validNumber(springHead,bottom,256))||!Array.isArray(links)||links.length>4)invalidFile();
+          const sides=new Set();
+          for(const link of links){
+            if(!Array.isArray(link)||link.length!==3||!Number.isInteger(link[0])||!Number.isInteger(link[1])||Math.abs(link[0])+Math.abs(link[1])!==1||!validNumber(link[2],bottom,255))invalidFile();
+            const side=link.slice(0,2).join(',');if(sides.has(side))invalidFile();sides.add(side);
+          }
+          checked.add(bottom);
+        }
+        return [x,z,spans];
+      });
+    }
+    basins={columns,displaced,...(focus?{focus}:{}),...(continuity?{continuity}:{})};
   }
   // Legacy v1 water volumes accumulated on camera approach and caused the
   // artificial flooding. Drop just those transient cells when opening an
