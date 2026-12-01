@@ -1,5 +1,6 @@
 const MESSAGES = {
   es: {
+    captureTitle:"Diagnóstico de rendimiento",captureHelp:"Captura local, sin enviar datos. Inicia y vuelve a jugar; el menú pausa la captura.",captureStart:"Iniciar captura",captureStop:"Detener captura",captureExport:"Exportar diagnóstico JSON",captureDuration:"Duración",captureRunning:"Capturando",captureReady:"Informe listo",captureIdle:"Sin captura",
     touchFullscreen:'Pantalla completa',touchJump:'Saltar',touchAction:'Acción',touchUse:'Usar / colocar',touchTool:'Pico',touchInventory:'Inventario',touchMenu:'Menú',touchMove:'Mover personaje',touchLook:'Arrastra para mirar',
     menuQuickActions: 'Partida y herramientas',
 
@@ -202,6 +203,7 @@ const MESSAGES = {
     craftRequiresTable:'La cuadrícula 3×3 requiere una mesa de trabajo; úsala con clic derecho.',
   },
   en: {
+    captureTitle:"Performance diagnostics",captureHelp:"Local capture, no uploads. Start and return to gameplay; menus pause capture.",captureStart:"Start capture",captureStop:"Stop capture",captureExport:"Export diagnostic JSON",captureDuration:"Duration",captureRunning:"Recording",captureReady:"Report ready",captureIdle:"No capture",
     touchFullscreen:'Fullscreen',touchJump:'Jump',touchAction:'Action',touchUse:'Use / place',touchTool:'Pickaxe',touchInventory:'Inventory',touchMenu:'Menu',touchMove:'Move player',touchLook:'Drag to look',
     menuQuickActions: 'Game and tools',
 
@@ -391,6 +393,7 @@ const MESSAGES = {
     craftRequiresTable:'3×3 crafting requires a workbench; right click an existing one.',
   },
   fr: {
+    captureTitle:"Diagnostic de performances",captureHelp:"Capture locale, sans envoi. Lancez puis reprenez le jeu ; le menu met la capture en pause.",captureStart:"Démarrer la capture",captureStop:"Arrêter la capture",captureExport:"Exporter le diagnostic JSON",captureDuration:"Durée",captureRunning:"Capture en cours",captureReady:"Rapport prêt",captureIdle:"Aucune capture",
     touchFullscreen:'Plein écran',touchJump:'Sauter',touchAction:'Action',touchUse:'Utiliser / poser',touchTool:'Pioche',touchInventory:'Inventaire',touchMenu:'Menu',touchMove:'Déplacer le personnage',touchLook:'Glisser pour regarder',
     menuQuickActions: 'Partie et outils',
 

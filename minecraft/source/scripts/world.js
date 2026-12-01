@@ -437,13 +437,14 @@ export class World extends THREE.Group {
 
   buildChunk(chunk) {
     if(chunk.parent!==this || chunk.loaded)return;
-    const start=performance.now();
+    const start=performance.now(),trace=this.diagnostics?.begin();
     chunk.generate();
     this.hydrology?.reconcileChunk(chunk);
     chunk.setFade(chunk.fade);
     this.generationMsLast=performance.now()-start;
     this.generationMsTotal+=this.generationMsLast;
     this.generationCount++;this.snowChunkRevision++;
+    if(trace)this.diagnostics.end('chunkBuild',trace,{chunk:[chunk.userData.x,chunk.userData.z]});
   }
 
   scheduleChunkGeneration() {

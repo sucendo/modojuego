@@ -220,6 +220,7 @@ export class WaterEnvironment {
     this.elapsed=Math.min(.5,this.elapsed+Math.max(0,dt));
     if(this.elapsed<CAVITY_STEP)return;
     this.elapsed-=CAVITY_STEP;
+    const trace=this.diagnostics?.begin();
     // Fixed work budget: no flood fill of the entire world on a frame.
     for(let i=0;i<48&&this.scan.length;i++){
       const [x,z]=this.scan[this.cursor++%this.scan.length];
@@ -231,7 +232,8 @@ export class WaterEnvironment {
         c.snowTime=this.seconds;
       }
     }
-    this.step(CAVITY_STEP);
+    if(trace)this.diagnostics.end('environmentScan',trace);
+    const stepTrace=this.diagnostics?.begin();this.step(CAVITY_STEP);if(stepTrace)this.diagnostics.end('cavityStep',stepTrace);
   }
   step(dt){
     const nodes=new Map();

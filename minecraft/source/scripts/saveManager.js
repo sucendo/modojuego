@@ -1139,16 +1139,20 @@ export class IndexedSaveManager extends SaveManager {
   async saveLocal(showMessage = true) {
     if (!this.index && !await this.initialize()) return false;
     let stage='snapshot';
+    let trace=this.diagnostics?.begin();
     try {
       const snapshot = this.createSnapshot();
       const current = this.currentWorld();
+      if(trace)this.diagnostics.end('saveSnapshot',trace);trace=this.diagnostics?.begin();
       const serialized=JSON.stringify(snapshot);
+      if(trace)this.diagnostics.end('saveSerialize',trace,{characters:serialized.length});trace=this.diagnostics?.begin();
       if(!current)throw new SaveFileError('noSave');
       stage='write';
       const updated = { ...this.index, worlds: this.index.worlds.map(w => w.id === current.id
         ? { ...w, savedAt: snapshot.savedAt, seed: snapshot.world.params.seed, type: normalizeWorldType(snapshot.world.type), terrainVersion: snapshot.world.terrainVersion || 1 } : w) };
       const change=this.changeSerial,pose=[...snapshot.player.position,...snapshot.player.quaternion];
       await this.store.commit([[this.slotKey(current.id),serialized],[INDEX_KEY,JSON.stringify(updated)]]);
+      if(trace)this.diagnostics.end('saveCommitElapsed',trace);trace=null;
       this.index=updated;this.sizes.set(current.id,serialized.length*2);
       this.dirty=this.changeSerial!==change;
       this.lastSavedPlaytimeMs = snapshot.playtime.totalMs;
@@ -1158,6 +1162,7 @@ export class IndexedSaveManager extends SaveManager {
       if (showMessage) this.showStatus('saved');
       return true;
     } catch (error) {
+      if(trace)this.diagnostics.end('saveFailedElapsed',trace,{stage,errorName:String(error?.name||'Error')});
       this.saveFailure(error,stage);
       if (showMessage) this.showStatus(this.lastSaveError,true);
       return false;

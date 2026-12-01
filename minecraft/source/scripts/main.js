@@ -25,6 +25,8 @@ import { setupPerformanceUI } from './performanceUI.js';
 import { DistantTerrain } from './distantTerrain.js';
 import { updateWaterAnimation } from './waterVisuals.js';
 import { EnvironmentVisuals, UnderwaterVision } from './environmentVisuals.js';
+import {PerformanceCapture} from './performanceCapture.js';
+import {setupCaptureUI} from './performanceCaptureUI.js';
 
 // UI Setup
 const stats = new Stats();
@@ -106,19 +108,32 @@ const underwaterVision = new UnderwaterVision(scene,renderer,world,[
 ]);
 const performancePanel=setupPerformanceUI({renderer,world,sun,atmosphere});
 performancePanel.setDistantTerrain(distantTerrain);
+const diagnostics=new PerformanceCapture({context:()=>{
+  const h=world.hydrology,b=h?.basins,e=h?.environment,draw=renderer.info.render,mem=renderer.info.memory;
+  const loaded=[...world.chunkIndex.values()].filter(c=>c.loaded),p=player.position;
+  return {position:[p.x,p.y,p.z],world:{type:world.type,seed:world.params.seed,terrainVersion:world.terrainVersion,day:saves.dayNight.day,timeMs:saves.dayNight.timeMs},
+    device:{userAgent:navigator.userAgent,logicalCores:navigator.hardwareConcurrency??null,deviceMemoryGiB:navigator.deviceMemory??null,viewport:[innerWidth,innerHeight],pixelRatio:renderer.getPixelRatio(),jsHeapBytes:performance.memory?.usedJSHeapSize??null},
+    graphics:{quality:performancePanel.quality,adaptive:performancePanel.autoEnabled,shadowEnabled:renderer.shadowMap.enabled,shadowSize:sun.shadow.mapSize.x,calls:draw.calls,triangles:draw.triangles,geometries:mem.geometries,textures:mem.textures},
+    terrain:{loaded:loaded.length,pending:world.pendingChunks.length,nearRadius:world.getRenderDistance(),horizonRadius:world.getHorizonDistance(),generationCount:world.generationCount,lastBuildMs:world.generationMsLast,totalBuildMs:world.generationMsTotal,voxelBytes:loaded.reduce((sum,c)=>sum+(c.voxels?.byteLength||0),0),lodTriangles:distantTerrain.triangles,lodPending:distantTerrain.pendingTiles},
+    water:{managedColumns:b?.columns.size,activeNodes:b?.active?.size??0,managedNodes:b?.nodes.size,parkedColumns:b?.restored.size,meshQueue:b?.meshQueue.size,activationQueue:b?.activation.length,cachedColumns:e?.columns.size,environmentRecords:e?.water.size,revision:e?.revision},
+    snow:{records:e?.snow.size,revision:e?.snowRevision,meshes:environmentVisuals.snowMeshes.length},soil:{records:e?.soil.size},animals:animals.entries.size,save:{estimatedBytes:saves.storageUsage?.(),lastSuccessfulSave:saves.lastSaveSuccess,lastFailure:saves.lastSaveFailure}};
+}});
+world.diagnostics=diagnostics;world.hydrology.basins.diagnostics=diagnostics;world.hydrology.environment.diagnostics=diagnostics;environmentVisuals.diagnostics=diagnostics;
 const orbitOffset=new THREE.Vector3(16,16,16);
 let previousTime = performance.now();
 let contextLost=false;
-renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();contextLost=true;player.controls.unlock();});
-renderer.domElement.addEventListener('webglcontextrestored',()=>{contextLost=false;previousTime=performance.now();sun.shadow.needsUpdate=true;});
+renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();contextLost=true;diagnostics.event('webgl-context-lost');diagnostics.pause();player.controls.unlock();});
+renderer.domElement.addEventListener('webglcontextrestored',()=>{contextLost=false;diagnostics.event('webgl-context-restored');previousTime=performance.now();sun.shadow.needsUpdate=true;});
 function animate() {
   requestAnimationFrame(animate);
 
   const currentTime = performance.now();
-  if(contextLost||document.hidden){saves.playtime.pause();previousTime=currentTime;return;}
+  if(contextLost||document.hidden){diagnostics.pause();saves.playtime.pause();previousTime=currentTime;return;}
   underwaterVision.restore();
   const rawDt = Math.max(0,(currentTime - previousTime) / 1000);
   const dt = Math.min(rawDt,.25);
+  diagnostics.beginFrame(rawDt,player.controls.isLocked,player.position,world.chunkSize.width);
+  let phase=diagnostics.begin();
 
   // Only update physics when player controls are locked
   if (player.controls.isLocked) {
@@ -126,14 +141,19 @@ function animate() {
     saves.playtime.start();
     saves.dayNight.tick(dt*1000);
     physics.update(dt, player, world);
+    diagnostics.end('physics',phase);phase=diagnostics.begin();
     if(world.type==='lava' && player.position.y < world.params.terrain.waterOffset+1.7){
       player.respawn();saves.showStatus('lavaRespawn',true);
     }
     player.update(world);
     saves.progress.observeMovement(player.position);
+    diagnostics.end('player',phase);phase=diagnostics.begin();
     animals.update(dt,player.position,currentTime);
+    diagnostics.end('animals',phase);phase=diagnostics.begin();
     world.update(player);
+    diagnostics.end('worldUpdate',phase);phase=diagnostics.begin();
     world.hydrology?.update(dt,player.position);
+    diagnostics.end('hydrology',phase);
 
     // Update positon of the orbit camera to track player 
     orbitCamera.position.copy(player.position).add(orbitOffset);
@@ -141,23 +161,27 @@ function animate() {
   } else saves.playtime.pause();
 
   // Screen-door transitions use no world edits and never touch save data.
-  world.updateTransitions(dt);
+  phase=diagnostics.begin();world.updateTransitions(dt);diagnostics.end('chunkTransitions',phase);
 
   // Furnaces keep cooking while their inventory UI is open (pointer lock is off).
   if(tickFurnaces(world,Math.min(dt,0.12)*1000))saves.markDirty();
   worldMapUI?.tick(currentTime);
-  const weather=atmosphere.update(saves.dayNight,player.position,dt,player.controls.isLocked&&!document.hidden,currentTime);
+  phase=diagnostics.begin();const weather=atmosphere.update(saves.dayNight,player.position,dt,player.controls.isLocked&&!document.hidden,currentTime);
+  diagnostics.end('atmosphere',phase);phase=diagnostics.begin();
   world.hydrology?.environment.update(dt,player.position,weather,player.controls.isLocked&&!document.hidden);
+  diagnostics.end('environmentSimulation',phase);phase=diagnostics.begin();
   lighting.update(saves.dayNight,player.position,world.type,currentTime,false,weather);
   fogAtmosphere.update(weather,player.position,dt,false,atmosphere.precipitation.underRoof);
   updateWaterAnimation(currentTime,performancePanel.quality,document.hidden);
-  distantTerrain.update(player.position,dt,weather);
-  torchLighting.update(player.position,currentTime);
-  environmentVisuals.update(dt);
+  diagnostics.end('lightingAndFog',phase);phase=diagnostics.begin();
+  distantTerrain.update(player.position,dt,weather);diagnostics.end('distantTerrain',phase);phase=diagnostics.begin();
+  torchLighting.update(player.position,currentTime);diagnostics.end('torches',phase);phase=diagnostics.begin();
+  environmentVisuals.update(dt);diagnostics.end('environmentMeshes',phase);phase=diagnostics.begin();
   underwaterVision.update(player.controls.isLocked ? player.camera : orbitCamera);
-  renderer.render(scene, player.controls.isLocked ? player.camera : orbitCamera);
+  renderer.render(scene, player.controls.isLocked ? player.camera : orbitCamera);diagnostics.end('renderSubmit',phase);
   stats.update();
   performancePanel.sample(rawDt,player.controls.isLocked&&!document.hidden);
+  diagnostics.finishFrame();
 
   previousTime = currentTime;
 }
@@ -185,6 +209,7 @@ const saves = new IndexedSaveManager(world, player, physics, scene, () => {
 },new IndexedWorldStore());
 settingsPanel.onChange(() => saves.markDirty());
 setupMenu(player, saves);
+saves.diagnostics=diagnostics;setupCaptureUI(diagnostics);
 setupInventoryUI(player, saves);
 setupStationUI(player,saves,world);
 animals.onChange=()=>saves.markDirty();
@@ -222,7 +247,7 @@ player.controls.addEventListener('lock',()=>{
   if (!document.hidden&&!contextLost) saves.playtime.start();
   const panel=document.getElementById('performance-panel');if(panel)panel.hidden=true;
 });
-player.controls.addEventListener('unlock',()=>saves.playtime.pause());
+player.controls.addEventListener('unlock',()=>{saves.playtime.pause();diagnostics.pause();});
 document.addEventListener('visibilitychange',()=>{
   previousTime=performance.now();
   if (document.hidden) saves.playtime.pause();

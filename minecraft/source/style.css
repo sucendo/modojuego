@@ -501,3 +501,5 @@ h1 span { color: #a2d57f; margin-left: 12px; font-size: .55em; }
 #create-world-result:empty{display:none}
 #create-world-result[data-error=true]{color:#ffc4b3}
 #create-world:disabled{opacity:.65;cursor:wait}
+
+.capture-controls{display:grid;gap:6px;border-top:1px solid #54766a;padding-top:8px;margin-top:8px}.capture-controls small{font-size:11px;color:#c8ddd3}.capture-controls button,.capture-controls select{min-height:36px;font-size:12px}.capture-controls button:disabled{opacity:.5;cursor:default}.capture-controls p{margin:0;color:#e8c78b;font-size:11px}.performance-panel{max-height:calc(100dvh - 80px);overflow:auto}.performance-readout{overflow:auto}#capture-hud{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:10011;color:#fff;background:#712f2fe8;padding:5px 10px;border-radius:4px;font:12px system-ui;pointer-events:none}#capture-hud[hidden]{display:none}

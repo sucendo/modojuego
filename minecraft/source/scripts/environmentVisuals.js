@@ -201,7 +201,7 @@ export class EnvironmentVisuals {
     this.elapsed+=dt;
     if(this.elapsed<.15)return;
     this.elapsed=0;
-    if(this.revision!==model.revision){this.revision=model.revision;this.flowRevision=model.flowRevision;this.rebuild(model);}
+    if(this.revision!==model.revision){this.revision=model.revision;this.flowRevision=model.flowRevision;const trace=this.diagnostics?.begin();this.rebuild(model);if(trace)this.diagnostics.end('caveWaterMesh',trace);}
     else if(this.flowRevision!==model.flowRevision){
       this.flowRevision=model.flowRevision;
       const sample=(x,z,bottom)=>{
@@ -213,7 +213,7 @@ export class EnvironmentVisuals {
       for(const mesh of this.meshes)if(mesh.material===this.waterMaterial)refreshWaterFlowAttribute(mesh.geometry,sample);
     }
     if(this.snowRevision!==model.snowRevision||this.snowChunkRevision!==this.world.snowChunkRevision){
-      this.snowRevision=model.snowRevision;this.snowChunkRevision=this.world.snowChunkRevision;this.rebuildSnow(model);
+      this.snowRevision=model.snowRevision;this.snowChunkRevision=this.world.snowChunkRevision;const trace=this.diagnostics?.begin();this.rebuildSnow(model);if(trace)this.diagnostics.end('snowMesh',trace);
     }
   }
 }

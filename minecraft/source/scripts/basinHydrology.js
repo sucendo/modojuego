@@ -389,6 +389,7 @@ export class BasinHydrology {
     if(!this.columns.size&&!this.activation.length)return;
     this.accumulator=Math.min(.3,this.accumulator+Math.max(0,dt));
     if(this.accumulator>=BASIN_STEP){
+      const trace=this.diagnostics?.begin();
       this.expand();this.environmentIndex=null;this.releaseDisplaced();
       const chunks=new Set();
       for(const column of this.columns.values())if(this.chunkAt(column.x,column.z)===column.chunk)chunks.add(column.chunk);
@@ -407,6 +408,7 @@ export class BasinHydrology {
         if((c.volume>.001)!==((c.renderedVolume||0)>.001)||Math.abs(c.volume-(c.renderedVolume??-1))>LEVEL_DELTA||fallChanged(c))this.dirty.add(id);
       }
       this.accumulator-=BASIN_STEP;
+      if(trace)this.diagnostics.end('basinStep',trace);
     }
     this.visualElapsed+=dt;if(this.visualElapsed>=VISUAL_STEP){this.publish();this.visualElapsed=0;}
   }
@@ -485,7 +487,7 @@ export class BasinHydrology {
     // multiple catch-up simulation steps. Heights still interpolate on GPU.
     for(const chunk of this.meshQueue){
       this.meshQueue.delete(chunk);
-      if(chunk.loaded){chunk.refreshWater();break;}
+      if(chunk.loaded){const trace=this.diagnostics?.begin();chunk.refreshWater();if(trace)this.diagnostics.end('waterChunkMesh',trace);break;}
     }
   }
   exchange(x,z,bottom,amount){
