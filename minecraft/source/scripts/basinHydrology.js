@@ -19,6 +19,23 @@ const VISUAL_STEP=.35,LEVEL_DELTA=.004;
 const fallWidths=c=>(c.visualFallEdges||c.fallEdges||[0,0,0,0]).map(rate=>rate>=FALL_MIN_RATE?2*waterfallHalfWidth(rate):0);
 const fallChanged=c=>fallWidths(c).some((width,i)=>Math.abs(width-(c.renderedFallWidths?.[i]||0))>Math.max(.01,(c.renderedFallWidths?.[i]||0)*.12));
 const capacity=c=>Math.max(0,c.roof-c.bottom);
+// Same porous materials as the legacy cave solver; compact stone and
+// construction blocks seal the roof. Conductance is derived, never saved.
+const seepConductance=id=>id===8?.035:[1,2,10,14].includes(id)?.009:0;
+export function connectGallerySeepage(spans,blockAt){
+ for(let i=1;i<spans.length;i++){
+  const lower=spans[i-1],upper=spans[i];
+  let conductance=Infinity,thickness=0;
+  for(let y=Math.ceil(lower.roof);y<upper.bottom;y++){
+   conductance=Math.min(conductance,seepConductance(blockAt(y)));thickness++;
+   if(!conductance)break;
+  }
+  if(thickness&&conductance>0&&Number.isFinite(conductance)){
+   upper.seepTo=lower.bottom;
+   upper.seepRate=Math.min(.03,conductance)/thickness;
+  }
+ }
+}
 export function fallWidth(rate){return Math.max(.08,Math.min(1,Math.sqrt(Math.max(0,rate)/.6)));}
 
 /** Lake pressure settles across an already wetted, unobstructed free
@@ -71,7 +88,16 @@ function basinTopology(nodes){
     const n=nodes.get(other),sill=Math.max(c.bottom,n.bottom),roof=Math.min(c.roof,n.roof);
     if(roof>sill+.001){const e={a:k,b:other,dx,dz,sill,roof};edges.push(e);adjacency.get(k).push([other,e]);adjacency.get(other).push([k,e]);}
   }
-  return {edges,adjacency,covered};
+  // Directed gravity seepage through actual intervening porous voxels.
+  // Never connect through a sealed roof or to an unloaded column.
+  const seep=[];
+  for(const [k,c] of nodes)if(Number.isFinite(c.seepTo)&&c.seepRate>0){
+   const to=nk({x:c.x,z:c.z,bottom:c.seepTo});
+   // Pure solver tests can use arbitrary keys, so resolve by the column.
+   const target=nodes.has(to)?to:(byColumn.get(ck(c.x,c.z))||[]).find(id=>nodes.get(id).bottom===c.seepTo);
+   if(target!==undefined&&target!==k&&nodes.get(target).roof<c.bottom)seep.push({from:k,to:target,rate:c.seepRate});
+  }
+  return {edges,adjacency,covered,seep};
 }
 
 /** Finite volumes in real air spans. A lake is stored water, never a source.
@@ -100,7 +126,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     v+=supply;supplied+=supply;volumes.set(k,v);heads.set(k,c.bottom+v);
     c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];c.incomingFalls=null;c.outgoingFalls=null;
   }
-  const {edges,adjacency,covered}=topology||basinTopology(nodes);
+  const {edges,adjacency,covered,seep=[]}=topology||basinTopology(nodes);
   // Hydrostatic pressure in filled spans is determined by connected heads,
   // not by treating the top of a plugged column as its only possible outlet.
   for(let pass=0;pass<8;pass++)for(const [k,c] of covered){
@@ -124,6 +150,18 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     const r={from,to,dx,dz,amount:wanted};requests.push(r);
     out.set(from,(out.get(from)||0)+wanted);
   }
+  // Share the same simultaneous debit/credit and receiving-capacity
+  // limiter as open channels. A saturated gallery stops receiving seepage.
+  const seepSources=new Set();
+  for(const edge of seep){
+    seepSources.add(edge.from);
+    const v=volumes.get(edge.from)||0,target=nodes.get(edge.to);
+    if(v<=eps||infiltration<=0||volumes.get(edge.to)>=capacity(target)-eps)continue;
+    const wanted=Math.min(v,edge.rate*dt*infiltration);
+    if(wanted<=eps)continue;
+    requests.push({from:edge.from,to:edge.to,dx:0,dz:0,amount:wanted,vertical:true});
+    out.set(edge.from,(out.get(edge.from)||0)+wanted);
+  }
   for(const r of requests){
     r.amount*=Math.min(1,volumes.get(r.from)*.55/(out.get(r.from)||1));
   }
@@ -146,8 +184,8 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     const c=nodes.get(r.from),n=nodes.get(r.to),rate=dt?r.amount/dt:0;
     c.flowX+=r.dx*rate;c.flowZ+=r.dz*rate;
     n.flowX+=r.dx*rate;n.flowZ+=r.dz*rate;
-    if(c.bottom>n.bottom+.5){c.fallRate+=rate;c.fallEdges[r.dx>0?0:r.dx<0?1:r.dz>0?2:3]+=rate;}
-    if((!c.outdoor||!n.outdoor)&&c.bottom>n.bottom+.49){const f=recordCaveFall(c,n,r.amount,dt,Math.min(c.roof,c.bottom+volumes.get(r.from)));if(f)f.peer=r.from;}
+    if(!r.vertical&&c.bottom>n.bottom+.5){c.fallRate+=rate;c.fallEdges[r.dx>0?0:r.dx<0?1:r.dz>0?2:3]+=rate;}
+    if((!c.outdoor||!n.outdoor)&&c.bottom>n.bottom+.49){const f=recordCaveFall(c,n,r.amount,dt,Math.min(c.roof,c.bottom+volumes.get(r.from)),!!r.vertical);if(f)f.peer=r.from;}
     if(c.outdoor&&n.outdoor&&c.bottom>n.bottom+.5&&rate>=FALL_MIN_RATE){(c.outgoingFalls??=[]).push({peer:r.to,edge:r.dx>0?0:r.dx<0?1:r.dz>0?2:3,rate,top:c.bottom+.025});}
     if(r.amount>0&&volumes.get(r.to)<1e-7)n.kind=c.kind;
   }
@@ -155,7 +193,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     let v=Math.max(0,volumes.get(k)+(delta.get(k)||0));
     // Do not remove tiny remainders by a visual visibility threshold.
     const dry=Math.min(v,c.outdoor?evaporation*dt:0);v-=dry;evaporated+=dry;
-    const soak=Math.min(v,(c.permeability||0)*infiltration*dt);v-=soak;infiltrated+=soak;
+    const soak=seepSources.has(k)?0:Math.min(v,(c.permeability||0)*infiltration*dt);v-=soak;infiltrated+=soak;
     c.volume=v;c.flowX*=.5;c.flowZ*=.5;
   }
   settleLakePools(nodes,edges,dt);
@@ -168,7 +206,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
   }
   // Stabilize only presentation after every physical debit and credit.
   for(const c of nodes.values()){
-    if(c.incomingFalls?.length||c.visualIncomingFalls?.length)c.visualIncomingFalls=stabilizeFalls(c.visualIncomingFalls,c.incomingFalls,dt,f=>{const s=nodes.get(f.peer);return freeFallRoute(s,c,s?.volume||0,c.volume,f);});
+    if(c.incomingFalls?.length||c.visualIncomingFalls?.length)c.visualIncomingFalls=stabilizeFalls(c.visualIncomingFalls,c.incomingFalls,dt,f=>{const s=nodes.get(f.peer);if(f.vertical)return !!s&&s.seepTo===c.bottom&&s.seepRate>0&&s.volume>eps&&c.roof-c.bottom-c.volume>.04;return freeFallRoute(s,c,s?.volume||0,c.volume,f);});
     if(c.outgoingFalls?.length||c.visualOutgoingFalls?.length||c.visualFallEdges||(c.outdoor&&c.fallRate>0)){
       c.visualOutgoingFalls=stabilizeFalls(c.visualOutgoingFalls,c.outgoingFalls,dt,f=>{const t=nodes.get(f.peer);return !!t&&t.outdoor&&freeFallRoute(c,t,c.volume,t.volume,f);});
       const rates=[0,0,0,0];for(const f of c.visualOutgoingFalls??[])rates[f.edge]+=f.rate;
@@ -203,6 +241,7 @@ export class BasinHydrology {
       if(roofId===47||roofId===48)c.roof=roofY;
     }
     for(const c of spans){const id=w.getBlockId(x,Math.round(c.bottom-.5),z);c.permeability=id===8?.0012:[1,2,10,14].includes(id)?.00035:0;}
+    connectGallerySeepage(spans,y=>w.getBlockId(x,y,z));
     return {spans,top};
   }
   nearFocus(x,z,radius=DISCOVERY_RADIUS){return !this.focus||Math.max(Math.abs(x-this.focus.x),Math.abs(z-this.focus.z))<=radius;}
@@ -436,7 +475,7 @@ export class BasinHydrology {
         if(waterFlowChanged(c))this.flowDirty.add(id);
         const incoming=visualFallSignature(c.visualIncomingFalls);
         if(incoming!==(c.renderedIncomingFalls||'')){this.dirty.add(id);c.renderedIncomingFalls=incoming;}
-        if((c.volume>.001)!==((c.renderedVolume||0)>.001)||Math.abs(c.volume-(c.renderedVolume??-1))>LEVEL_DELTA||fallChanged(c))this.dirty.add(id);
+        if((c.volume>.001)!==((c.renderedVolume||0)>.001)||(!c.outdoor&&(c.volume>=capacity(c)-.001)!==((c.renderedVolume||0)>=capacity(c)-.001))||Math.abs(c.volume-(c.renderedVolume??-1))>LEVEL_DELTA||fallChanged(c))this.dirty.add(id);
       }
       this.accumulator-=BASIN_STEP;
       if(trace)this.diagnostics.end('basinStep',trace);
