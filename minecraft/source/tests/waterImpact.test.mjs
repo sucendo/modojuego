@@ -18,17 +18,17 @@ test('drips fall under gravity and splash only after arrival; no effect without 
  assert.ok(particleBudget('high',3)<particleBudget('high',0));assert.equal(particleBudget('high',0),120);
 });
 
-test('falling drops cover both sides and center of the actual tapered waterfall',()=>{
+test('impact spray stays at the landing across the full width, never falling along the curtain',()=>{
  for(const transpose of [false,true]){
   const q=[[0,6,-.5],[0,6,.5],[0,1,.4],[0,1,-.4]].map(p=>transpose?[p[2],p[1],p[0]]:p);
   const strips=curveCurtain(q,transpose?0:1,transpose?1:0,.3);
   const sheet={quad:q,bend:[strips[0][3],strips[0][2]]};
   const e=impactEmitter(0,0,1,6,.3,false,true,sheet);
-  const p=Array.from({length:5},(_,i)=>particlePosition(e,i,.4));
+  const p=[];for(let t=0;t<3;t+=.015)for(let i=0;i<particleCount(e);i++){const v=particlePosition(e,i,t);if(v)p.push(v);}
   const axis=transpose?0:2;
   assert.ok(Math.min(...p.map(v=>v[axis]))<-.32);
   assert.ok(Math.max(...p.map(v=>v[axis]))>.32);
-  assert.ok(p.every(v=>v[1]>=1&&v[1]<=6));
+  assert.ok(p.every(v=>v[1]>=1&&v[1]<1.25));
   assert.deepEqual(sheetPoint(sheet,0,0),q[0]);assert.deepEqual(sheetPoint(sheet,1,1),q[2]);
   assert.ok(particleCount(e)>=8);
  }

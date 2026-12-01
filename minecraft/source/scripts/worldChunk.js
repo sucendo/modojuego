@@ -17,7 +17,7 @@ import { waterDepthColor, waterOpacity, applyWaterMotion, waterfallHalfWidth } f
 import {fallBow,impactEmitter} from './waterImpact.js';
 import { voxelWaterColumn, exposedVoxelSide, sourceWaterBlocked, isDownstreamWaterfallEdge, mergeCoplanarWaterSurfaces } from './waterVoxelsV1134.js';
 import { hydraulicBedAfterEdit } from './hydraulicColumnV1147.js';
-import { exposedLiquidIntervals, exposedLiquidTop } from './liquidShell.js';
+import {exposedLiquidIntervals, exposedLiquidTop} from './liquidShell.js';
 
 const geometry = new THREE.BoxGeometry();
 const BLOCK_TYPES = [...new Map(Object.values(blocks).map(b => [b.id, b])).values()];
@@ -691,19 +691,21 @@ export class WorldChunk extends THREE.Group {
           // for shaping the curtain; never create or activate physical water.
           const nominal=.3*(voxel.top-voxel.bottom)*(flowLength?Math.abs(dx?cell.flowX:cell.flowZ)/flowLength:1);
           const edgeRate=cell.finite?(cell.fallEdges?.[dx>0?0:dx<0?1:dz>0?2:3]??cell.fallRate):nominal;
-          const halfWidth=waterfall&&cascades?waterfallHalfWidth(edgeRate):.5;
+          // The top spans a full voxel edge, so its lower edge must too.
+          // Tapering each tile made repeated triangular gaps on terraces.
+          const halfWidth=.5;
           const continues=(side)=>{
             if(!waterfall||!cascades||!neighbor)return false;
             const tx=dx?0:side,tz=dx?side:0,up=voxelAt(x+tx,z+tz),down=voxelAt(nx+tx,nz+tz);
             if(!connectedWater(voxel,up)||!connectedWater(neighbor,down)||up.top-down.top<=.05)return false;
             const sx=x+tx,sz=z+tz;
             const adjacent=sx>=0&&sx<size&&sz>=0&&sz<size?renderCells[sz*size+sx]:boundary(sx,sz);
-            return isDownstreamWaterfallEdge(adjacent,neighborCell,dx,dz)||
+            const adjacentReceiver=nx+tx>=0&&nx+tx<size&&nz+tz>=0&&nz+tz<size?renderCells[(nz+tz)*size+nx+tx]:boundary(nx+tx,nz+tz);
+            return isDownstreamWaterfallEdge(adjacent,adjacentReceiver,dx,dz)||
               (!adjacent?.dynamic&&adjacent?.kind==='river'&&!Math.hypot(adjacent.flowX||0,adjacent.flowZ||0));
           };
-          // Narrow only the outside edges of a curtain. Interior neighbours
-          // share the exact seam instead of tapering every tile separately.
-          const lowA=continues(-1)?-.5:-halfWidth,lowB=continues(1)?.5:halfWidth;
+          // All adjoining voxel edges meet, including diagonal terraces.
+          const lowA=-halfWidth,lowB=halfWidth;
           if(topA<=bottom&&topB<=bottom)continue;
           // A receiving slope must never invert the waterfall's upper edge.
           const upperA=Math.max(bottom,bottomA,topA),upperB=Math.max(bottom,bottomB,topB);
@@ -749,7 +751,8 @@ export class WorldChunk extends THREE.Group {
               group.motion.push(fixed(left,0),fixed(right,1),fixed(left,2),fixed(right,3));group.colors.push(...tint,...tint,...tint,...tint);group.falls.push(1.05,1.05,1.05,1.05);
               group.indices.splice(-6,6,...(front?[base,base+1,mid+1,base,mid+1,mid,mid+2,mid+3,base+2,mid+2,base+2,base+3]:[base,mid+1,base+1,base,mid,mid+1,mid+2,base+2,mid+3,mid+2,base+3,base+2]));
             }
-            if(this.waterImpactEmitters.length<128){
+            const solidLanding=!exposedLiquidTop(bottom,y=>blockAt(nx,y,nz))&&Math.abs(bottom-(Math.floor(bottom-.001)+.5))<.01;
+            if(!cell.drying&&!neighbor?.drying&&(joinsLower||solidLanding)&&this.waterImpactEmitters.length<128){
               const worldPoint=p=>[p[0]+this.position.x,p[1],p[2]+this.position.z];
               const sheet={quad:quad.map(worldPoint),bend:bend?.map(worldPoint)};
               // A millimetric downstream offset prevents particles being

@@ -24,6 +24,12 @@ export class WaterImpactVisuals{
    const {shape,fall,target}=entry;
    const dx=fall.vertical?0:fall.x-target.x,dz=fall.vertical?0:fall.z-target.z;
    const quad=shape.curtains[0];
+   // A clipped curtain is not necessarily landing on its intended pool.
+   // Only create spray at a real receiving surface or an exposed solid floor.
+   if(!isCeilingDrip(fall)&&!shape.foam){
+    const floorY=Math.floor(shape.low-.001);
+    if(Math.abs(shape.low-(floorY+.5))>.01||[0,9,21].includes(this.world.getBlockId(target.x,floorY,target.z)))continue;
+   }
    let sheet=null;
    if(quad&&!isCeilingDrip(fall)){
     const strips=curveCurtain(quad,-dx,-dz,fall.rate);
