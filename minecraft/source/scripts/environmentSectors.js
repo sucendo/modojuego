@@ -73,8 +73,9 @@ export class EnvironmentSectors{
    const old=this.snow.get(k),ice=c.ice||0,same=old&&old.chunk===chunk&&old.y===c.y&&old.id===support.id;
    const depth=same&&close(old.depth,c.depth)&&(old.depth>.001)===(c.depth>.001)?old.depth:c.depth;
    const frozen=same&&close(old.ice,ice)&&(old.ice>.001)===(ice>.001)?Math.min(depth,old.ice):Math.min(depth,ice);
-   const v={x:c.x,z:c.z,y:c.y,depth,ice:frozen,id:support.id,chunk};
-   if(!same||old.depth!==depth||old.ice!==frozen)dirtyNeighbours(dirty,c.x,c.z);
+   const phaseChanged=same&&((old.depth-old.ice>.001)!==(c.depth-ice>.001));
+   const v={x:c.x,z:c.z,y:c.y,depth:phaseChanged?c.depth:depth,ice:phaseChanged?Math.min(c.depth,ice):frozen,id:support.id,chunk};
+   if(!same||old.depth!==v.depth||old.ice!==v.ice)dirtyNeighbours(dirty,c.x,c.z);
    next.set(k,v);add(groups,sectorKey(c.x,c.z),v);
   }
   for(const [k,c] of this.snow)if(!next.has(k))dirtyNeighbours(dirty,c.x,c.z);

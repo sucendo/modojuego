@@ -71,7 +71,7 @@ export class EnvironmentVisuals {
     if(this.modelIdentity===model.water)return;
     this.disposeMeshes(this.meshes);this.disposeMeshes(this.snowMeshes);this.meshes=[];this.snowMeshes=[];
     this.waterSectors.clear();this.snowSectors.clear();this.transitions.clear();this.sectors.clear();
-    this.modelIdentity=model.water;this.revision=-1;this.snowRevision=-1;this.snowChunkRevision=-1;
+    this.modelIdentity=model.water;this.revision=-1;this.snowRevision=-1;this.snowChunkRevision=-1;this.waterChunkRevision=-1;
   }
   rebuild(model,now=waterTime()){
     this.resetIfNeeded(model);
@@ -211,8 +211,11 @@ export class EnvironmentVisuals {
     if(this.elapsed<.15)return;
     this.elapsed=0;
     // Sample all relevant boundary levels together; no stale seam on a sector edge.
-    const trace=this.diagnostics?.begin();this.rebuild(model);if(trace)this.diagnostics.end('caveWaterMesh',trace);
-    this.revision=model.revision;
+    const now=waterTime();
+    if(this.revision!==model.revision||this.waterChunkRevision!==this.world.snowChunkRevision||this.sectors.dirtyWater.size||now>=this.sectors.nextExpiry){
+      const trace=this.diagnostics?.begin();this.rebuild(model,now);if(trace)this.diagnostics.end('caveWaterMesh',trace);
+      this.revision=model.revision;this.waterChunkRevision=this.world.snowChunkRevision;
+    }
     if(this.flowRevision!==model.flowRevision){
       this.flowRevision=model.flowRevision;
       const sample=(x,z,bottom)=>{

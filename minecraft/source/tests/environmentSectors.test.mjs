@@ -25,7 +25,7 @@ test('water crossing a sector boundary shares exact heights and interpolation cl
  const f=fixture();f.water(15,4,1);f.water(16,4,1.3);f.vis.rebuild(f.model,1);
  f.model.water.set('15,4,2.5',1.2);f.vis.rebuild(f.model,2);assert.equal(f.vis.lastWaterRebuilt,2);
  const edges=id=>{const g=f.vis.waterSectors.get(id).meshes[0].geometry,p=g.attributes.position,h=g.attributes.waterHeightMotion;const top=[];
- for(let i=0;i<p.count;i++)if(p.getX(i)===15.5&&p.getY(i)>3){top.push([p.getY(i),h.getX(i),h.getY(i),h.getZ(i)]);}
+ for(let i=0;i<p.count;i++)if(p.getX(i)===15.5&&g.attributes.normal.getY(i)>.5){top.push([p.getY(i),h.getX(i),h.getY(i),h.getZ(i)]);}
  for(let i=0;i<p.count;i+=3)assert.ok(![i,i+1,i+2].every(j=>p.getX(j)===15.5),'internal wall');
  return [...new Set(top.map(JSON.stringify))].sort();};
  assert.deepEqual(edges('0,0'),edges('1,0'));assert.ok(edges('0,0').length);
