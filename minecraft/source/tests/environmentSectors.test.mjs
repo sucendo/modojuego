@@ -71,3 +71,13 @@ test('cave waterfall vertices use animated shader attribute and disappear after 
  f.vis.rebuild(f.model,2.5);assert.equal(f.vis.sectors.falls.size,0);
  assert.ok(f.vis.waterSectors.get('0,0').meshes[0].geometry.getAttribute('waterFall').array.every(v=>v===0));
 });
+
+test('a covered-to-outdoor fall creates animated vertices without duplicating outdoor water; obstructed mouth removes it',()=>{
+ const f=fixture();f.water(15,4,.3);
+ const a=f.model.columns.get('15,4').cavities[0];a.bottom=5.5;a.roof=9.5;f.model.water.delete('15,4,2.5');f.model.water.set('15,4,5.5',.3);
+ const chunk=f.chunk(16,4),b={x:16,z:4,bottom:2.5,roof:20.5,outdoor:true,finite:true,volume:.3,visualIncomingFalls:[{x:15,z:4,bottom:5.5,top:5.525,rate:.03,vertical:false}]};
+ f.model.columns.set('16,4',{x:16,z:4,chunk,cavities:[],outdoorFallReceiver:b});
+ f.vis.rebuild(f.model,1);assert.equal(f.vis.sectors.falls.size,1);assert.equal(f.vis.sectors.caves.has('16,4,2.5'),false);
+ const g=f.vis.waterSectors.get('1,0').meshes[0].geometry;assert.ok(g.getAttribute('waterFall').array.every(v=>v>0));assert.equal(g.getAttribute('position').count,6);
+ f.solid.set('16,6,4',3);f.vis.invalidate(16,4);f.vis.rebuild(f.model,2);assert.equal(f.vis.sectors.falls.size,0);assert.equal(f.vis.waterSectors.has('1,0'),false);
+});

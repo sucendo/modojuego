@@ -424,3 +424,28 @@ test('parked distant finite basin also restores into legacy chunk without losing
  b.restore({focus:[1000,1000],columns,displaced:[]});const before=b.total();
  assert.doesNotThrow(()=>b.reconcileChunk(f.chunk));assert.ok(b.restored.has('8,18'));assert.equal(f.chunk.waterColumns[584].depth,1.49);assert.equal(f.chunk.naturalWaterColumns[584],null);assert.equal(b.total(),before);assert.equal(b.snapshot().columns.length,columns.length);
 });
+
+test('all four roof combinations retain a downhill transfer with exactly one visual curtain owner',()=>{
+ for(const aRoof of [false,true])for(const bRoof of [false,true]){
+  const a={...cell(0,0,.2,4.5,aRoof?9.5:20.5,!aRoof),kind:'river',sourceRate:.25,sourceHead:5.5};
+  const b={...cell(1,0,.1,.5,bRoof?9.5:20.5,!bRoof),kind:'river',oceanHead:.6};
+  const nodes=new Map([['a',a],['b',b]]);let supply=0,drain=0;
+  for(let i=0;i<100;i++){const r=stepBasinWater(nodes);supply+=r.supplied;drain+=r.discharged;
+    if(i>10){assert.ok(a.fallRate>0);const mixed=aRoof||bRoof;
+    assert.equal(!!b.visualIncomingFalls?.length,mixed);
+    assert.equal(!!a.visualOutgoingFalls?.length,!mixed);
+    if(!aRoof&&bRoof)assert.equal(a.visualFallRate,0,'no duplicate exterior curtain');}
+  }
+  assert.ok(Math.abs(total(nodes)-(.3+supply-drain))<1e-8);
+ }
+});
+test('bridge over the waterfall lip preserves transfer and publishes the outdoor receiver after a terrain edit',()=>{
+ const f=waterfallFixture(),e=f.world.hydrology;
+ f.blocks.set('40,9,1',3);e.onBlockEdit(40,9,1);
+ for(let i=0;i<80;i++)e.update(.1,{x:40,z:1});
+ const a=e.basins.columns.get('40,1').nodes.find(n=>n.bottom===4.5),b=e.basins.columns.get('41,1').nodes.find(n=>n.outdoor);
+ assert.equal(a.outdoor,false);assert.ok(a.fallRate>.001);assert.ok(b.visualIncomingFalls?.some(v=>v.x===40));
+ e.basins.publish();
+ const c=e.environment.readColumn(41,1);assert.equal(c.outdoorFallReceiver,b);assert.ok(c.outdoorFallReceiver.visualIncomingFalls?.length);assert.ok(!c.cavities.includes(b));assert.equal(e.environment.water.has('41,1,'+b.bottom),false);
+ assert.ok(Math.abs(e.basins.balanceError())<1e-8);
+});

@@ -3,7 +3,9 @@ import {exposedLiquidIntervals,exposedLiquidTop} from './liquidShell.js';
 import {waterfallHalfWidth} from './waterVisuals.js';
 export const CAVE_FALL_MIN=.0005;
 export function recordCaveFall(source,target,amount,dt,top,vertical=false){
- if(!target||target.outdoor||!(dt>0)||!(amount/dt>=CAVE_FALL_MIN))return;
+ // The mixed route is owned by the receiving sector, even when it opens
+ // onto the sky. Only fully outdoor pairs use the chunk's waterfall mesh.
+ if(!target||!source||(target.outdoor&&source.outdoor!==false)||!(dt>0)||!(amount/dt>=CAVE_FALL_MIN))return;
  if(!vertical&&(source.bottom-target.bottom<.5||Math.abs(source.x-target.x)+Math.abs(source.z-target.z)!==1))return;
  const y=vertical?target.roof:Math.min(source.bottom+.025,top,target.roof);
  if(!Number.isFinite(y)||y<=target.bottom+.04)return;

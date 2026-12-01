@@ -151,7 +151,9 @@ export class WaterEnvironment {
     const old=this.columns.get(key(x,z));
     const managed=w.hydrology?.basins?.columns.get(key(x,z));
     if(managed?.chunk===chunk){
-      const result={x,z,chunk,top:managed.top,cavities:managed.nodes.filter(c=>!c.outdoor),basinOwned:true,snowTime:old?.chunk===chunk?old.snowTime:undefined};
+      const cavities=managed.nodes.filter(c=>!c.outdoor),outdoorFallReceiver=managed.nodes.find(c=>c.outdoor)??null;
+      const incomingVisual=!!outdoorFallReceiver?.visualIncomingFalls?.length||cavities.some(c=>c.visualIncomingFalls?.length??c.incomingFalls?.length);
+      const result={x,z,chunk,top:managed.top,cavities,outdoorFallReceiver,incomingVisual,basinOwned:true,snowTime:old?.chunk===chunk?old.snowTime:undefined};
       this.columns.set(key(x,z),result);
       for(const c of result.cavities)this.water.set(nodeKey(c),c.volume);
       return result;

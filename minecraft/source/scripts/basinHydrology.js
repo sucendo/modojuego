@@ -132,7 +132,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     c.flowX+=r.dx*rate;c.flowZ+=r.dz*rate;
     n.flowX+=r.dx*rate;n.flowZ+=r.dz*rate;
     if(c.bottom>n.bottom+.5){c.fallRate+=rate;c.fallEdges[r.dx>0?0:r.dx<0?1:r.dz>0?2:3]+=rate;}
-    if(!n.outdoor&&c.bottom>n.bottom+.49){const f=recordCaveFall(c,n,r.amount,dt,Math.min(c.roof,c.bottom+volumes.get(r.from)));if(f)f.peer=r.from;}
+    if((!c.outdoor||!n.outdoor)&&c.bottom>n.bottom+.49){const f=recordCaveFall(c,n,r.amount,dt,Math.min(c.roof,c.bottom+volumes.get(r.from)));if(f)f.peer=r.from;}
     if(c.outdoor&&n.outdoor&&c.bottom>n.bottom+.5&&rate>=FALL_MIN_RATE){(c.outgoingFalls??=[]).push({peer:r.to,edge:r.dx>0?0:r.dx<0?1:r.dz>0?2:3,rate,top:c.bottom+.025});}
     if(r.amount>0&&volumes.get(r.to)<1e-7)n.kind=c.kind;
   }
@@ -154,7 +154,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
   // Stabilize only presentation after every physical debit and credit.
   for(const c of nodes.values()){
     if(c.incomingFalls?.length||c.visualIncomingFalls?.length)c.visualIncomingFalls=stabilizeFalls(c.visualIncomingFalls,c.incomingFalls,dt,f=>{const s=nodes.get(f.peer);return freeFallRoute(s,c,s?.volume||0,c.volume,f);});
-    if(c.outgoingFalls?.length||c.visualOutgoingFalls?.length||c.visualFallEdges){
+    if(c.outgoingFalls?.length||c.visualOutgoingFalls?.length||c.visualFallEdges||(c.outdoor&&c.fallRate>0)){
       c.visualOutgoingFalls=stabilizeFalls(c.visualOutgoingFalls,c.outgoingFalls,dt,f=>{const t=nodes.get(f.peer);return !!t&&t.outdoor&&freeFallRoute(c,t,c.volume,t.volume,f);});
       const rates=[0,0,0,0];for(const f of c.visualOutgoingFalls??[])rates[f.edge]+=f.rate;
       c.visualFallEdges=rates;c.visualFallRate=rates.reduce((a,b)=>a+b,0);
@@ -472,8 +472,11 @@ export class BasinHydrology {
       dynamic:true,finite:true,stable:false,source:wet.sourceRate>0,flowing:true,
       flowX:wet.flowX||0,flowZ:wet.flowZ||0,fallRate:wet.visualFallRate??wet.fallRate??0,fallEdges:wet.visualFallEdges??wet.fallEdges,fallWidth:fallWidth(wet.visualFallRate??wet.fallRate??0)}:null;
     const cavities=column.nodes.filter(c=>!c.outdoor);
-    const incomingVisual=cavities.some(c=>c.visualIncomingFalls?.length??c.incomingFalls?.length);
-    env.columns.set(id,{x,z,chunk,top:column.top,cavities,basinOwned:true,incomingVisual});
+    // Outdoor receiving spans participate only in waterfall geometry: their
+    // water volume and top surface remain exclusively in chunk.waterColumns.
+    const outdoorFallReceiver=outdoor??null;
+    const incomingVisual=!!outdoorFallReceiver?.visualIncomingFalls?.length||cavities.some(c=>c.visualIncomingFalls?.length??c.incomingFalls?.length);
+    env.columns.set(id,{x,z,chunk,top:column.top,cavities,basinOwned:true,incomingVisual,outdoorFallReceiver});
     if(oldColumn?.incomingVisual||incomingVisual||oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001||(c.visualIncomingFalls?.length??c.incomingFalls?.length)))caveChanged=true;
     for(const c of cavities)env.water.set(nk(c),c.volume);
     for(const c of column.nodes){c.renderedVolume=c.volume;c.renderedFallRate=c.fallRate||0;c.renderedFallWidths=fallWidths(c);c.renderedFlow=waterFlowVector(c);}

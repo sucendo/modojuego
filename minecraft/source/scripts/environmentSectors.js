@@ -15,6 +15,9 @@ const add=(m,k,v)=>{let a=m.get(k);if(!a)m.set(k,a=[]);a.push(v);};
 const loadedChunk=(w,x,z)=>{const s=w.chunkSize?.width??32,c=w.getChunk(Math.floor(x/s),Math.floor(z/s));return c?.loaded?c:null;};
 const close=(a,b)=>Math.abs(a-b)<Math.min(VISUAL_LEVEL_EPS,Math.max(.00005,Math.abs(a)*.1));
 const fallOpening=(w,c,f)=>{if(f.vertical)return true;const y=Math.floor(Math.max(c.bottom,f.bottom)+.51);return !liquidOccluder(w.getBlockId(c.x,y,c.z))&&!liquidOccluder(w.getBlockId(f.x,y,f.z));};
+// A mixed waterfall landing in open air uses the already published surface
+// height, not a second copy of the outdoor water in the cavity map.
+const receiverVolume=(w,m,c)=>{if(!c.outdoor)return m.water.get(key(c.x,c.z)+','+c.bottom)||0;const s=surfaceWater(w,c.x,c.z);return s&&Math.abs(s.bottom-c.bottom)<.001?s.top-s.bottom:Math.max(0,c.volume||0);};
 const sameSurface=(a,b)=>a?.chunk===b?.chunk&&a?.water?.bottom===b?.water?.bottom&&a?.water?.top===b?.water?.top&&a?.water?.kind===b?.water?.kind;
 export class EnvironmentSectors{
  constructor(world){this.world=world;this.clear();}
@@ -26,17 +29,22 @@ export class EnvironmentSectors{
   for(const column of model.columns.values()){
    const {x,z,chunk}=column;if(!chunk.loaded||loadedChunk(this.world,x,z)!==chunk)continue;
    let relevant=false;
-   for(const c of column.cavities){
-    const id=key(x,z)+','+c.bottom,old=this.caves.get(id),raw=model.water.get(id)||0,wet=raw>=(c.finite?.001:.025);
+   const collectFalls=(c,raw)=>{
+    const id=key(x,z)+','+c.bottom;
     for(const fall of (c.visualIncomingFalls===undefined?c.incomingFalls:c.visualIncomingFalls)??[]){
      if(!loadedChunk(this.world,fall.x,fall.z)||!fallOpening(this.world,c,fall))continue;
      const fid=id+':'+fall.x+','+fall.z+','+fall.bottom+','+Number(fall.vertical);
      const shape=caveFallShape(c,fall,raw,y=>this.world.getBlockId(x,y,z));if(!shape)continue;
      const prev=this.falls.get(fid);
      const stable=prev&&prev.chunk===chunk&&!prev.drying&&Math.abs(prev.shape.low-shape.low)<.004&&Math.abs(prev.shape.high-shape.high)<.004&&Math.abs(prev.shape.half-shape.half)<.008&&!!prev.shape.foam===!!shape.foam;
-     const entry={fallOnly:true,id:fid,x,z,chunk,shape:stable?prev.shape:shape,fall:{...fall},target:{x,z,bottom:c.bottom,roof:c.roof},drying:false};
+     const entry={fallOnly:true,id:fid,x,z,chunk,shape:stable?prev.shape:shape,fall:{...fall},target:{x,z,bottom:c.bottom,roof:c.roof,outdoor:!!c.outdoor},drying:false};
      falls.set(fid,entry);add(groups,sectorKey(x,z),entry);if(!stable)dirtyNeighbours(dirty,x,z);
     }
+   };
+   if(column.outdoorFallReceiver)collectFalls(column.outdoorFallReceiver,receiverVolume(this.world,model,column.outdoorFallReceiver));
+   for(const c of column.cavities){
+    const id=key(x,z)+','+c.bottom,old=this.caves.get(id),raw=model.water.get(id)||0,wet=raw>=(c.finite?.001:.025);
+    collectFalls(c,raw);
     if(!wet&&!old)continue;
     const dryStart=wet?undefined:old.dryStart??now;
     if(!wet&&now-dryStart>.32)continue;
@@ -62,10 +70,14 @@ export class EnvironmentSectors{
   for(const [id] of this.surfaces)if(!surfaces.has(id)){const [x,z]=id.split(',').map(Number);dirtyNeighbours(dirty,x,z);}
   for(const [id,old] of this.falls)if(!falls.has(id)){
    const chunk=loadedChunk(this.world,old.x,old.z),column=model.columns.get(key(old.x,old.z));
-   const target=column?.cavities.find(c=>c.bottom===old.target.bottom&&c.roof===old.target.roof);
+   const outdoor=column?.outdoorFallReceiver;
+   const target=old.target.outdoor?(outdoor?.bottom===old.target.bottom&&outdoor.roof===old.target.roof?outdoor:null):column?.cavities.find(c=>c.bottom===old.target.bottom&&c.roof===old.target.roof);
+   // If the roof was removed, the exterior chunk now owns this curtain.
+   const sourceColumn=model.columns.get(key(old.fall.x,old.fall.z));
+   const replacedByExterior=!!target?.outdoor&&sourceColumn?.outdoorFallReceiver?.bottom===old.fall.bottom;
    const until=old.until??now+.45;
-   if(chunk===old.chunk&&target&&loadedChunk(this.world,old.fall.x,old.fall.z)&&fallOpening(this.world,target,old.fall)&&now<until){
-    const shape=caveFallShape(target,old.fall,model.water.get(key(old.x,old.z)+','+target.bottom)||0,y=>this.world.getBlockId(old.x,y,old.z));
+   if(chunk===old.chunk&&target&&!replacedByExterior&&loadedChunk(this.world,old.fall.x,old.fall.z)&&fallOpening(this.world,target,old.fall)&&now<until){
+    const shape=caveFallShape(target,old.fall,receiverVolume(this.world,model,target),y=>this.world.getBlockId(old.x,y,old.z));
     if(shape){const entry={...old,shape,drying:true,until};falls.set(id,entry);add(groups,sectorKey(old.x,old.z),entry);this.nextExpiry=Math.min(this.nextExpiry,until+.001);if(!old.drying)dirtyNeighbours(dirty,old.x,old.z);continue;}
    }
    dirtyNeighbours(dirty,old.x,old.z);
