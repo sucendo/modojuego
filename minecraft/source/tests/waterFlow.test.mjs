@@ -31,7 +31,7 @@ test('flow streaks use the shared unwrapped clock and waterfalls animate downwar
  const flowing=applyWaterMotion({},'river',true,true,true);flowing.onBeforeCompile(shader);
  assert.match(shader.vertexShader,/attribute vec2 waterFlow/);
  assert.match(shader.fragmentShader,/dot\(waterWorldPosition.xz,currentDirection\)-waterAnimationTime\*visualSpeed/);
- assert.match(shader.fragmentShader,/waterWorldPosition.y\*5.2\+waterClock\*4.5/);
+ assert.match(shader.fragmentShader,/waterWorldPosition.y\*6\.8\+waterClock\*9\.0/);
  assert.match(shader.fragmentShader,/currentSpeed>0.0005&&waterSurfaceMix>0.6/);
  updateWaterAnimation(8300000,'low',false);assert.equal(shader.uniforms.waterAnimationTime.value,8300);
  assert.notEqual(flowing.customProgramCacheKey(),applyWaterMotion({},'river',true,true).customProgramCacheKey());
