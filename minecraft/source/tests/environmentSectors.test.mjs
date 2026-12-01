@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {EnvironmentVisuals} from '../scripts/environmentVisuals.js';
+import {WaterEnvironment} from '../scripts/waterEnvironment.js';
+import {dirtyNeighbours,sectorKey} from '../scripts/environmentSectors.js';
+function fixture(){
+ const chunks=new Map(),solid=new Map();
+ const world={type:'classic',chunkSize:{width:32},getChunk:(x,z)=>chunks.get(x+','+z),getBlockId:(x,y,z)=>solid.get(x+','+y+','+z)??(y===12?2:0)};
+ const model=new WaterEnvironment(world);world.hydrology={environment:model};
+ function chunk(x,z){const k=Math.floor(x/32)+','+Math.floor(z/32);if(!chunks.has(k))chunks.set(k,{loaded:true,position:{x:Math.floor(x/32)*32,z:Math.floor(z/32)*32}});return chunks.get(k);}
+ function water(x,z,v=1){const c={x,z,bottom:2.5,roof:8.5};model.columns.set(x+','+z,{x,z,chunk:chunk(x,z),cavities:[c]});model.water.set(x+','+z+',2.5',v);}
+ function snow(x,z,v=.1){chunk(x,z);model.snow.set(x+','+z,{x,z,y:12,depth:v});model.snowRevision++;}
+ const vis=new EnvironmentVisuals(new THREE.Scene(),world);return {world,model,vis,water,snow,chunk,solid};
+}
+test('interior change retains unrelated water sectors, stable submillimetre volume does not rebuild',()=>{
+ const f=fixture();f.water(5,5);f.water(37,5);f.vis.rebuild(f.model,1);
+ const distant=f.vis.waterSectors.get('2,0').meshes[0],local=f.vis.waterSectors.get('0,0').meshes[0];
+ f.model.water.set('5,5,2.5',1.001);f.vis.rebuild(f.model,2);assert.equal(f.vis.lastWaterRebuilt,0);
+ f.model.water.set('5,5,2.5',1.2);f.vis.rebuild(f.model,3);assert.equal(f.vis.lastWaterRebuilt,1);
+ assert.equal(f.vis.waterSectors.get('2,0').meshes[0],distant);assert.notEqual(f.vis.waterSectors.get('0,0').meshes[0],local);
+ assert.equal(f.model.water.get('5,5,2.5'),1.2);
+});
+test('water crossing a sector boundary shares exact heights and interpolation clocks, no internal walls',()=>{
+ const f=fixture();f.water(15,4,1);f.water(16,4,1.3);f.vis.rebuild(f.model,1);
+ f.model.water.set('15,4,2.5',1.2);f.vis.rebuild(f.model,2);assert.equal(f.vis.lastWaterRebuilt,2);
+ const edges=id=>{const g=f.vis.waterSectors.get(id).meshes[0].geometry,p=g.attributes.position,h=g.attributes.waterHeightMotion;const top=[];
+ for(let i=0;i<p.count;i++)if(p.getX(i)===15.5&&p.getY(i)>3){top.push([p.getY(i),h.getX(i),h.getY(i),h.getZ(i)]);}
+ for(let i=0;i<p.count;i+=3)assert.ok(![i,i+1,i+2].every(j=>p.getX(j)===15.5),'internal wall');
+ return [...new Set(top.map(JSON.stringify))].sort();};
+ assert.deepEqual(edges('0,0'),edges('1,0'));assert.ok(edges('0,0').length);
+});
+test('snow sector retains unrelated meshes and suppresses seam sides; block edit invalidates cached support',()=>{
+ const f=fixture();f.snow(15,4);f.snow(16,4);f.snow(40,4);f.vis.rebuildSnow(f.model);
+ const distant=f.vis.snowSectors.get('2,0')[0];
+ for(const id of ['0,0','1,0']){const p=f.vis.snowSectors.get(id)[0].geometry.attributes.position;for(let i=0;i<p.count;i+=3)assert.ok(![i,i+1,i+2].every(j=>p.getX(j)===15.5));}
+ f.solid.set('15,13,4',3);f.vis.invalidate(15,4);f.vis.rebuildSnow(f.model);
+ assert.equal(f.vis.snowSectors.has('0,0'),false);assert.equal(f.vis.snowSectors.get('2,0')[0],distant);
+});
+test('dry fade expires without revision; unload and world reset release mesh and transition owners',()=>{
+ const f=fixture();f.water(-1,4);f.vis.rebuild(f.model,1);assert.equal(sectorKey(-1,4),'-1,0');
+ f.model.water.set('-1,4,2.5',0);f.vis.rebuild(f.model,2);assert.equal(f.vis.meshes.length,1);
+ f.vis.rebuild(f.model,2.4);assert.equal(f.vis.meshes.length,0);assert.equal(f.vis.transitions.records.size,0);
+ f.water(-1,4);f.vis.rebuild(f.model,3);f.chunk(-1,4).loaded=false;f.vis.rebuild(f.model,4);assert.equal(f.vis.meshes.length,0);
+ f.chunk(-1,4).loaded=true;f.vis.rebuild(f.model,5);f.model.clear();f.vis.update(1);assert.equal(f.vis.meshes.length,0);assert.equal(f.vis.transitions.owners.size,0);
+ const d=new Set();dirtyNeighbours(d,-1,15);assert.deepEqual([...d].sort(),['-1,0','-1,1','0,0','0,1']);
+});

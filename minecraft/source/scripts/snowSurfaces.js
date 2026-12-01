@@ -3,8 +3,8 @@ import {mergeLiquidTiles} from './liquidShell.js';
 const quad=(out,a,b,c,d)=>out.push(...a,...b,...c,...a,...c,...d);
 /** Merge flat tops and suppress internal faces, including the invisible ice
  * top under powder. Work is proportional to visible covers, never world size. */
-export function snowSurfaces(covers){
- const ice=[],powder=[],flat=[],byCell=new Map(covers.map(c=>[`${c.x},${c.z}`,c]));
+export function snowSurfaces(covers,neighbors=null){
+ const ice=[],powder=[],flat=[],byCell=neighbors??new Map(covers.map(c=>[`${c.x},${c.z}`,c]));
  for(const c of covers){
   const frozen=Math.min(c.depth,c.ice||0);
   for(const [kind,bottom,top] of [['ice',0,frozen],['powder',frozen,c.depth]]){

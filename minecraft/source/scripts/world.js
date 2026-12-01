@@ -504,6 +504,7 @@ export class World extends THREE.Group {
     chunk.setBlockId(coords.block.x,y,coords.block.z,1);
     chunk.addBlockInstance(coords.block.x,y,coords.block.z);
     this.dataStore.set(chunk.position.x,chunk.position.z,coords.block.x,y,coords.block.z,1);
+    this.environmentVisuals?.invalidate(x,z);
     return true;
   }
 
@@ -512,6 +513,7 @@ export class World extends THREE.Group {
     if(!c?.loaded||!c.getBlockId(block.x,y,block.z)||c.getBlockId(block.x,y,block.z)===id)return false;
     c.deleteBlockInstance(block.x,y,block.z);c.setBlockId(block.x,y,block.z,id);c.addBlockInstance(block.x,y,block.z);
     this.dataStore.set(c.position.x,c.position.z,block.x,y,block.z,id);
+    this.environmentVisuals?.invalidate(x,z);
     if(physical)this.hydrology?.onBlockEdit(x,y,z);
     return true;
   }
@@ -528,6 +530,7 @@ export class World extends THREE.Group {
         blockId
       );
       if (!added) return false;
+      this.environmentVisuals?.invalidate(x,z);
       this.hydrology?.onBlockEdit(x,y,z);
 
       // Hide neighboring blocks if they are completely obscured
@@ -562,6 +565,7 @@ export class World extends THREE.Group {
         coords.block.z
       );
       if (!removed) return false;
+      this.environmentVisuals?.invalidate(x,z);
       this.hydrology?.onBlockEdit(x,y,z);
 
       // Reveal adjacent neighbors if they are hidden

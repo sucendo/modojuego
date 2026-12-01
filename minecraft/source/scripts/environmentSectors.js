@@ -1,0 +1,84 @@
+// Render-only spatial partition; never writes physical volumes or save data.
+import {surfaceWater} from './waterEnvironment.js';
+import {waterFlowVector} from './waterFlow.js';
+export const ENV_VISUAL_SECTOR=16;
+export const VISUAL_LEVEL_EPS=.004;
+const key=(x,z)=>x+','+z;
+export const sectorKey=(x,z)=>key(Math.floor(x/ENV_VISUAL_SECTOR),Math.floor(z/ENV_VISUAL_SECTOR));
+export function dirtyNeighbours(set,x,z){
+ for(let sz=Math.floor((z-1)/16);sz<=Math.floor((z+1)/16);sz++)
+ for(let sx=Math.floor((x-1)/16);sx<=Math.floor((x+1)/16);sx++)set.add(key(sx,sz));
+}
+const add=(m,k,v)=>{let a=m.get(k);if(!a)m.set(k,a=[]);a.push(v);};
+const loadedChunk=(w,x,z)=>{const s=w.chunkSize?.width??32,c=w.getChunk(Math.floor(x/s),Math.floor(z/s));return c?.loaded?c:null;};
+const close=(a,b)=>Math.abs(a-b)<Math.min(VISUAL_LEVEL_EPS,Math.max(.00005,Math.abs(a)*.1));
+const sameSurface=(a,b)=>a?.chunk===b?.chunk&&a?.water?.bottom===b?.water?.bottom&&a?.water?.top===b?.water?.top&&a?.water?.kind===b?.water?.kind;
+export class EnvironmentSectors{
+ constructor(world){this.world=world;this.clear();}
+ clear(){this.caves=new Map();this.surfaces=new Map();this.snow=new Map();this.snowSupports=new Map();this.dirtyWater=new Set();this.dirtySnow=new Set();this.edited=new Set();this.nextExpiry=Infinity;}
+ invalidate(x,z){dirtyNeighbours(this.dirtyWater,x,z);dirtyNeighbours(this.dirtySnow,x,z);this.edited.add(key(x,z));}
+ waterPlan(model,now){
+  const next=new Map(),groups=new Map(),columns=new Map(),needed=new Map(),dirty=this.dirtyWater;
+  this.dirtyWater=new Set();this.nextExpiry=Infinity;
+  for(const column of model.columns.values()){
+   const {x,z,chunk}=column;if(!chunk.loaded||loadedChunk(this.world,x,z)!==chunk)continue;
+   let relevant=false;
+   for(const c of column.cavities){
+    const id=key(x,z)+','+c.bottom,old=this.caves.get(id),raw=model.water.get(id)||0,wet=raw>=(c.finite?.001:.025);
+    if(!wet&&!old)continue;
+    const dryStart=wet?undefined:old.dryStart??now;
+    if(!wet&&now-dryStart>.32)continue;
+    if(!wet)this.nextExpiry=Math.min(this.nextExpiry,dryStart+.321);
+    const same=old&&old.chunk===chunk&&old.roof===c.roof&&old.finite===!!c.finite&&old.wet===wet;
+    const capped=Math.min(c.roof-c.bottom,wet?raw:c.finite?.0011:.026);
+    const volume=same&&close(old.volume,capped)&&(old.volume>=c.roof-c.bottom-.001)===(capped>=c.roof-c.bottom-.001)?old.volume:capped;
+    const v={c,x,z,id,chunk,roof:c.roof,finite:!!c.finite,wet,dryStart,volume};
+    next.set(id,v);add(groups,sectorKey(x,z),v);add(columns,key(x,z),v);relevant=true;
+    if(!same||old.volume!==volume)dirtyNeighbours(dirty,x,z);
+   }
+   if(relevant)for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+    const nx=x+dx,nz=z+dz,k=key(nx,nz);if(!needed.has(k))needed.set(k,[nx,nz]);
+   }
+  }
+  for(const [id,v] of this.caves)if(!next.has(id))dirtyNeighbours(dirty,v.x,v.z);
+  const surfaces=new Map();
+  for(const [id,[x,z]] of needed){
+   const value={chunk:loadedChunk(this.world,x,z),water:surfaceWater(this.world,x,z)};
+   surfaces.set(id,value);if(!sameSurface(this.surfaces.get(id),value))dirtyNeighbours(dirty,x,z);
+  }
+  for(const [id] of this.surfaces)if(!surfaces.has(id)){const [x,z]=id.split(',').map(Number);dirtyNeighbours(dirty,x,z);}
+  this.caves=next;this.surfaces=surfaces;
+  const volumeCache=new Map(),surfaceAt=(x,z)=>surfaces.get(key(x,z))?.water??null;
+  const volumesAt=(x,z)=>{
+   const k=key(x,z);if(volumeCache.has(k))return volumeCache.get(k);
+   const values=[];
+   for(const v of columns.get(k)??[]){
+    if(!v.wet||v.volume<=(v.finite?.001:.025))continue;
+    const c=v.c,top=Math.min(c.roof,c.bottom+v.volume);
+    values.push({bottom:c.bottom,top,kind:'river',flow:waterFlowVector({...c,volume:v.volume}),open:top<c.roof-.001});
+   }
+   const surface=surfaceAt(x,z);if(surface)values.push({...surface,kind:'river',flow:waterFlowVector(surface.column)});
+   volumeCache.set(k,values);return values;
+  };
+  return {groups,dirty,surfaceAt,volumesAt};
+ }
+ snowPlan(model){
+  const next=new Map(),supports=new Map(),groups=new Map(),dirty=this.dirtySnow;this.dirtySnow=new Set();
+  for(const [k,c] of model.snow){
+   const chunk=loadedChunk(this.world,c.x,c.z);if(!chunk)continue;
+   const oldSupport=this.snowSupports.get(k);
+   const support=oldSupport?.chunk===chunk&&oldSupport.y===c.y&&!this.edited.has(k)?oldSupport:
+    {chunk,y:c.y,id:this.world.getBlockId(c.x,c.y,c.z),above:this.world.getBlockId(c.x,c.y+1,c.z)};
+   supports.set(k,support);if(!support.id||support.above!==0)continue;
+   const old=this.snow.get(k),ice=c.ice||0,same=old&&old.chunk===chunk&&old.y===c.y&&old.id===support.id;
+   const depth=same&&close(old.depth,c.depth)&&(old.depth>.001)===(c.depth>.001)?old.depth:c.depth;
+   const frozen=same&&close(old.ice,ice)&&(old.ice>.001)===(ice>.001)?Math.min(depth,old.ice):Math.min(depth,ice);
+   const v={x:c.x,z:c.z,y:c.y,depth,ice:frozen,id:support.id,chunk};
+   if(!same||old.depth!==depth||old.ice!==frozen)dirtyNeighbours(dirty,c.x,c.z);
+   next.set(k,v);add(groups,sectorKey(c.x,c.z),v);
+  }
+  for(const [k,c] of this.snow)if(!next.has(k))dirtyNeighbours(dirty,c.x,c.z);
+  this.snow=next;this.snowSupports=supports;this.edited.clear();
+  return {groups,dirty,neighbors:next};
+ }
+}
