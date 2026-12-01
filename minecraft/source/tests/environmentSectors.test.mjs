@@ -81,3 +81,14 @@ test('a covered-to-outdoor fall creates animated vertices without duplicating ou
  const g=f.vis.waterSectors.get('1,0').meshes[0].geometry;assert.ok(g.getAttribute('waterFall').array.every(v=>v>0));assert.equal(g.getAttribute('position').count,6);
  f.solid.set('16,6,4',3);f.vis.invalidate(16,4);f.vis.rebuild(f.model,2);assert.equal(f.vis.sectors.falls.size,0);assert.equal(f.vis.waterSectors.has('1,0'),false);
 });
+
+test('fully sealed underground water has no geometry or corner sampling',()=>{
+ const f=fixture();f.water(5,5,6);
+ f.world.getBlockId=()=>3;
+ const plan=f.vis.sectors.waterPlan(f.model,1),entries=plan.groups.get('0,0');
+ let calls=0;const sample=plan.volumesAt;plan.volumesAt=(x,z)=>{calls++;assert.ok(Math.abs(x-5)+Math.abs(z-5)===1,'sealed span does not sample corner neighbours');return sample(x,z);};
+ const task=f.vis.prepareWaterSector('0,0',entries,plan,1,null);let result;
+ do{result=task.next();}while(!result.done);
+ assert.equal(result.value.water.length,0);assert.equal(calls,4);
+ assert.equal(f.model.water.get('5,5,2.5'),6);
+});
