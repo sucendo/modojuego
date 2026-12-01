@@ -1,5 +1,7 @@
 import { waterFlowVector, waterFlowChanged } from './waterFlow.js';
 import {recordCaveFall} from './caveFalls.js';
+import {stabilizeFalls,freeFallRoute,visualFallSignature,FALL_MIN_RATE} from './fallContinuity.js';
+import {waterfallHalfWidth} from './waterVisuals.js';
 import { liquidOccluder } from './liquidShell.js';
 import { voxelWaterColumn } from './waterVoxelsV1134.js';
 
@@ -14,7 +16,7 @@ const ck=(x,z)=>`${x},${z}`;
 const nk=c=>`${c.x},${c.z},${c.bottom}`;
 const eps=1e-9;
 const VISUAL_STEP=.35,LEVEL_DELTA=.004;
-const fallWidths=c=>(c.fallEdges||[0,0,0,0]).map(rate=>rate>1e-7?fallWidth(rate):0);
+const fallWidths=c=>(c.visualFallEdges||c.fallEdges||[0,0,0,0]).map(rate=>rate>=FALL_MIN_RATE?2*waterfallHalfWidth(rate):0);
 const fallChanged=c=>fallWidths(c).some((width,i)=>Math.abs(width-(c.renderedFallWidths?.[i]||0))>Math.max(.01,(c.renderedFallWidths?.[i]||0)*.12));
 const capacity=c=>Math.max(0,c.roof-c.bottom);
 export function fallWidth(rate){return Math.max(.08,Math.min(1,Math.sqrt(Math.max(0,rate)/.6)));}
@@ -83,7 +85,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     let v=Math.max(0,c.volume);
     const supply=Math.min(Math.max(0,(c.sourceHead??c.bottom)-c.bottom-v),Math.max(0,c.sourceRate||0)*dt,Math.max(0,capacity(c)-v));
     v+=supply;supplied+=supply;volumes.set(k,v);heads.set(k,c.bottom+v);
-    c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];c.incomingFalls=null;
+    c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];c.incomingFalls=null;c.outgoingFalls=null;
   }
   const {edges,adjacency,covered}=topology||basinTopology(nodes);
   // Hydrostatic pressure in filled spans is determined by connected heads,
@@ -130,7 +132,8 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     c.flowX+=r.dx*rate;c.flowZ+=r.dz*rate;
     n.flowX+=r.dx*rate;n.flowZ+=r.dz*rate;
     if(c.bottom>n.bottom+.5){c.fallRate+=rate;c.fallEdges[r.dx>0?0:r.dx<0?1:r.dz>0?2:3]+=rate;}
-    if(!n.outdoor&&c.bottom>n.bottom+.49)recordCaveFall(c,n,r.amount,dt,Math.min(c.roof,c.bottom+volumes.get(r.from)));
+    if(!n.outdoor&&c.bottom>n.bottom+.49){const f=recordCaveFall(c,n,r.amount,dt,Math.min(c.roof,c.bottom+volumes.get(r.from)));if(f)f.peer=r.from;}
+    if(c.outdoor&&n.outdoor&&c.bottom>n.bottom+.5&&rate>=FALL_MIN_RATE){(c.outgoingFalls??=[]).push({peer:r.to,edge:r.dx>0?0:r.dx<0?1:r.dz>0?2:3,rate,top:c.bottom+.025});}
     if(r.amount>0&&volumes.get(r.to)<1e-7)n.kind=c.kind;
   }
   for(const [k,c] of nodes){
@@ -147,6 +150,15 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     const excess=Math.max(0,c.bottom+c.volume-c.oceanHead);
     const out=Math.min(c.volume,excess*(1-Math.exp(-dt/.5)));
     c.volume-=out;discharged+=out;
+  }
+  // Stabilize only presentation after every physical debit and credit.
+  for(const c of nodes.values()){
+    if(c.incomingFalls?.length||c.visualIncomingFalls?.length)c.visualIncomingFalls=stabilizeFalls(c.visualIncomingFalls,c.incomingFalls,dt,f=>{const s=nodes.get(f.peer);return freeFallRoute(s,c,s?.volume||0,c.volume,f);});
+    if(c.outgoingFalls?.length||c.visualOutgoingFalls?.length||c.visualFallEdges){
+      c.visualOutgoingFalls=stabilizeFalls(c.visualOutgoingFalls,c.outgoingFalls,dt,f=>{const t=nodes.get(f.peer);return !!t&&t.outdoor&&freeFallRoute(c,t,c.volume,t.volume,f);});
+      const rates=[0,0,0,0];for(const f of c.visualOutgoingFalls??[])rates[f.edge]+=f.rate;
+      c.visualFallEdges=rates;c.visualFallRate=rates.reduce((a,b)=>a+b,0);
+    }
   }
   return {supplied,evaporated,infiltrated,discharged,transferred:requests.reduce((s,r)=>s+r.amount,0)};
 }
@@ -407,7 +419,7 @@ export class BasinHydrology {
       for(const c of active.values()){
         const id=ck(c.x,c.z);
         if(waterFlowChanged(c))this.flowDirty.add(id);
-        const incoming=c.incomingFalls?.map(f=>f.x+','+f.z+','+f.bottom+','+Math.round(f.rate*1000)+','+Math.round(f.top*250)).join(';')||'';
+        const incoming=visualFallSignature(c.visualIncomingFalls);
         if(incoming!==(c.renderedIncomingFalls||'')){this.dirty.add(id);c.renderedIncomingFalls=incoming;}
         if((c.volume>.001)!==((c.renderedVolume||0)>.001)||Math.abs(c.volume-(c.renderedVolume??-1))>LEVEL_DELTA||fallChanged(c))this.dirty.add(id);
       }
@@ -458,11 +470,11 @@ export class BasinHydrology {
     const outdoor=column.nodes.find(c=>c.outdoor),wet=outdoor?.volume>.00001?outdoor:null;
     chunk.waterColumns[index]=wet?{kind:wet.kind,bed:wet.bottom,y:wet.bottom+wet.volume-.25,depth:wet.volume,
       dynamic:true,finite:true,stable:false,source:wet.sourceRate>0,flowing:true,
-      flowX:wet.flowX||0,flowZ:wet.flowZ||0,fallRate:wet.fallRate||0,fallEdges:wet.fallEdges,fallWidth:fallWidth(wet.fallRate||0)}:null;
+      flowX:wet.flowX||0,flowZ:wet.flowZ||0,fallRate:wet.visualFallRate??wet.fallRate??0,fallEdges:wet.visualFallEdges??wet.fallEdges,fallWidth:fallWidth(wet.visualFallRate??wet.fallRate??0)}:null;
     const cavities=column.nodes.filter(c=>!c.outdoor);
-    const incomingVisual=cavities.some(c=>c.incomingFalls?.length);
+    const incomingVisual=cavities.some(c=>c.visualIncomingFalls?.length??c.incomingFalls?.length);
     env.columns.set(id,{x,z,chunk,top:column.top,cavities,basinOwned:true,incomingVisual});
-    if(oldColumn?.incomingVisual||incomingVisual||oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001||c.incomingFalls?.length))caveChanged=true;
+    if(oldColumn?.incomingVisual||incomingVisual||oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001||(c.visualIncomingFalls?.length??c.incomingFalls?.length)))caveChanged=true;
     for(const c of cavities)env.water.set(nk(c),c.volume);
     for(const c of column.nodes){c.renderedVolume=c.volume;c.renderedFallRate=c.fallRate||0;c.renderedFallWidths=fallWidths(c);c.renderedFlow=waterFlowVector(c);}
     this.columnNeighbours(column,refresh);

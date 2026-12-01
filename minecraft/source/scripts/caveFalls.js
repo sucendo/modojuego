@@ -7,7 +7,8 @@ export function recordCaveFall(source,target,amount,dt,top,vertical=false){
  if(!vertical&&(source.bottom-target.bottom<.5||Math.abs(source.x-target.x)+Math.abs(source.z-target.z)!==1))return;
  const y=vertical?target.roof:Math.min(source.bottom+.025,top,target.roof);
  if(!Number.isFinite(y)||y<=target.bottom+.04)return;
- (target.incomingFalls??=[]).push({x:source.x,z:source.z,bottom:source.bottom,top:y,rate:amount/dt,vertical});
+ const fall={x:source.x,z:source.z,bottom:source.bottom,top:y,rate:amount/dt,vertical};
+ (target.incomingFalls??=[]).push(fall);return fall;
 }
 export function caveFallShape(target,fall,volume,blockAt){
  const low=Math.min(target.roof,target.bottom+Math.max(0,volume)),high=Math.min(target.roof,fall.top);

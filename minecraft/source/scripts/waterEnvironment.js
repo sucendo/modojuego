@@ -4,6 +4,7 @@ import {evolveSoil} from './soilEvolution.js';
 import { evolveSnow } from './snowEvolution.js';
 import { voxelWaterColumn } from './waterVoxelsV1134.js';
 import {recordCaveFall} from './caveFalls.js';
+import {stabilizeFalls,freeFallRoute,visualFallSignature} from './fallContinuity.js';
 
 export const ENVIRONMENT_LIMIT = 16384;
 export const CAVITY_STEP = .25;
@@ -101,7 +102,7 @@ export function stepCavities(nodes,volumes,dt=CAVITY_STEP,drainScale=1,inPlace=f
     const room=Math.max(0,n.roof-n.bottom-(volumes.get(to)||0)-(delta.get(to)||0));
     const moved=Math.min(scaled,room,Math.max(0,donor-(spent.get(from)||0)));
     add(from,-moved);add(to,moved);spent.set(from,(spent.get(from)||0)+moved);
-    const source=nodes.get(from);recordCaveFall(source,n,moved,dt,Math.min(source.roof,source.bottom+donor));
+    const source=nodes.get(from),f=recordCaveFall(source,n,moved,dt,Math.min(source.roof,source.bottom+donor));if(f)f.peer=from;
   }
   let drained=0;
   // Proposals are complete; only each node's own original volume is read below.
@@ -302,8 +303,21 @@ export class WaterEnvironment {
     const result=stepCavities(nodes,this.water,dt,1,true,true);
     // Retain ColumnWaterMap and its column index across simulation ticks.
     this.ledger.inflow+=inflow;this.ledger.drainage+=result.drained;
+    let visualChanged=false;
     for(const [k,c] of nodes){
       const volume=this.water.get(k)||0;
+      if(c.incomingFalls?.length||c.visualIncomingFalls?.length){
+        const before=visualFallSignature(c.visualIncomingFalls);
+        c.visualIncomingFalls=stabilizeFalls(c.visualIncomingFalls,c.incomingFalls,dt,f=>{
+          const donor=nodes.get(f.peer??(f.x+','+f.z+','+f.bottom));
+          if(donor&&!f.vertical)return freeFallRoute(donor,c,this.water.get(nodeKey(donor))||0,volume,f);
+          const s=surfaceWater(this.world,f.x,f.z);if(!s||Math.abs(s.bottom-f.bottom)>.001)return false;
+          if(f.vertical){for(let y=Math.ceil(c.roof);y<s.bottom;y++)if(permeability(this.world.getBlockId(c.x,y,c.z))<=0)return false;return s.bottom>=c.roof-.001&&c.roof>c.bottom+volume+.04;}
+          const y=Math.floor(Math.max(c.bottom,s.bottom)+.51);
+          return OPEN.has(this.world.getBlockId(c.x,y,c.z))&&OPEN.has(this.world.getBlockId(s.x,y,s.z))&&freeFallRoute(s,c,s.top-s.bottom,volume,f);
+        });
+        visualChanged||=before!==visualFallSignature(c.visualIncomingFalls);
+      }
       if(Math.abs(volume-(c.surfaceRenderVolume??-1))<.035)continue;
       c.surfaceRenderVolume=volume;
       for(const [dx,dz] of SIDES){
@@ -312,7 +326,7 @@ export class WaterEnvironment {
           this.world.hydrology?.pressureDirtyChunks?.add(key(Math.floor(x/32),Math.floor(z/32)));
       }
     }
-    if(inflow||result.drained||before){this.revision++;this.onChange();}
+    if(inflow||result.drained||before||visualChanged){this.revision++;if(inflow||result.drained||before)this.onChange();}
   }
   takeSurface(source,requested){
     const engine=this.world.hydrology;
