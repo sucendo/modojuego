@@ -552,3 +552,27 @@ test('an unobserved unloaded neighbor does not create an infinite inlet',()=>{
  assert.equal(b.columns.get('32,1').nodes.find(n=>n.outdoor).sourceRate,0);
  assert.equal(b.ledger.supplied,0);
 });
+
+test('a known 500-column upstream path is not retired just because the player is at its downstream end',()=>{
+ const f=borderFlowFixture(false),b=f.b;
+ f.a.loaded=false;
+ const lip=b.columns.get('31,1').nodes.find(n=>n.outdoor);
+ lip.volume=.5;
+ // Explicitly known, already explored hydraulic spans. This is not a
+ // reconstruction of unknown terrain or a fabricated inlet at the lip.
+ for(let x=-469;x<=30;x++){
+  const n={x,z:1,bottom:4.5,roof:15.5,outdoor:true,kind:'river',volume:.5+(31-x)*.002,
+    ...(x===-469?{springHead:6.5}:{}),backgroundInlets:[]};
+  b.nodes.set(`${x},1,4.5`,n);b.columns.set(`${x},1`,{x,z:1,chunk:null,nodes:[n]});
+ }
+ b.savedNodes=b.nodes.size;b.ledger.initial=b.total();
+ b.setFocus(32,1);
+ const before=b.columns.get('32,1').nodes.find(n=>n.outdoor).volume;
+ for(let i=0;i<80;i++)b.update(.1,{x:32,z:1});
+ assert.ok(b.active.has('-469,1,4.5'));assert.ok(b.topology.edges.length>=501);
+ assert.equal(b.detachedColumns(),501);
+ assert.ok(b.ledger.supplied>.1);
+ assert.ok(lip.sourceRate===0,'no artificial local supply');
+ assert.ok(b.columns.get('32,1').nodes.find(n=>n.outdoor).volume>before);
+ assert.ok(Math.abs(b.balanceError())<1e-8);
+});

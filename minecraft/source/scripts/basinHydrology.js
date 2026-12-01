@@ -274,8 +274,10 @@ export class BasinHydrology {
     // Retire distant simulation, not its water. Parked records still own
     // their columns, render their last levels and survive saving/reloading.
     this.publish();
-    const crowded=this.columns.size>=2048||this.nodes.size>=BASIN_NODES-512;
-    for(const [id,column] of this.columns)if(!this.nearFocus(column.x,column.z,ACTIVE_RADIUS)&&(crowded||(!this.supported()&&this.chunkAt(column.x,column.z)!==column.chunk))){
+    // Reserve room for new edits only near the actual graph limits. Do not
+    // retire a long known river merely because 2048 columns are present.
+    const crowded=()=>this.columns.size>BASIN_COLUMNS-256||this.nodes.size>BASIN_NODES-512;
+    for(const [id,column] of this.columns)if(!this.nearFocus(column.x,column.z,ACTIVE_RADIUS)&&(crowded()||(!this.supported()&&this.chunkAt(column.x,column.z)!==column.chunk))){
       this.restored.set(id,column.nodes.map(c=>({bottom:c.bottom,volume:c.volume,kind:c.kind})));
       for(const c of column.nodes)this.nodes.delete(nk(c));
       this.columns.delete(id);this.dirty.delete(id);this.active=null;
@@ -447,6 +449,7 @@ export class BasinHydrology {
     this.environmentIndex=null;this.setFocus(x,z);
     const id=ck(x,z),old=this.columns.get(id);
     if(old){
+      this.reattachSources.set(id,old.nodes);
       const records=old.nodes.map(c=>({bottom:c.bottom,volume:c.volume,kind:c.kind}));
       for(const c of old.nodes)this.nodes.delete(nk(c));this.columns.delete(id);this.active=null;
       this.restored.set(id,records);this.seedColumn(x,z);
@@ -505,14 +508,13 @@ export class BasinHydrology {
     }
   }
   update(dt,position=null){
-    this.syncLoadedColumns();
     if(position&&Number.isFinite(position.x)&&Number.isFinite(position.z)&&(!this.focus||Math.max(Math.abs(position.x-this.focus.x),Math.abs(position.z-this.focus.z))>8))this.setFocus(position.x,position.z);
     this.flushMeshes();
     if(!this.columns.size&&!this.activation.length)return;
     this.accumulator=Math.min(.3,this.accumulator+Math.max(0,dt));
     if(this.accumulator>=BASIN_STEP){
       const trace=this.diagnostics?.begin();
-      this.expand();this.environmentIndex=null;this.releaseDisplaced();
+      this.syncLoadedColumns();this.expand();this.environmentIndex=null;this.releaseDisplaced();
       const chunks=new Set();
       for(const column of this.columns.values())if(column.chunk&&this.chunkAt(column.x,column.z)===column.chunk)chunks.add(column.chunk);
       if(!this.active||chunks.size!==this.activeChunks.size||[...chunks].some(c=>!this.activeChunks.has(c))){
