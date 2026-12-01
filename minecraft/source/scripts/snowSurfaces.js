@@ -1,5 +1,6 @@
 import {SHAPES,surfaceHeight,surfacePatches} from './constructionShapes.js';
 import {mergeLiquidTiles} from './liquidShell.js';
+import {frozenTerrainSurface} from './snowEvolution.js';
 const quad=(out,a,b,c,d)=>out.push(...a,...b,...c,...a,...c,...d);
 /** Merge flat tops and suppress internal faces, including the invisible ice
  * top under powder. Work is proportional to visible covers, never world size. */
@@ -7,17 +8,25 @@ export function snowSurfaces(covers,neighbors=null){
  const ice=[],powder=[],flat=[],byCell=neighbors??new Map(covers.map(c=>[`${c.x},${c.z}`,c]));
  for(const c of covers){
   const frozen=Math.min(c.depth,c.ice||0);
+  const integrated=frozenTerrainSurface(c.id,c);
+  // Frozen natural blocks get an icy top face flush with their own cube.
+  // Any loose snow stays above it. Keep the same physical stored mass.
+  if(integrated){
+   const base=c.y+surfaceHeight(c.id)+.003;
+   if(c.depth-frozen<=.001)flat.push({x:c.x,z:c.z,top:base,kind:'ice'});
+  }
   for(const [kind,bottom,top] of [['ice',0,frozen],['powder',frozen,c.depth]]){
-   if(top-bottom<=.001)continue;
+   if(top-bottom<=.001||integrated&&kind==='ice')continue;
+   const offset=integrated?frozen-.001:0;
    const out=kind==='ice'?ice:powder,hiddenTop=kind==='ice'&&c.depth-frozen>.001;
    const shape=SHAPES.get(c.id);
    if(!shape||shape.kind==='slab'){
-    const base=c.y+surfaceHeight(c.id)+.002,high=base+top;
+    const base=c.y+surfaceHeight(c.id)+.002-offset,high=base+top;
     if(!hiddenTop)flat.push({x:c.x,z:c.z,top:high,kind});
     for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
      const neighbor=byCell.get(`${c.x+dx},${c.z+dz}`);
      let low=base+bottom;
-     if(neighbor)low=Math.max(low,neighbor.y+surfaceHeight(neighbor.id,-dx*.5,-dz*.5)+.002+neighbor.depth);
+     if(neighbor)low=Math.max(low,neighbor.y+surfaceHeight(neighbor.id,-dx*.5,-dz*.5)+.002+neighbor.depth-(frozenTerrainSurface(neighbor.id,neighbor)?Math.min(neighbor.depth,neighbor.ice||0)-.001:0));
      if(low>=high-.001)continue;
      if(dx){const x=c.x+dx*.5;quad(out,[x,low,c.z-.5],[x,high,c.z-.5],[x,high,c.z+.5],[x,low,c.z+.5]);}
      else {const z=c.z+dz*.5;quad(out,[c.x-.5,low,z],[c.x-.5,high,z],[c.x+.5,high,z],[c.x+.5,low,z]);}

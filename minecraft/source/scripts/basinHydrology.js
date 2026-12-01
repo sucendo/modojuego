@@ -227,9 +227,11 @@ export class BasinHydrology {
   balanceError(){const l=this.ledger;return this.total()-(l.initial+l.supplied+l.exchangeIn-l.exchangeOut-l.evaporated-l.infiltrated-l.discharged);}
   chunkAt(x,z){const w=this.world.chunkSize.width;const c=this.world.getChunk(Math.floor(x/w),Math.floor(z/w));return c?.loaded?c:null;}
   readSpans(x,z){
-    const w=this.world,height=w.chunkSize.height,spans=[];let start=null,top=0;
+    const w=this.world,height=w.chunkSize.height,spans=[];let start=null,top=0,snowTop=-1;
     for(let y=1;y<height;y++){
-      if(liquidOccluder(w.getBlockId(x,y,z))){
+      const id=w.getBlockId(x,y,z);
+      if(id!==0&&id!==9&&id!==21)snowTop=y;
+      if(liquidOccluder(id)){
         top=y;if(start!==null){spans.push({x,z,bottom:start-.5,roof:y-.5,outdoor:false});start=null;}
       }else if(start===null)start=y;
     }
@@ -242,7 +244,8 @@ export class BasinHydrology {
     }
     for(const c of spans){const id=w.getBlockId(x,Math.round(c.bottom-.5),z);c.permeability=id===8?.0012:[1,2,10,14].includes(id)?.00035:0;}
     connectGallerySeepage(spans,y=>w.getBlockId(x,y,z));
-    return {spans,top};
+    if(snowTop<0&&w.getBlockId(x,0,z)!==0)snowTop=0;
+    return {spans,top,snowTop};
   }
   nearFocus(x,z,radius=DISCOVERY_RADIUS){return !this.focus||Math.max(Math.abs(x-this.focus.x),Math.abs(z-this.focus.z))<=radius;}
   setFocus(x,z){
@@ -288,7 +291,7 @@ export class BasinHydrology {
   seedColumn(x,z){
     const id=ck(x,z);if(this.columns.has(id))return this.columns.get(id);
     const chunk=this.chunkAt(x,z);if(!chunk||this.columns.size>=BASIN_COLUMNS)return null;
-    const {spans,top}=this.readSpans(x,z);if(this.nodes.size+spans.length>BASIN_NODES)return null;
+    const {spans,top,snowTop}=this.readSpans(x,z);if(this.nodes.size+spans.length>BASIN_NODES)return null;
     const prior=this.restored.get(id);
     const savedNodes=this.savedNodes-(prior?.length||0)+spans.length;
     if((!prior&&this.columns.size+this.restored.size>=BASIN_SAVED_COLUMNS)||savedNodes>BASIN_SAVED_NODES)return null;
@@ -316,7 +319,7 @@ export class BasinHydrology {
     const natural=chunk.naturalWaterColumns?.[index];
     const originalWater=voxelWaterColumn(natural,chunk.naturalWaterGround?.[index]??bed);
     const oceanHead=natural?.kind==='lake'&&!natural.stable&&!natural.source?originalWater?.top:null;
-    const column={x,z,chunk,index,top,nodes:[]};this.columns.set(id,column);this.savedNodes=savedNodes;
+    const column={x,z,chunk,index,top,snowTop,nodes:[]};this.columns.set(id,column);this.savedNodes=savedNodes;
     for(const span of spans){
       const c={...span,finite:true,kind:current?.kind||original?.kind||'river',volume:0,sourceRate:0,sourceHead:0};
       if(c.outdoor&&Number.isFinite(oceanHead)&&c.bottom<oceanHead&&c.roof>oceanHead)c.oceanHead=oceanHead;
@@ -538,7 +541,10 @@ export class BasinHydrology {
     // water volume and top surface remain exclusively in chunk.waterColumns.
     const outdoorFallReceiver=outdoor??null;
     const incomingVisual=!!outdoorFallReceiver?.visualIncomingFalls?.length||cavities.some(c=>c.visualIncomingFalls?.length??c.incomingFalls?.length);
-    env.columns.set(id,{x,z,chunk,top:column.top,cavities,basinOwned:true,incomingVisual,outdoorFallReceiver});
+    const snowTop=column.snowTop??column.top;
+    // Publishing water must not reset the independent weather clock.
+    const snowTime=oldColumn?.chunk===chunk&&(oldColumn.snowTop??oldColumn.top)===snowTop?oldColumn.snowTime:undefined;
+    env.columns.set(id,{x,z,chunk,top:column.top,snowTop,snowTime,cavities,basinOwned:true,incomingVisual,outdoorFallReceiver});
     if(oldColumn?.incomingVisual||incomingVisual||oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001||(c.visualIncomingFalls?.length??c.incomingFalls?.length)))caveChanged=true;
     for(const c of cavities)env.water.set(nk(c),c.volume);
     for(const c of column.nodes){c.renderedVolume=c.volume;c.renderedFallRate=c.fallRate||0;c.renderedFallWidths=fallWidths(c);c.renderedFlow=waterFlowVector(c);}
@@ -558,8 +564,8 @@ export class BasinHydrology {
   }
   presentRestored(x,z,chunk){
     const id=ck(x,z),records=this.restored.get(id);if(!records)return;
-    const {spans,top}=this.readSpans(x,z),width=this.world.chunkSize.width;
-    const column={x,z,chunk,index:(z-chunk.position.z)*width+x-chunk.position.x,top,
+    const {spans,top,snowTop}=this.readSpans(x,z),width=this.world.chunkSize.width;
+    const column={x,z,chunk,index:(z-chunk.position.z)*width+x-chunk.position.x,top,snowTop,
       nodes:spans.map(c=>({...c,finite:true,kind:'river',volume:0}))};
     for(const r of records)this.assignVolume(column,r.bottom,r.volume,r.kind);
     if(this.writeColumn(id,column))this.engine.environment.revision++;

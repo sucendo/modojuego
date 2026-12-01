@@ -3,6 +3,7 @@ import {surfaceWater} from './waterEnvironment.js';
 import {waterFlowVector} from './waterFlow.js';
 import {caveFallShape} from './caveFalls.js';
 import {liquidOccluder} from './liquidShell.js';
+import {frozenTerrainSurface} from './snowEvolution.js';
 import {fallBow,isCeilingDrip} from './waterImpact.js';
 export const ENV_VISUAL_SECTOR=16;
 export const VISUAL_LEVEL_EPS=.004;
@@ -105,11 +106,11 @@ export class EnvironmentSectors{
    const oldSupport=this.snowSupports.get(k);
    const support=oldSupport?.chunk===chunk&&oldSupport.y===c.y&&!this.edited.has(k)?oldSupport:
     {chunk,y:c.y,id:this.world.getBlockId(c.x,c.y,c.z),above:this.world.getBlockId(c.x,c.y+1,c.z)};
-   supports.set(k,support);if(!support.id||support.above!==0)continue;
+   supports.set(k,support);if(!support.id||![0,9,21].includes(support.above))continue;
    const old=this.snow.get(k),ice=c.ice||0,same=old&&old.chunk===chunk&&old.y===c.y&&old.id===support.id;
    const depth=same&&close(old.depth,c.depth)&&(old.depth>.001)===(c.depth>.001)?old.depth:c.depth;
    const frozen=same&&close(old.ice,ice)&&(old.ice>.001)===(ice>.001)?Math.min(depth,old.ice):Math.min(depth,ice);
-   const phaseChanged=same&&((old.depth-old.ice>.001)!==(c.depth-ice>.001));
+   const phaseChanged=same&&(((old.depth-old.ice>.001)!==(c.depth-ice>.001))||frozenTerrainSurface(old.id,old)!==frozenTerrainSurface(support.id,{depth:c.depth,ice}));
    const v={x:c.x,z:c.z,y:c.y,depth:phaseChanged?c.depth:depth,ice:phaseChanged?Math.min(c.depth,ice):frozen,id:support.id,chunk};
    if(!same||old.depth!==v.depth||old.ice!==v.ice)dirtyNeighbours(dirty,c.x,c.z);
    next.set(k,v);add(groups,sectorKey(c.x,c.z),v);

@@ -135,7 +135,7 @@ export class ColumnWaterMap extends Map {
 export class WaterEnvironment {
   constructor(world,onChange=()=>{}){this.world=world;this.onChange=onChange;this.clear();}
   clear(){
-    this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
+    this.snowPruneAfter=0;this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
     this.elapsed=0;this.seconds=0;this.cursor=0;this.scanCenter='';this.scan=[];this.revision=(this.revision??0)+1;
     this.epoch=-1;this.ledger={initial:0,inflow:0,drainage:0,displaced:0};
   }
@@ -153,7 +153,7 @@ export class WaterEnvironment {
     if(managed?.chunk===chunk){
       const cavities=managed.nodes.filter(c=>!c.outdoor),outdoorFallReceiver=managed.nodes.find(c=>c.outdoor)??null;
       const incomingVisual=!!outdoorFallReceiver?.visualIncomingFalls?.length||cavities.some(c=>c.visualIncomingFalls?.length??c.incomingFalls?.length);
-      const result={x,z,chunk,top:managed.top,cavities,outdoorFallReceiver,incomingVisual,basinOwned:true,snowTime:old?.chunk===chunk?old.snowTime:undefined};
+      const result={x,z,chunk,top:managed.top,snowTop:managed.snowTop??managed.top,cavities,outdoorFallReceiver,incomingVisual,basinOwned:true,snowTime:old?.chunk===chunk&&(old.snowTop??old.top)===(managed.snowTop??managed.top)?old.snowTime:undefined};
       this.columns.set(key(x,z),result);
       for(const c of result.cavities)this.water.set(nodeKey(c),c.volume);
       return result;
@@ -347,8 +347,8 @@ export class WaterEnvironment {
     return admitted;
   }
   updateSnow(c,weather,dt){
-    if(c.top<0)return;
-    const {x,z}=c,w=this.world,k=key(x,z),y=c.top,id=w.getBlockId(x,y,z);
+    const y=c.snowTop??c.top;if(y<0)return;
+    const {x,z}=c,w=this.world,k=key(x,z),id=w.getBlockId(x,y,z);
     const surfaceOffset=[33,34,49,50].includes(id)?0:.5;
     const water=surfaceWater(w,x,z),wet=water&&water.top>y+surfaceOffset+.005&&water.bottom<=y+surfaceOffset+.01;
     let record=this.snow.get(k);
@@ -358,12 +358,22 @@ export class WaterEnvironment {
       if(id===10){w.washSnowBlock?.(x,y,z);this.onChange();}
       return;
     }
-    if(!SNOW_SUPPORT.has(id))return;
+    if(!SNOW_SUPPORT.has(id)){if(record){this.snow.delete(k);this.snowRevision++;this.onChange();}return;}
     const next=evolveSnow(record,weather,dt,w.type,y);
     if(next.depth<=1e-9){
       if(record){this.snow.delete(k);this.snowRevision++;this.onChange();}return;
     }
-    if(!record&&this.snow.size>=ENVIRONMENT_LIMIT)return;
+    if(!record&&this.snow.size>=ENVIRONMENT_LIMIT){
+      if(this.seconds<(this.snowPruneAfter??0))return;
+      this.snowPruneAfter=this.seconds+8;
+      let retired=0;
+      for(const [id,cover] of this.snow){
+        if(Math.max(Math.abs(cover.x-x),Math.abs(cover.z-z))<=64)continue;
+        this.snow.delete(id);if(++retired>=256)break;
+      }
+      if(retired){this.snowRevision++;this.onChange();}
+      if(this.snow.size>=ENVIRONMENT_LIMIT)return;
+    }
     this.snow.set(k,{x,z,y,...next});
     if(!record||Math.floor(next.depth/.004)!==Math.floor(record.depth/.004)||Math.floor(next.ice/.004)!==Math.floor((record.ice||0)/.004))this.snowRevision++;
     if(!record||next.depth!==record.depth||next.ice!==(record.ice||0)||next.cold!==(record.cold||0))this.onChange();
