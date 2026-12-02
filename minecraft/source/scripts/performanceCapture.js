@@ -11,7 +11,7 @@ export class PerformanceCapture{
  start(seconds=30){
   if(this.running)return false;
   const duration=[15,30,60].includes(Number(seconds))?Number(seconds):30;
-  this.session={format:'minecraftjs-performance',schema:1,gameVersion:'11.9.9.4',startedAt:new Date().toISOString(),durationSeconds:duration,activeMs:0,frames:[],sections:{},outsideGameplaySections:{},events:[],samples:[],zones:{},dropped:{frames:0,events:0,sections:0,zones:0}};
+  this.session={format:'minecraftjs-performance',schema:1,gameVersion:'11.9.9.5',startedAt:new Date().toISOString(),durationSeconds:duration,activeMs:0,frames:[],sections:{},outsideGameplaySections:{},events:[],samples:[],zones:{},dropped:{frames:0,events:0,sections:0,zones:0}};
   this.sequence++;this.running=true;this.frame=null;this.wasActive=false;this.nextSample=0;this.captureContext('start');this.onState();return true;
  }
  captureContext(reason){

@@ -576,3 +576,46 @@ test('a known 500-column upstream path is not retired just because the player is
  assert.ok(b.columns.get('32,1').nodes.find(n=>n.outdoor).volume>before);
  assert.ok(Math.abs(b.balanceError())<1e-8);
 });
+
+test('parked known water reactivates well before the old 12-block radius, conserving volume',()=>{
+ const f=waterfallFixture(),b=f.world.hydrology.basins;
+ const records=[];for(let x=34;x<=50;x++)records.push([x,1,[[x<=40?4.5:.5,.5,'river']]]);
+ b.restore({focus:[1,1],columns:records,displaced:[]});
+ assert.ok(b.prewarm.length>=17);assert.equal(b.columns.size,0);
+ const total=b.total();b.expand();
+ assert.ok(b.columns.has('40,1'),'waterfall lip activated 39 blocks ahead');
+ assert.ok(b.columns.has('41,1'),'receiver activated together with lip');
+ assert.ok(b.prewarmLast<=20);
+ assert.ok(Math.abs(b.total()-total)<1e-8);
+ assert.ok(Math.abs(b.balanceError())<1e-8);
+});
+test('anticipation prioritizes the direction of movement and keeps local water first',()=>{
+ const f=publicationFixture(),b=f.b;
+ b.focus={x:0,z:0};b.heading={x:1,z:0};
+ assert.ok(b.prewarmScore(30,0)<b.prewarmScore(-30,0));
+ assert.ok(b.prewarmScore(-6,0)<b.prewarmScore(30,0));
+ b.frameSeconds=.016;assert.equal(b.prewarmBudget(),20);
+ b.frameSeconds=.08;assert.equal(b.prewarmBudget(),4);
+});
+test('parked columns in a newly loaded distant chunk join the prewarm queue, but unknown terrain is not activated',()=>{
+ const f=waterfallFixture(),b=f.world.hydrology.basins,chunk=f.chunks.get('1,0');
+ chunk.loaded=false;
+ const records=[[41,1,[[.5,.4,'river']]],...Array.from({length:2050},(_,i)=>[1000+i,1000,[[.5,.01,'river']]])];
+ b.restore({focus:[1,1],columns:records,displaced:[]});
+ assert.equal(b.prewarm.length,0);
+ chunk.loaded=true;b.reconcileChunk(chunk);
+ assert.ok(b.restored.has('41,1'));assert.equal(chunk.waterColumns[41-32+32].depth,.4);
+ assert.ok(b.prewarmIds.has('41,1'));
+ const initial=b.total();b.frameSeconds=.1;b.warmParked(b.prewarmBudget());
+ assert.ok(b.columns.has('41,1'));assert.equal(b.prewarmLast,1);
+ assert.equal(b.columns.size,1);assert.ok(Math.abs(b.total()-initial)<1e-8);
+ assert.ok(Math.abs(b.balanceError())<1e-8);
+});
+test('prewarm work is limited under sustained slow frames and does not create water',()=>{
+ const f=waterfallFixture(),b=f.world.hydrology.basins;
+ const records=Array.from({length:24},(_,i)=>[35+i,1,[[35+i<=40?4.5:.5,.25,'river']]]);
+ b.restore({focus:[1,1],columns:records,displaced:[]});b.frameSeconds=.09;
+ const initial=b.total();assert.equal(b.warmParked(b.prewarmBudget()),4);
+ assert.equal(b.columns.size,4);assert.equal(b.prewarm.length,20);
+ assert.ok(Math.abs(b.total()-initial)<1e-8);
+});

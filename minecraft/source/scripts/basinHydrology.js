@@ -11,6 +11,8 @@ export const BASIN_STEP = .1;
 export const BASIN_SAVED_COLUMNS = 65536;
 export const BASIN_SAVED_NODES = 262144;
 const DISCOVERY_RADIUS=12,ACTIVE_RADIUS=20;
+export const BASIN_PREWARM_RADIUS=96;
+const PREWARM_QUEUE_LIMIT=4096,PREWARM_LOOKAHEAD=20,ACTIVATION_BUDGET=24;
 const SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
 const ck=(x,z)=>`${x},${z}`;
 const nk=c=>`${c.x},${c.z},${c.bottom}`;
@@ -220,7 +222,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
  * chunk unloads; unknown and parked boundaries stay closed. */
 export class BasinHydrology {
   constructor(engine){this.engine=engine;this.world=engine.world;this.clear();}
-  clear(){this.reattachSources=new Map();this.columns=new Map();this.nodes=new Map();this.restored=new Map();this.displaced=new Map();this.dirty=new Set();this.flowDirty=new Set();this.accumulator=0;this.visualElapsed=0;this.meshQueue=new Set();this.active=null;this.topology=null;this.activeChunks=new Set();this.activation=[];this.focus=null;this.savedNodes=0;this.environmentIndex=null;this.ledger={initial:0,supplied:0,evaporated:0,infiltrated:0,discharged:0,exchangeIn:0,exchangeOut:0};}
+  clear(){this.reattachSources=new Map();this.columns=new Map();this.nodes=new Map();this.restored=new Map();this.displaced=new Map();this.dirty=new Set();this.flowDirty=new Set();this.accumulator=0;this.visualElapsed=0;this.meshQueue=new Set();this.active=null;this.topology=null;this.activeChunks=new Set();this.activation=[];this.prewarm=[];this.prewarmIds=new Set();this.heading=null;this.frameSeconds=1/60;this.prewarmLast=0;this.prewarmTotal=0;this.focus=null;this.savedNodes=0;this.environmentIndex=null;this.ledger={initial:0,supplied:0,evaporated:0,infiltrated:0,discharged:0,exchangeIn:0,exchangeOut:0};}
   supported(){return typeof this.world?.getBlockId==='function'&&Number.isInteger(this.world.chunkSize?.height);}
   ownsColumn(x,z){return this.columns.has(ck(x,z))||this.restored.has(ck(x,z));}
   total(){let v=0;for(const c of this.nodes.values())v+=c.volume;for(const c of this.restored.values())for(const n of c)v+=n.volume;for(const n of this.displaced.values())v+=n;return v;}
@@ -268,27 +270,76 @@ export class BasinHydrology {
     }
     if(changed)env.revision++;
   }
+  prewarmScore(x,z){
+    if(!this.focus)return 0;
+    const dx=x-this.focus.x,dz=z-this.focus.z,d=Math.hypot(dx,dz);
+    // Immediate surroundings always win. Further away, favor the movement
+    // corridor and known neighboring spans rather than isolated puddles.
+    if(d<=DISCOVERY_RADIUS)return d-100;
+    const ahead=this.heading?Math.max(-1,Math.min(1,(dx*this.heading.x+dz*this.heading.z)/Math.max(1,d))):0;
+    const connected=SIDES.some(([ox,oz])=>this.columns.has(ck(x+ox,z+oz)));
+    return d-ahead*PREWARM_LOOKAHEAD-(connected?6:0);
+  }
+  refreshPrewarm(){
+    const candidates=[];
+    for(const id of this.restored.keys()){
+      const [x,z]=id.split(',').map(Number);
+      if(this.nearFocus(x,z,BASIN_PREWARM_RADIUS)&&this.chunkAt(x,z))candidates.push({id,x,z,score:this.prewarmScore(x,z)});
+    }
+    candidates.sort((a,b)=>a.score-b.score||a.x-b.x||a.z-b.z);
+    this.prewarm=candidates.slice(0,PREWARM_QUEUE_LIMIT);
+    this.prewarmIds=new Set(this.prewarm.map(c=>c.id));
+  }
+  queuePrewarm(x,z){
+    const id=ck(x,z);
+    if(!this.restored.has(id)||this.prewarmIds.has(id)||!this.nearFocus(x,z,BASIN_PREWARM_RADIUS)||!this.chunkAt(x,z))return;
+    if(this.prewarm.length>=PREWARM_QUEUE_LIMIT)return;
+    this.prewarm.push({id,x,z,score:this.prewarmScore(x,z)});this.prewarmIds.add(id);
+    this.prewarmNeedsSort=true;
+  }
+  prewarmBudget(){
+    // Frame time is smoothed: a single hitch cannot shut down discovery.
+    return this.frameSeconds>.07?4:this.frameSeconds>.04?8:this.frameSeconds>.025?12:20;
+  }
+  warmParked(limit){
+    this.prewarmLast=0;
+    if(this.prewarmNeedsSort){this.prewarm.sort((a,b)=>a.score-b.score||a.x-b.x||a.z-b.z);this.prewarmNeedsSort=false;}
+    let processed=0;
+    while(this.prewarm.length&&this.prewarmLast<limit&&processed++<64){
+      // Leave slots for physical frontier expansion and immediate edits.
+      const next=this.prewarm[0],local=this.nearFocus(next.x,next.z,DISCOVERY_RADIUS);
+      if(this.columns.size>=(local?BASIN_COLUMNS:BASIN_COLUMNS-64)||this.nodes.size>=BASIN_NODES-16)break;
+      this.prewarm.shift();this.prewarmIds.delete(next.id);
+      if(!this.restored.has(next.id)||!this.nearFocus(next.x,next.z,BASIN_PREWARM_RADIUS)||!this.chunkAt(next.x,next.z))continue;
+      if(this.seedColumn(next.x,next.z)){this.prewarmLast++;this.prewarmTotal++;}
+    }
+    return this.prewarmLast;
+  }
   setFocus(x,z){
     this.syncLoadedColumns();
+    const previous=this.focus;
     this.focus={x:Math.floor(x),z:Math.floor(z)};
+    if(previous){const dx=this.focus.x-previous.x,dz=this.focus.z-previous.z,len=Math.hypot(dx,dz);if(len>=2)this.heading={x:dx/len,z:dz/len};}
     // Retire distant simulation, not its water. Parked records still own
     // their columns, render their last levels and survive saving/reloading.
     this.publish();
     // Reserve room for new edits only near the actual graph limits. Do not
     // retire a long known river merely because 2048 columns are present.
     const crowded=()=>this.columns.size>BASIN_COLUMNS-256||this.nodes.size>BASIN_NODES-512;
-    for(const [id,column] of this.columns)if(!this.nearFocus(column.x,column.z,ACTIVE_RADIUS)&&(crowded()||(!this.supported()&&this.chunkAt(column.x,column.z)!==column.chunk))){
+    const retirement=crowded()?[...this.columns].sort((a,b)=>Math.max(Math.abs(b[1].x-x),Math.abs(b[1].z-z))-Math.max(Math.abs(a[1].x-x),Math.abs(a[1].z-z))):this.columns;
+    for(const [id,column] of retirement)if(!this.nearFocus(column.x,column.z,ACTIVE_RADIUS)&&(crowded()||(!this.supported()&&this.chunkAt(column.x,column.z)!==column.chunk))){
+      // Retain only verified inlet descriptors, not terrain references or a
+      // second copy of the physical reservoir. This cache is bounded.
+      if(column.nodes.some(n=>n.backgroundInlets?.length)&&this.reattachSources.size<PREWARM_QUEUE_LIMIT)
+        this.reattachSources.set(id,column.nodes.map(n=>({bottom:n.bottom,roof:n.roof,backgroundInlets:n.backgroundInlets})));
       this.restored.set(id,column.nodes.map(c=>({bottom:c.bottom,volume:c.volume,kind:c.kind})));
       for(const c of column.nodes)this.nodes.delete(nk(c));
       this.columns.delete(id);this.dirty.delete(id);this.active=null;
     }
     const pending=new Map();
     for(const point of this.activation)if(this.nearFocus(...point))pending.set(ck(...point),point);
-    for(const id of this.restored.keys()){
-      const [x,z]=id.split(',').map(Number);
-      if(this.nearFocus(x,z)&&this.chunkAt(x,z))pending.set(id,[x,z]);
-    }
     this.activation=[...pending.values()].sort((a,b)=>Math.hypot(a[0]-x,a[1]-z)-Math.hypot(b[0]-x,b[1]-z));
+    this.refreshPrewarm();
   }
   environmentRecords(id){
     if(!this.environmentIndex){
@@ -482,8 +533,8 @@ export class BasinHydrology {
   expand(){
     this.environmentIndex=null;
     if(this.columns.size>=BASIN_COLUMNS){this.activation.length=0;return;}
-    let added=0,processed=0;
-    while(this.activation.length&&added<24&&processed++<64){
+    let added=this.warmParked(this.prewarmBudget()),processed=0;
+    while(this.activation.length&&added<ACTIVATION_BUDGET&&processed++<64){
       const [x,z]=this.activation.shift(),before=this.columns.size;
       if(!this.nearFocus(x,z))continue;
       const column=this.seedColumn(x,z);added+=this.columns.size-before;
@@ -497,7 +548,7 @@ export class BasinHydrology {
       const head=c.bottom+c.volume;
       for(const [dx,dz] of SIDES){
         const x=c.x+dx,z=c.z+dz;if(!this.nearFocus(x,z,ACTIVE_RADIUS)||this.ownsColumn(x,z))continue;
-        if(added>=24)return;
+        if(added>=ACTIVATION_BUDGET)return;
         const chunk=this.chunkAt(x,z);if(!chunk)continue;
         const index=(z-chunk.position.z)*this.world.chunkSize.width+x-chunk.position.x;
         if(chunk.waterColumns?.[index]&&!this.nearFocus(x,z))continue;
@@ -508,9 +559,10 @@ export class BasinHydrology {
     }
   }
   update(dt,position=null){
+    if(Number.isFinite(dt)&&dt>0)this.frameSeconds=this.frameSeconds*.94+Math.min(.2,dt)*.06;
     if(position&&Number.isFinite(position.x)&&Number.isFinite(position.z)&&(!this.focus||Math.max(Math.abs(position.x-this.focus.x),Math.abs(position.z-this.focus.z))>8))this.setFocus(position.x,position.z);
     this.flushMeshes();
-    if(!this.columns.size&&!this.activation.length)return;
+    if(!this.columns.size&&!this.activation.length&&!this.prewarm.length)return;
     this.accumulator=Math.min(.3,this.accumulator+Math.max(0,dt));
     if(this.accumulator>=BASIN_STEP){
       const trace=this.diagnostics?.begin();
@@ -668,14 +720,18 @@ export class BasinHydrology {
     const origin=raw?.focus||raw?.columns?.[0];
     if(origin)this.focus={x:origin[0],z:origin[1]};
     this.ledger.initial=this.total();
+    this.refreshPrewarm();
   }
   reconcileChunk(chunk){
     this.environmentIndex=null;
     for(const id of [...this.restored.keys()]){
       const [x,z]=id.split(',').map(Number),width=this.world.chunkSize.width;
       if(Math.floor(x/width)===chunk.position.x/width&&Math.floor(z/width)===chunk.position.z/width){
-        if(this.columns.size+this.restored.size<2048||this.nearFocus(x,z))this.seedColumn(x,z);
-        else this.presentRestored(x,z,chunk);
+        // Keep small existing saves' immediate restoration behavior. For
+        // large saves, publish the stored surface immediately, then warm
+        // the physics in bounded batches before the player reaches it.
+        if(this.columns.size+this.restored.size<2048){if(this.seedColumn(x,z))continue;}
+        this.presentRestored(x,z,chunk);this.queuePrewarm(x,z);
       }
     }
     for(const [id,c] of [...this.columns])if(c.chunk!==this.chunkAt(c.x,c.z)&&this.chunkAt(c.x,c.z)===chunk){
