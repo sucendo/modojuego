@@ -238,7 +238,10 @@ export class WaterEnvironment {
     const stepTrace=this.diagnostics?.begin();this.step(CAVITY_STEP);if(stepTrace)this.diagnostics.end('cavityStep',stepTrace);
   }
   step(dt){
-    const nodes=new Map();
+    const nodes=new Map(),surfaceCache=new Map();
+    // Published surface geometry stays fixed throughout this synchronous
+    // step; physical withdrawals still go through takeSurface/exchange.
+    const surfaceAt=(x,z)=>{const k=key(x,z);if(!surfaceCache.has(k))surfaceCache.set(k,surfaceWater(this.world,x,z));return surfaceCache.get(k);};
     for(const column of this.columns.values()){
       if(!column.chunk.loaded||this.world.getChunk(Math.floor(column.x/32),Math.floor(column.z/32))!==column.chunk)continue;
       if(this.world.hydrology?.basins?.ownsColumn(column.x,column.z))continue;
@@ -248,7 +251,7 @@ export class WaterEnvironment {
     for(const [k,c] of nodes){
       c.incomingFalls=null;
       let v=this.water.get(k)||0;
-      const shared=surfaceWater(this.world,c.x,c.z);
+      const shared=surfaceAt(c.x,c.z);
       if(shared&&shared.bottom<=c.bottom+.001&&shared.top>c.bottom+.001){
         // Reconcile saves made before domains were separated. These are
         // duplicate volumes, not another spring beneath a covered channel.
@@ -262,7 +265,7 @@ export class WaterEnvironment {
       let incoming=0;
       const requests=[];
       c.boundaryHead=null;
-      const own=surfaceWater(this.world,c.x,c.z);
+      const own=surfaceAt(c.x,c.z);
       if(own&&own.bottom>=c.roof-.001){
         const conductance=roofConductance(c.roof,own.bottom,y=>this.world.getBlockId(c.x,y,c.z));
         const rate=seepageRate(conductance,own.top-own.bottom);
@@ -271,7 +274,7 @@ export class WaterEnvironment {
       // Open side entrances connect cave water to real surface water. Each
       // boundary inlet is capped; the natural surface is a declared reservoir.
       for(const [dx,dz] of SIDES){
-        const s=surfaceWater(this.world,c.x+dx,c.z+dz);
+        const s=surfaceAt(c.x+dx,c.z+dz);
         if(!s||s.top<=c.bottom+.01||s.bottom>=c.roof)continue;
         const sill=Math.max(c.bottom,s.bottom),head=c.bottom+v;
         const openingY=Math.floor(sill+.51);
@@ -307,7 +310,7 @@ export class WaterEnvironment {
         c.visualIncomingFalls=stabilizeFalls(c.visualIncomingFalls,c.incomingFalls,dt,f=>{
           const donor=nodes.get(f.peer??(f.x+','+f.z+','+f.bottom));
           if(donor&&!f.vertical)return freeFallRoute(donor,c,this.water.get(nodeKey(donor))||0,volume,f);
-          const s=surfaceWater(this.world,f.x,f.z);if(!s||Math.abs(s.bottom-f.bottom)>.001)return false;
+          const s=surfaceAt(f.x,f.z);if(!s||Math.abs(s.bottom-f.bottom)>.001)return false;
           if(f.vertical){for(let y=Math.ceil(c.roof);y<s.bottom;y++)if(permeability(this.world.getBlockId(c.x,y,c.z))<=0)return false;return s.bottom>=c.roof-.001&&c.roof>c.bottom+volume+.04;}
           const y=Math.floor(Math.max(c.bottom,s.bottom)+.51);
           return OPEN.has(this.world.getBlockId(c.x,y,c.z))&&OPEN.has(this.world.getBlockId(s.x,y,s.z))&&freeFallRoute(s,c,s.top-s.bottom,volume,f);
@@ -318,7 +321,7 @@ export class WaterEnvironment {
       c.surfaceRenderVolume=volume;
       for(const [dx,dz] of SIDES){
         const x=c.x+dx,z=c.z+dz;
-        if(surfaceWater(this.world,x,z))
+        if(surfaceAt(x,z))
           this.world.hydrology?.pressureDirtyChunks?.add(key(Math.floor(x/32),Math.floor(z/32)));
       }
     }

@@ -20,7 +20,8 @@ export function curveCurtain(q,dx,dz,rate){
 }
 export function impactEmitter(x,z,low,high,rate,vertical=false,wet=true,sheet=null){
  if(!Number.isFinite(rate)||rate<=0||high-low<.04)return null;
- return {x,z,low,high,rate,drip:vertical&&rate<=DRIP_MAX_RATE,wet,sheet,strength:fallImpact(rate,high-low)};
+ const e={x,z,low,high,rate,drip:vertical&&rate<=DRIP_MAX_RATE,wet,sheet,strength:fallImpact(rate,high-low)};
+ if(e.drip)e.dripPattern=dripPattern(e);return e;
 }
 export function particleBudget(quality,level){
  return level>=3?20:level>=2||quality==='low'?36:level===1||quality==='medium'?64:120;
@@ -38,6 +39,7 @@ export function sheetPoint(sheet,lane,depth){
 // A single stream of occasional drops grows into overlapping droplets.
  // The interval is visual, not a discretization of the physical volume.
 export function dripPattern(e){
+ if(e.dripPattern)return e.dripPattern;
  const fallTime=Math.sqrt(2*Math.max(0,e.high-e.low)/9.81);
  const interval=clamp(.008/Math.max(.0005,e.rate),.14,16);
  const lanes=clamp(Math.ceil((fallTime+.18)/interval),1,5);
