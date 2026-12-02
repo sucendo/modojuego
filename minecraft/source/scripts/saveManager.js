@@ -1,4 +1,4 @@
-import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES, BASIN_COLUMNS, BASIN_NODES } from './basinHydrology.js';
+import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES, BASIN_COLUMNS, BASIN_NODES, RIVER_FRONTIER_LIMIT } from './basinHydrology.js';
 import { resources } from './blocks.js';
 import { migrateFogPreferences } from './fogAtmosphere.js';
 import { t } from './i18n.js';
@@ -178,7 +178,16 @@ function validateHydrology(raw) {
         return [x,z,spans];
       });
     }
-    basins={columns,displaced,...(focus?{focus}:{}),...(continuity?{continuity}:{})};
+    let riverFrontier;
+    if(b.riverFrontier!==undefined){
+      if(!Array.isArray(b.riverFrontier)||b.riverFrontier.length>RIVER_FRONTIER_LIMIT)invalidFile();
+      const seen=new Set();
+      riverFrontier=b.riverFrontier.map(row=>{
+        if(!Array.isArray(row)||row.length!==3||row.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!validNumber(row[2],0,255))invalidFile();
+        const key=row.slice(0,2).join(',');if(seen.has(key))invalidFile();seen.add(key);return [...row];
+      });
+    }
+    basins={columns,displaced,...(focus?{focus}:{}),...(continuity?{continuity}:{}),...(riverFrontier?{riverFrontier}:{})};
   }
   // Legacy v1 water volumes accumulated on camera approach and caused the
   // artificial flooding. Drop just those transient cells when opening an
