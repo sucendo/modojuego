@@ -684,3 +684,11 @@ test('a disconnected elevated old channel dries while the new lower channel rema
  assert.ok(supplied>1&&discharged>0);
  assert.ok(Math.abs(total(nodes)+discharged-initial-supplied)<1e-8);
 });
+
+test('zero-rate waterfall history does not keep a dry graph active; a new source still wakes it',()=>{
+ const c={...cell(0,0,0),visualFallEdges:[0,0,0,0]};
+ const nodes=new Map([['a',c]]);
+ assert.equal(stepBasinWater(nodes,.1).transferred,0);
+ c.sourceRate=.25;c.sourceHead=2;
+ assert.ok(stepBasinWater(nodes,.1).supplied>0);
+});

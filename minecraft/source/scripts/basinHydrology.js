@@ -92,7 +92,17 @@ function basinTopology(nodes){
    const target=nodes.has(to)?to:(byColumn.get(ck(c.x,c.z))||[]).find(id=>nodes.get(id).bottom===c.seepTo);
    if(target!==undefined&&target!==k&&nodes.get(target).roof<c.bottom)seep.push({from:k,to:target,rate:c.seepRate});
   }
-  return {edges,adjacency,covered,seep};
+  // Geometry-dependent integer indices are built once. Scratch arrays are
+  // reused for every step, preserving the original edge and node order.
+  const keys=[...nodes.keys()],cells=[...nodes.values()],index=new Map(keys.map((k,i)=>[k,i]));
+  const n=cells.length,m=edges.length+seep.length;
+  const indexedEdges=edges.map(e=>({...e,ai:index.get(e.a),bi:index.get(e.b)}));
+  const indexedSeep=seep.map(e=>({...e,fi:index.get(e.from),ti:index.get(e.to)}));
+  const indexedCovered=covered.map(([k])=>({i:index.get(k),links:adjacency.get(k).map(([other,e])=>({i:index.get(other),sill:e.sill,w:e.roof-e.sill}))}));
+  const seepSources=new Uint8Array(n);for(const e of indexedSeep)seepSources[e.fi]=1;
+  return {edges,adjacency,covered,seep,keys,cells,indexedEdges,indexedSeep,indexedCovered,seepSources,
+    scratch:{volumes:new Float64Array(n),heads:new Float64Array(n),out:new Float64Array(n),incoming:new Float64Array(n),delta:new Float64Array(n),
+      from:new Int32Array(m),to:new Int32Array(m),dx:new Int8Array(m),dz:new Int8Array(m),amount:new Float64Array(m),vertical:new Uint8Array(m),full:new Int32Array(n)}};
 }
 
 /** Finite volumes in real air spans. A lake is stored water, never a source.
@@ -105,7 +115,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
   let dormant=true;
   for(const c of nodes.values()){
     if(c.volume!==0||c.sourceRate>0||c.visualIncomingFalls?.length||
-       c.visualOutgoingFalls?.length||c.visualFallEdges){dormant=false;break;}
+       c.visualOutgoingFalls?.length||c.visualFallEdges?.some(rate=>rate!==0)){dormant=false;break;}
   }
   if(dormant){
     for(const c of nodes.values()){
@@ -113,85 +123,86 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     }
     return {supplied:0,evaporated:0,infiltrated:0,discharged:0,transferred:0};
   }
-  const volumes=new Map(),heads=new Map();
-  let supplied=0,evaporated=0,infiltrated=0,discharged=0;
-  for(const [k,c] of nodes){
-    let v=Math.max(0,c.volume);
+  const graph=topology||basinTopology(nodes);
+  const {keys,cells,indexedEdges,indexedSeep,indexedCovered,seepSources,scratch,edges}=graph;
+  const {volumes,heads,out,incoming,delta,from,to,dx,dz,amount,vertical,full}=scratch;
+  const n=cells.length;
+  out.fill(0);delta.fill(0);
+  let supplied=0,evaporated=0,infiltrated=0,discharged=0,count=0,fullCount=0,hasLake=false;
+  for(let i=0;i<n;i++){
+    const c=cells[i];let v=Math.max(0,c.volume);
     const supply=Math.min(Math.max(0,(c.sourceHead??c.bottom)-c.bottom-v),Math.max(0,c.sourceRate||0)*dt,Math.max(0,capacity(c)-v));
-    v+=supply;supplied+=supply;volumes.set(k,v);heads.set(k,c.bottom+v);
+    v+=supply;supplied+=supply;volumes[i]=v;heads[i]=c.bottom+v;
     c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];c.incomingFalls=null;c.outgoingFalls=null;
+    if(c.kind==='lake'||c.kind==='oasis')hasLake=true;
   }
-  const {edges,adjacency,covered,seep=[]}=topology||basinTopology(nodes);
-  // Hydrostatic pressure in filled spans is determined by connected heads,
-  // not by treating the top of a plugged column as its only possible outlet.
-  for(let pass=0;pass<8;pass++)for(const [k,c] of covered){
-    if(c.outdoor||volumes.get(k)<capacity(c)-1e-6)continue;
+  // The set of full covered spans is fixed for this proposal snapshot.
+  // Avoid eight scans over all the air-filled passages.
+  for(let i=0;i<indexedCovered.length;i++){
+    const k=indexedCovered[i].i,c=cells[k];
+    if(!c.outdoor&&volumes[k]>=capacity(c)-1e-6)full[fullCount++]=i;
+  }
+  for(let pass=0;pass<8;pass++)for(let j=0;j<fullCount;j++){
+    const item=indexedCovered[full[j]],k=item.i,c=cells[k];
     let sum=0,weights=0;
-    for(const [other,e] of adjacency.get(k)){
-      const w=e.roof-e.sill;sum+=Math.max(e.sill,heads.get(other))*w;weights+=w;
-    }
-    if(weights)heads.set(k,Math.max(c.roof,sum/weights));
+    for(const e of item.links){sum+=Math.max(e.sill,heads[e.i])*e.w;weights+=e.w;}
+    if(weights)heads[k]=Math.max(c.roof,sum/weights);
   }
-  const requests=[],out=new Map(),incoming=new Map();
-  for(const e of edges){
-    // With no available volume at either endpoint neither can donate.
-    if(volumes.get(e.a)<=eps&&volumes.get(e.b)<=eps)continue;
-    let from=e.a,to=e.b,dx=e.dx,dz=e.dz;
-    if(heads.get(from)<heads.get(to)){[from,to]=[to,from];dx=-dx;dz=-dz;}
-    const head=heads.get(from),difference=head-Math.max(heads.get(to),e.sill);
+  // Every proposal uses the same snapshot. No skipped nonzero transfer,
+  // no different timestep and no new source at a remote boundary.
+  for(const e of indexedEdges){
+    if(volumes[e.ai]<=eps&&volumes[e.bi]<=eps)continue;
+    let f=e.ai,t=e.bi,sx=e.dx,sz=e.dz;
+    if(heads[f]<heads[t]){[f,t]=[t,f];sx=-sx;sz=-sz;}
+    const head=heads[f],difference=head-Math.max(heads[t],e.sill);
     const opening=Math.max(0,Math.min(e.roof,head)-e.sill);
-    if(difference<1e-7||opening<1e-7||volumes.get(from)<=eps)continue;
+    if(difference<1e-7||opening<1e-7||volumes[f]<=eps)continue;
     const wanted=Math.min(difference*.16*dt/BASIN_STEP,1.6*opening*Math.sqrt(difference)*dt);
-    const r={from,to,dx,dz,amount:wanted};requests.push(r);
-    out.set(from,(out.get(from)||0)+wanted);
+    from[count]=f;to[count]=t;dx[count]=sx;dz[count]=sz;amount[count]=wanted;vertical[count]=0;count++;
+    out[f]+=wanted;
   }
-  // Share the same simultaneous debit/credit and receiving-capacity
-  // limiter as open channels. A saturated gallery stops receiving seepage.
-  const seepSources=new Set();
-  for(const edge of seep){
-    seepSources.add(edge.from);
-    const v=volumes.get(edge.from)||0,target=nodes.get(edge.to);
-    if(v<=eps||infiltration<=0||volumes.get(edge.to)>=capacity(target)-eps)continue;
-    const wanted=Math.min(v,seepageRate(edge.rate,v)*dt*infiltration);
+  for(const e of indexedSeep){
+    const f=e.fi,t=e.ti,v=volumes[f],target=cells[t];
+    if(v<=eps||infiltration<=0||volumes[t]>=capacity(target)-eps)continue;
+    const wanted=Math.min(v,seepageRate(e.rate,v)*dt*infiltration);
     if(wanted<=eps)continue;
-    requests.push({from:edge.from,to:edge.to,dx:0,dz:0,amount:wanted,vertical:true});
-    out.set(edge.from,(out.get(edge.from)||0)+wanted);
+    from[count]=f;to[count]=t;dx[count]=0;dz[count]=0;amount[count]=wanted;vertical[count]=1;count++;
+    out[f]+=wanted;
   }
-  for(const r of requests){
-    r.amount*=Math.min(1,volumes.get(r.from)*.55/(out.get(r.from)||1));
-  }
-  // Receiving capacity includes simultaneous outflow, so a full, open hole
-  // can carry water steadily without alternately emptying and refilling.
-  for(let pass=0;pass<12;pass++){
-    out.clear();incoming.clear();
-    for(const r of requests){out.set(r.from,(out.get(r.from)||0)+r.amount);incoming.set(r.to,(incoming.get(r.to)||0)+r.amount);}
+  for(let i=0;i<count;i++)amount[i]*=Math.min(1,volumes[from[i]]*.55/(out[from[i]]||1));
+  for(let pass=0;pass<12&&count;pass++){
+    out.fill(0);incoming.fill(0);
+    for(let i=0;i<count;i++){out[from[i]]+=amount[i];incoming[to[i]]+=amount[i];}
     let adjusted=false;
-    for(const r of requests){
-      const room=Math.max(0,capacity(nodes.get(r.to))-volumes.get(r.to)+(out.get(r.to)||0));
-      const demand=incoming.get(r.to)||0;
-      if(demand>room+1e-10){r.amount*=room/demand;adjusted=true;}
+    for(let i=0;i<count;i++){
+      const t=to[i],room=Math.max(0,capacity(cells[t])-volumes[t]+out[t]),demand=incoming[t];
+      if(demand>room+1e-10){amount[i]*=room/demand;adjusted=true;}
     }
     if(!adjusted)break;
   }
-  const delta=new Map();
-  for(const r of requests){
-    delta.set(r.from,(delta.get(r.from)||0)-r.amount);delta.set(r.to,(delta.get(r.to)||0)+r.amount);
-    const c=nodes.get(r.from),n=nodes.get(r.to),rate=dt?r.amount/dt:0;
-    c.flowX+=r.dx*rate;c.flowZ+=r.dz*rate;
-    n.flowX+=r.dx*rate;n.flowZ+=r.dz*rate;
-    if(!r.vertical&&c.bottom>n.bottom+.5){c.fallRate+=rate;c.fallEdges[r.dx>0?0:r.dx<0?1:r.dz>0?2:3]+=rate;}
-    if((!c.outdoor||!n.outdoor)&&c.bottom>n.bottom+.49){const f=recordCaveFall(c,n,r.amount,dt,Math.min(c.roof,c.bottom+volumes.get(r.from)),!!r.vertical);if(f)f.peer=r.from;}
-    if(c.outdoor&&n.outdoor&&c.bottom>n.bottom+.5&&rate>=FALL_MIN_RATE){(c.outgoingFalls??=[]).push({peer:r.to,edge:r.dx>0?0:r.dx<0?1:r.dz>0?2:3,rate,top:c.bottom+.025});}
-    if(r.amount>0&&volumes.get(r.to)<1e-7)n.kind=c.kind;
+  let transferred=0;
+  for(let i=0;i<count;i++){
+    const f=from[i],t=to[i],v=amount[i],sx=dx[i],sz=dz[i],isVertical=!!vertical[i];
+    delta[f]-=v;delta[t]+=v;transferred+=v;
+    const c=cells[f],r=cells[t],rate=dt?v/dt:0;
+    c.flowX+=sx*rate;c.flowZ+=sz*rate;r.flowX+=sx*rate;r.flowZ+=sz*rate;
+    if(!isVertical&&c.bottom>r.bottom+.5){c.fallRate+=rate;c.fallEdges[sx>0?0:sx<0?1:sz>0?2:3]+=rate;}
+    if((!c.outdoor||!r.outdoor)&&c.bottom>r.bottom+.49){
+      const fall=recordCaveFall(c,r,v,dt,Math.min(c.roof,c.bottom+volumes[f]),isVertical);if(fall)fall.peer=keys[f];
+    }
+    if(c.outdoor&&r.outdoor&&c.bottom>r.bottom+.5&&rate>=FALL_MIN_RATE)
+      (c.outgoingFalls??=[]).push({peer:keys[t],edge:sx>0?0:sx<0?1:sz>0?2:3,rate,top:c.bottom+.025});
+    if(v>0&&volumes[t]<1e-7){r.kind=c.kind;if(r.kind==='lake'||r.kind==='oasis')hasLake=true;}
   }
-  for(const [k,c] of nodes){
-    let v=Math.max(0,volumes.get(k)+(delta.get(k)||0));
-    // Do not remove tiny remainders by a visual visibility threshold.
+  for(let i=0;i<n;i++){
+    const c=cells[i];let v=Math.max(0,volumes[i]+delta[i]);
     const dry=Math.min(v,(c.outdoor?1:CAVE_EVAPORATION_SCALE)*evaporation*dt*(c.outdoor||v<capacity(c)-.001?1:0));v-=dry;evaporated+=dry;
-    const soak=seepSources.has(k)?0:Math.min(v,(c.permeability||0)*infiltration*dt);v-=soak;infiltrated+=soak;
+    const soak=seepSources[i]?0:Math.min(v,(c.permeability||0)*infiltration*dt);v-=soak;infiltrated+=soak;
     c.volume=v;c.flowX*=.5;c.flowZ*=.5;
   }
-  settleLakePools(nodes,edges,dt);
+  // Rivers cannot participate in lake relaxation. Avoid scanning every
+  // edge a second time when the graph contains only running water.
+  if(hasLake)settleLakePools(nodes,edges,dt);
   // Procedural sea-level water is an open downstream boundary, as in the
   // older pressure solver. Named stable lakes remain finite reservoirs.
   for(const c of nodes.values())if(Number.isFinite(c.oceanHead)){
@@ -208,7 +219,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
       c.visualFallEdges=rates;c.visualFallRate=rates.reduce((a,b)=>a+b,0);
     }
   }
-  return {supplied,evaporated,infiltrated,discharged,transferred:requests.reduce((s,r)=>s+r.amount,0)};
+  return {supplied,evaporated,infiltrated,discharged,transferred};
 }
 
 /** Activated by edits. Known spans remain hydraulic data even after their
@@ -505,7 +516,7 @@ export class BasinHydrology {
       if(!loaded){
         // Recheck any visible boundary neighbor. A newly placed dam or
         // managed reservoir must disable the old inlet immediately.
-        c.backgroundInlets=(c.backgroundInlets||[]).flatMap(([dx,dz,head])=>{
+        if(c.backgroundInlets?.length)c.backgroundInlets=c.backgroundInlets.flatMap(([dx,dz,head])=>{
           if(this.ownsColumn(c.x+dx,c.z+dz))return [];
           if(!this.chunkAt(c.x+dx,c.z+dz))return [[dx,dz,head]];
           const next=this.observedInlet(c,dx,dz,head);
@@ -532,7 +543,8 @@ export class BasinHydrology {
     }
   }
   updateSources(){
-    for(const column of this.columns.values())if(this.supported()||this.chunkAt(column.x,column.z)===column.chunk)this.updateColumnSource(column);
+    const supported=this.supported();
+    for(const column of this.columns.values())if(supported||this.chunkAt(column.x,column.z)===column.chunk)this.updateColumnSource(column);
   }
   assignVolume(column,bottom,volume,kind=null){
     let remaining=volume;
@@ -615,9 +627,12 @@ export class BasinHydrology {
     this.accumulator=Math.min(.3,this.accumulator+Math.max(0,dt));
     if(this.accumulator>=BASIN_STEP){
       const trace=this.diagnostics?.begin();
+      let part=this.diagnostics?.begin();
       this.syncLoadedColumns();this.expand();this.environmentIndex=null;this.releaseDisplaced();
+      if(part)this.diagnostics.end('basinDiscovery',part);part=this.diagnostics?.begin();
       const chunks=new Set();
-      for(const column of this.columns.values())if(column.chunk&&this.chunkAt(column.x,column.z)===column.chunk)chunks.add(column.chunk);
+      let detached=0;
+      for(const column of this.columns.values())if(column.chunk&&this.chunkAt(column.x,column.z)===column.chunk)chunks.add(column.chunk);else if(!column.chunk)detached++;
       if(!this.active||chunks.size!==this.activeChunks.size||[...chunks].some(c=>!this.activeChunks.has(c))){
         this.activeChunks=chunks;
         this.active=this.supported()?new Map(this.nodes):new Map([...this.nodes].filter(([,c])=>chunks.has(this.columns.get(ck(c.x,c.z))?.chunk)));
@@ -625,7 +640,9 @@ export class BasinHydrology {
       }
       const active=this.active;
       this.updateSources();
+      if(part)this.diagnostics.end('basinTopologySources',part);part=this.diagnostics?.begin();
       const result=stepBasinWater(active,BASIN_STEP,{evaporation:.00008,infiltration:1,topology:this.topology});
+      if(part)this.diagnostics.end('basinSolve',part);part=this.diagnostics?.begin();
       for(const k of ['supplied','evaporated','infiltrated','discharged'])this.ledger[k]+=result[k];
       for(const c of active.values()){
         const id=ck(c.x,c.z);
@@ -636,7 +653,8 @@ export class BasinHydrology {
         if((c.volume>.001)!==((c.renderedVolume||0)>.001)||(!c.outdoor&&(c.volume>=capacity(c)-.001)!==((c.renderedVolume||0)>=capacity(c)-.001))||Math.abs(c.volume-(c.renderedVolume??-1))>LEVEL_DELTA||fallChanged(c))this.dirty.add(id);
       }
       // Detached changes are included in autosave even without a mesh update.
-      if(this.detachedColumns()>0&&(result.supplied||result.transferred||result.infiltrated||result.evaporated||result.discharged))this.engine.onChange();
+      if(detached>0&&(result.supplied||result.transferred||result.infiltrated||result.evaporated||result.discharged))this.engine.onChange();
+      if(part)this.diagnostics.end('basinPresentation',part);
       this.accumulator-=BASIN_STEP;
       if(trace)this.diagnostics.end('basinStep',trace);
     }

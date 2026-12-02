@@ -1,0 +1,38 @@
+name: Minecraft 11.9.9.8 verified static files and performance comparison
+on:
+  push:
+    branches: ['minecraft/build-11.9.9.8']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: minecraft/source/package-lock.json
+      - name: Test and compile
+        working-directory: minecraft/source
+        run: |
+          npm ci
+          npm test
+          git show 82640648a5e2b88ede11685e253580cec24b9b90:minecraft/source/scripts/basinHydrology.js > scripts/basinHydrologyBaseline.js
+          node audit-performance.mjs
+          rm scripts/basinHydrologyBaseline.js
+          npm run build
+          grep -q 'v11.9.9.8' dist/index.html
+          cp -a dist/. ../
+          rm -rf node_modules dist
+      - name: Commit verified static files
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add minecraft/
+          git diff --cached --quiet && exit 0
+          git commit -m 'build(minecraft): verified 11.9.9.8 public static files'
+          git push origin HEAD:refs/heads/minecraft/build-11.9.9.8
