@@ -33,3 +33,19 @@ test('impact spray stays at the landing across the full width, never falling alo
   assert.ok(particleCount(e)>=8);
  }
 });
+
+test('weak drips have long gaps; a strong seep produces simultaneous drops without changing particle budget',()=>{
+ const weak=impactEmitter(0,0,.5,5,.0005,true,false),strong=impactEmitter(0,0,.5,5,.06,true,true);
+ assert.equal(particleCount(weak),2);assert.ok(particleCount(strong)>2&&particleCount(strong)<=10);
+ let gap=0,overlap=0,weakVisible=0,strongVisible=0;
+ for(let t=0;t<32;t+=.025){
+  let a=0,b=0;
+  for(let i=0;i<particleCount(weak);i+=2)if(particlePosition(weak,i,t))a++;
+  for(let i=0;i<particleCount(strong);i+=2)if(particlePosition(strong,i,t))b++;
+  if(!a)gap++;if(b>1)overlap++;weakVisible+=a;strongVisible+=b;
+ }
+ assert.ok(gap>1000&&weakVisible>0);
+ assert.ok(overlap>0&&strongVisible>weakVisible*10);
+ assert.ok(!isCeilingDrip({vertical:true,rate:.09}));
+ assert.ok(!isCeilingDrip({vertical:false,rate:.001}));
+});

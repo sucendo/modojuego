@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import {impactEmitter,particleBudget,particlePosition,particleCount,curveCurtain,isCeilingDrip} from './waterImpact.js';
+import {impactEmitter,particleBudget,particlePosition,particleCount,curveCurtain,isCeilingDrip,dripPattern} from './waterImpact.js';
 // A single bounded point cloud for all nearby drips and splashes. Reuse its
 // buffer; no per-drop Mesh, texture, light, collision or physical update.
 export class WaterImpactVisuals{
  constructor(scene,world,environment){
-  this.world=world;this.environment=environment;this.elapsed=1;this.sources=[];this.count=0;this.drips=0;
+  this.world=world;this.environment=environment;this.elapsed=1;this.sources=[];this.count=0;this.drips=0;this.dripRate=0;this.dripLanes=0;
   this.geometry=new THREE.BufferGeometry();this.positions=new Float32Array(120*3);
   const a=new THREE.BufferAttribute(this.positions,3);a.setUsage(THREE.DynamicDrawUsage);this.geometry.setAttribute('position',a);
   this.geometry.setDrawRange(0,0);
@@ -47,16 +47,16 @@ export class WaterImpactVisuals{
  }
  update(dt,position,time,quality,level,active){
   this.points.visible=!!active&&this.world.type!=='lava';
-  if(!this.points.visible){this.geometry.setDrawRange(0,0);this.sources=[];this.elapsed=1;this.count=0;this.drips=0;return;}
+  if(!this.points.visible){this.geometry.setDrawRange(0,0);this.sources=[];this.elapsed=1;this.count=0;this.drips=0;this.dripRate=0;this.dripLanes=0;return;}
   this.elapsed+=dt;if(this.elapsed>=.35){this.elapsed=0;this.refresh(position);}
-  const budget=particleBudget(quality,level);let count=0,drips=0;
+  const budget=particleBudget(quality,level);let count=0,drips=0,dripRate=0,dripLanes=0;
   const visible=[];
   // Nearest emitters get a minimum lane budget, then share remaining slots
   // round-robin: one busy tile cannot consume all particles of a wide fall.
   for(const e of this.sources){
    const x=Math.floor(e.x+.5),z=Math.floor(e.z+.5),y=Math.floor((e.low+e.high)*.5+.5);
    const id=this.world.getBlockId(x,y,z);if(id!==0&&id!==9&&id!==21)continue;
-   if(e.drip)drips++;
+   if(e.drip){drips++;dripRate+=e.rate;dripLanes+=dripPattern(e).lanes;}
    visible.push(e);
    if(visible.length>=Math.max(1,Math.floor(budget/3)))break;
   }
@@ -68,7 +68,7 @@ export class WaterImpactVisuals{
    if(voxel!==0&&voxel!==9&&voxel!==21)continue;
    this.positions.set(p,count++*3);
   }
-  this.count=count;this.drips=drips;this.geometry.setDrawRange(0,count);
+  this.count=count;this.drips=drips;this.dripRate=dripRate;this.dripLanes=dripLanes;this.geometry.setDrawRange(0,count);
   if(count)this.geometry.attributes.position.needsUpdate=true;
  }
 }
