@@ -1109,3 +1109,10 @@ test('lava cooling records are optional, validated and preserved in existing sav
   snapshot.world.hydrology.basins={...basins,cooling};assert.throws(()=>saves.decode(snapshot),/invalidFile/);
  }
 });
+
+test('new natural terrain block IDs and inventory survive save validation',()=>{
+ const {saves}=fixture(),snapshot=saves.createSnapshot();
+ snapshot.world.blocks=Object.fromEntries(Array.from({length:9},(_,i)=>['0,0,'+i+',3,4',54+i]));
+ assert.deepEqual({...saves.decode(snapshot).world.blocks},snapshot.world.blocks);
+ snapshot.world.blocks['0,0,0,3,4']=63;assert.throws(()=>saves.decode(snapshot),/invalidFile/);
+});

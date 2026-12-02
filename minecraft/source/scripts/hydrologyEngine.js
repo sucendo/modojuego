@@ -47,7 +47,9 @@ export const SOIL = Object.freeze({
 });
 
 /** The geological profile is inferred from existing block ids. */
+import {naturalMaterial} from './terrainMaterials.js';
 export function soilForBlock(id) {
+  if(id>=54&&id<=62)return naturalMaterial(id).soil;
   if (id === 8) return 'sand';
   if ([1, 2, 10, 14].includes(id)) return 'dirt';
   if ([3, 4, 5, 19, 20].includes(id)) return 'rock';

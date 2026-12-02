@@ -2,7 +2,7 @@
 // Natural rivers and finite flow use the same surface construction from birth.
 export const WATER_MIN_VISIBLE_VOLUME = .025;
 export const WATER_MAX_LAYERS = 24;
-const WATER_BLOCKERS = new Set([1,2,3,4,5,8,10,14,15,16,17,18,19,26,27,...Array.from({length:25},(_,i)=>i+29)]);
+const WATER_BLOCKERS = new Set([1,2,3,4,5,8,10,14,15,16,17,18,19,26,27,...Array.from({length:34},(_,i)=>i+29)]);
 export const isWaterBlockingBlock = id => WATER_BLOCKERS.has(id);
 
 /** A bridge or roof ABOVE a natural stream must not erase its water. Only a

@@ -8,6 +8,7 @@ import {roofConductance,seepageRate,CAVE_EVAPORATION_SCALE} from './caveSeepage.
 import {liquidProfile,WATER_PROFILE} from './liquidProfiles.js';
 import {lavaOcclusionId} from './lavaContact.js';
 import {coolLava,lavaCrustStage,solidificationY} from './lavaCooling.js';
+import {materialPermeability} from './terrainMaterials.js';
 
 export const BASIN_COLUMNS = 4096;
 export const BASIN_NODES = 16384;
@@ -257,7 +258,7 @@ export class BasinHydrology {
       const roofY=Math.round(c.roof+.5),roofId=w.getBlockId(x,roofY,z);
       if(roofId===47||roofId===48)c.roof=roofY;
     }
-    for(const c of spans){const id=w.getBlockId(x,Math.round(c.bottom-.5),z);c.permeability=id===8?.0012:[1,2,10,14].includes(id)?.00035:0;}
+    for(const c of spans){const id=w.getBlockId(x,Math.round(c.bottom-.5),z);c.permeability=materialPermeability(id);}
     if(!this.isLava)connectGallerySeepage(spans,y=>w.getBlockId(x,y,z));
     if(snowTop<0&&w.getBlockId(x,0,z)!==0)snowTop=0;
     return {spans,top,snowTop};

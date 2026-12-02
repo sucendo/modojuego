@@ -204,6 +204,10 @@ for(const [name,id,texture] of [['goldOre',29,'gold_ore_v2.svg'],['emeraldOre',3
  }
  blocks[name]=block;
 }
+for(const [name,id,texture] of [["mud",54,"mud.svg"],["clay",55,"clay.svg"],["gravel",56,"gravel.svg"],["granite",57,"granite.svg"],["limestone",58,"limestone.svg"],["sandstone",59,"sandstone.svg"],["obsidian",60,"obsidian.svg"],["magmaRock",61,"magma_rock.svg"],["copperOre",62,"copper_ore.svg"]]){
+ const material=new THREE.MeshLambertMaterial({map:loadTexture('textures/'+texture),...(id===61?{emissive:0x932500,emissiveIntensity:.23}:{})});
+ blocks[name]={id,name,material};
+}
 for(const [id,shape] of SHAPES){
  const material=shape.material==='wood'?blocks.planks.material:shape.material==='tile'?blocks.roofTiles.material:blocks.stoneBricks.material;
  blocks['construction'+id]={id,name:'construction'+id,geometry:constructionGeometry(id),material,partial:true,hitboxes:shape.boxes};

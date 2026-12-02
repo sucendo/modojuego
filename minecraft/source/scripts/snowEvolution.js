@@ -36,7 +36,7 @@ export function evolveSnow(record={},weather={},dt=0,type='classic',height=12){
 // persisted ice/depth, so no additional block IDs or save migration.
 // Construction materials (including stairs, slabs and roof tiles) keep
 // their original geometry and a separate raised ice coating.
-const NATURAL_FROST=new Set([1,2,3,4,5,8,10,14,19,27,29,30,31]);
+const NATURAL_FROST=new Set([1,2,3,4,5,8,10,14,19,27,29,30,31,54,55,56,57,58,59,60,61,62]);
 export function frozenTerrainSurface(id,record){
  return NATURAL_FROST.has(id)&&record?.ice>=.045&&record.ice>=record.depth*.8;
 }

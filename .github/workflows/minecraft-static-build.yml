@@ -1,7 +1,7 @@
-name: Minecraft 11.9.9.11 verified static files
+name: Minecraft 11.9.9.12 verified static files
 on:
   push:
-    branches: ['minecraft/build-11.9.9.11']
+    branches: ['minecraft/build-11.9.9.12']
 permissions:
   contents: write
 jobs:
@@ -20,7 +20,7 @@ jobs:
           npm ci
           npm test
           npm run build
-          grep -q 'v11.9.9.11' dist/index.html
+          grep -q 'v11.9.9.12' dist/index.html
           cp -a dist/. ../
           rm -rf node_modules dist
       - name: Commit verified static files
@@ -29,5 +29,5 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add minecraft/
           git diff --cached --quiet && exit 0
-          git commit -m 'build(minecraft): verified 11.9.9.11 public static files'
-          git push origin HEAD:refs/heads/minecraft/build-11.9.9.11
+          git commit -m 'build(minecraft): verified 11.9.9.12 public static files'
+          git push origin HEAD:refs/heads/minecraft/build-11.9.9.12

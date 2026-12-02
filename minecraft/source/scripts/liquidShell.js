@@ -1,6 +1,6 @@
 // Visible boundary of a liquid volume. Internal water/water and water/solid
 // interfaces are never transparent sheets. All coordinates remain voxel-aligned.
-const SOLIDS=new Set([1,2,3,4,5,6,8,10,11,13,14,15,16,18,19,26,27,28,...Array.from({length:25},(_,i)=>i+29)]);
+const SOLIDS=new Set([1,2,3,4,5,6,8,10,11,13,14,15,16,18,19,26,27,28,...Array.from({length:34},(_,i)=>i+29)]);
 export const liquidOccluder=id=>SOLIDS.has(id);
 
 export function exposedLiquidIntervals(bottom,top,covered=[],blockAt=null){

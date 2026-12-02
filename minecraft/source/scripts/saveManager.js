@@ -166,7 +166,7 @@ function validateHydrology(raw) {
         for(const n of spans){
           if(!Array.isArray(n)||n.length!==9||++nodes>BASIN_NODES)invalidFile();
           const [bottom,roof,outdoor,perm,seepTo,seepRate,oceanHead,springHead,links]=n;
-          if(!floors.has(bottom)||checked.has(bottom)||!validNumber(roof,bottom,255)||roof<=bottom||roof-bottom+1e-8<floors.get(bottom)||typeof outdoor!=='boolean'||!validNumber(perm,0,.0012)||!validNumber(seepRate,0,.03)||
+          if(!floors.has(bottom)||checked.has(bottom)||!validNumber(roof,bottom,255)||roof<=bottom||roof-bottom+1e-8<floors.get(bottom)||typeof outdoor!=='boolean'||!validNumber(perm,0,.002)||!validNumber(seepRate,0,.03)||
             !(seepTo===null||floors.has(seepTo)&&seepTo<bottom)||!(oceanHead===null||validNumber(oceanHead,bottom,255))||!(springHead===null||validNumber(springHead,bottom,256))||!Array.isArray(links)||links.length>4)invalidFile();
           const sides=new Set();
           for(const link of links){
@@ -245,7 +245,7 @@ function validateBlocks(blocks, terrainVersion = 1) {
   if (entries.length > MAX_EDITED_BLOCKS) invalidFile();
   for (const [key, value] of entries) {
     const parts = BLOCK_KEY.exec(key);
-    if (!parts || !Number.isInteger(value) || value < 0 || value > 53) invalidFile();
+    if (!parts || !Number.isInteger(value) || value < 0 || value > 62) invalidFile();
     const nums = parts.slice(1).map(Number);
     if (!nums.every(Number.isSafeInteger)) invalidFile();
     if (Math.abs(nums[0]) > 100000 || Math.abs(nums[1]) > 100000 ||
