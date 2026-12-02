@@ -993,7 +993,7 @@ export class SaveManager {
       const snapshot=id&&id!==this.index?.activeId?JSON.parse(localStorage.getItem(this.slotKey(id))):this.createSnapshot();
       if(!snapshot)throw new SaveFileError('noSave');
       snapshot.name = metadata?.name || this.currentWorld()?.name || t('worldDefault');
-      const blob = new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json;charset=utf-8'});
+      const blob = new Blob([JSON.stringify(snapshot)],{type:'application/json;charset=utf-8'});
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -1099,8 +1099,9 @@ export class IndexedSaveManager extends SaveManager {
       savedAt: snapshot.savedAt || new Date().toISOString(), seed: snapshot.world.params.seed, type: normalizeWorldType(snapshot.world.type), terrainVersion: snapshot.world.terrainVersion || 1 };
     const next = { version: 2, activeId: makeActive ? id : this.index.activeId,
       worlds: [...this.index.worlds, metadata] };
-    await this.store.commit([[this.slotKey(id),JSON.stringify(snapshot)],[INDEX_KEY,JSON.stringify(next)]]);
-    this.index=next;this.sizes.set(id,JSON.stringify(snapshot).length*2);this.notifyWorlds();
+    const serialized=JSON.stringify(snapshot);
+    await this.store.commit([[this.slotKey(id),serialized],[INDEX_KEY,JSON.stringify(next)]]);
+    this.index=next;this.sizes.set(id,serialized.length*2);this.notifyWorlds();
     return metadata;
   }
 
@@ -1410,7 +1411,7 @@ export class IndexedSaveManager extends SaveManager {
       const snapshot=id&&id!==this.index?.activeId?JSON.parse(await this.store.getItem(this.slotKey(id))):this.createSnapshot();
       if(!snapshot)throw new SaveFileError('noSave');
       snapshot.name = metadata?.name || this.currentWorld()?.name || t('worldDefault');
-      const blob = new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json;charset=utf-8'});
+      const blob = new Blob([JSON.stringify(snapshot)],{type:'application/json;charset=utf-8'});
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;

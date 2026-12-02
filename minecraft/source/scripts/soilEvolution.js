@@ -10,7 +10,9 @@ export function evolveSoil(record={},weather={},dt=0,{type='classic',height=12,c
  // A tiny base drying rate avoids permanently wet stone at night; freezing
  // and snow cover suppress evaporation. Loose soils drain sooner.
  const drainage=material?.soil==='gravel'?.012:material?.soil==='sand'?.007:0;
- const evaporation=covered||temperature<=0?0:(.0015+temperature*sun*.00022)*(1.5-retention)+drainage;
+ // Retain the established soil/grass drying rates (existing save evolution).
+ const legacySoil=id===1||id===2||id===14;
+ const evaporation=covered||temperature<=0?0:legacySoil?temperature*sun*.00012:(.0015+temperature*sun*.00022)*(1.5-retention)+drainage;
  let moisture=record.moisture??defaultMoisture(id),growth=record.growth||0,dry=record.dry||0;
  moisture=Math.max(0,Math.min(1,moisture+(input-evaporation)*dt));
  const fertile=(material?.fertility??0)>=.5;
