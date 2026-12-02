@@ -139,7 +139,7 @@ function validateHydrology(raw) {
       const floors=new Set();
       const spans=c[2].map(n=>{
         if(!Array.isArray(n)||n.length!==3||!validNumber(n[0],0,255)||
-          !Number.isInteger(n[0]*2)||!validNumber(n[1],0,255)||!WATER_TYPES.has(n[2])||floors.has(n[0]))invalidFile();
+          !Number.isInteger(n[0]*2)||!validNumber(n[1],0,255)||!(WATER_TYPES.has(n[2])||n[2]==='lava')||floors.has(n[0]))invalidFile();
         floors.add(n[0]);if(++count>BASIN_SAVED_NODES)invalidFile();return [...n];
       });
       return [c[0],c[1],spans];

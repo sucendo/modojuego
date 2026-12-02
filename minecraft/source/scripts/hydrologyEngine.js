@@ -435,15 +435,10 @@ export class HydrologyEngine {
     const world = this.world;
     if (!world) return;
     if(world.type==='lava'){
-      // Static lava is clipped against the updated solid voxels; coalesce
-      // visual refreshes through the existing one-chunk-per-frame queue.
-      const width=world.chunkSize?.width??32;
-      for(const [dx,dz] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]){
-        const wx=x+dx,wz=z+dz,c=world.getChunk?.(Math.floor(wx/width),Math.floor(wz/width));
-        if(!c?.loaded)continue;
-        const cell=c.waterColumns?.[(wz-c.position.z)*width+wx-c.position.x];
-        if(cell?.kind==='lava')this.basins.meshQueue.add(c);
-      }
+      let near=this.basins.ownsColumn(x,z);
+      for(let dz=-1;dz<=1&&!near;dz++)for(let dx=-1;dx<=1&&!near;dx++)
+        near=this.basins.ownsColumn(x+dx,z+dz)||!!this.basins.naturalRiver(x+dx,z+dz);
+      if(near&&this.basins.supported())this.basins.edit(x,y,z);
       return;
     }
     const editedChunk=world.getChunk?.(Math.floor(x/32),Math.floor(z/32));
@@ -782,8 +777,8 @@ export class HydrologyEngine {
 
   update(dt, playerPosition = null) {
     if (!this.world) return;
-    if(this.world.type==='lava'){this.basins.flushMeshes();return;}
     this.basins.update(dt,playerPosition);
+    if(this.world.type==='lava')return;
     const settledWorld=this.world.hybrid?.hydrographyVersion>=1;
     if(settledWorld){this.updatePressure(dt);return;}
     if(settledWorld&&this.editActivity<=0)return;
@@ -872,6 +867,7 @@ export class HydrologyEngine {
 
   snapshot() {
     const environment=this.environment.snapshot();
+    if(this.world?.type==='lava')return {version:HYDROLOGY_SCHEMA,cells:[],environment,basins:this.basins.snapshot()};
     if (this.world?.hybrid?.hydrographyVersion >= 1)
       return { version: HYDROLOGY_SCHEMA, cells: [], environment,
         ...(this.basins.columns.size||this.basins.restored.size?{basins:this.basins.snapshot()}:{}),
@@ -930,7 +926,7 @@ export class HydrologyEngine {
 
   reconcileChunk(chunk) {
     if (!chunk.loaded) return;
-    if(this.world?.type==='lava')return;
+    if(this.world?.type==='lava'){this.basins.reconcileChunk(chunk);return;}
     if (this.world?.hybrid?.hydrographyVersion >= 1) {
       this.basins.reconcileChunk(chunk);
       this.applySourceChunk(chunk);
