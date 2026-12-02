@@ -7,11 +7,11 @@ function stats(values){
  return {count:values.length,totalMs:round(sum),meanMs:round(sum/values.length),p50Ms:round(sorted[Math.floor((sorted.length-1)*.5)]),p95Ms:round(sorted[Math.floor((sorted.length-1)*.95)]),maxMs:round(sorted.at(-1))};
 }
 export class PerformanceCapture{
- constructor({clock=()=>performance.now(),context=()=>({}),onState=()=>{}}={}){this.clock=clock;this.context=context;this.onState=onState;this.session=null;this.frame=null;this.running=false;this.sequence=0;}
+ constructor({clock=()=>performance.now(),context=()=>({}),onState=()=>{},gameVersion='unknown'}={}){this.gameVersion=gameVersion;this.clock=clock;this.context=context;this.onState=onState;this.session=null;this.frame=null;this.running=false;this.sequence=0;}
  start(seconds=30){
   if(this.running)return false;
   const duration=[15,30,60].includes(Number(seconds))?Number(seconds):30;
-  this.session={format:'minecraftjs-performance',schema:1,gameVersion:'11.9.9.12',startedAt:new Date().toISOString(),durationSeconds:duration,activeMs:0,frames:[],sections:{},outsideGameplaySections:{},events:[],samples:[],zones:{},dropped:{frames:0,events:0,sections:0,zones:0}};
+  this.session={format:'minecraftjs-performance',schema:1,gameVersion:this.gameVersion,startedAt:new Date().toISOString(),durationSeconds:duration,activeMs:0,frames:[],sections:{},outsideGameplaySections:{},events:[],samples:[],zones:{},dropped:{frames:0,events:0,sections:0,zones:0}};
   this.sequence++;this.running=true;this.frame=null;this.wasActive=false;this.nextSample=0;this.captureContext('start');this.onState();return true;
  }
  captureContext(reason){

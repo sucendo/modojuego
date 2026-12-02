@@ -28,6 +28,8 @@ import { EnvironmentVisuals, UnderwaterVision } from './environmentVisuals.js';
 import {WaterImpactVisuals} from './waterImpactVisuals.js';
 import {playerTouchesLava} from './lavaContact.js';
 import {PerformanceCapture} from './performanceCapture.js';
+import packageInfo from '../package.json';
+import {displayGameVersion} from './gameVersion.js';
 import {setupCaptureUI} from './performanceCaptureUI.js';
 
 // UI Setup
@@ -112,7 +114,7 @@ const underwaterVision = new UnderwaterVision(scene,renderer,world,[
 const performancePanel=setupPerformanceUI({renderer,world,sun,atmosphere});
 performancePanel.setDistantTerrain(distantTerrain);
 let diagnosticGPU;
-const diagnostics=new PerformanceCapture({context:()=>{
+const diagnostics=new PerformanceCapture({gameVersion:displayGameVersion(packageInfo.version),context:()=>{
   if(diagnosticGPU===undefined){try{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');diagnosticGPU={vendor:gl.getParameter(ext?.UNMASKED_VENDOR_WEBGL??gl.VENDOR),renderer:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER)};}catch{diagnosticGPU=null;}}
   const h=world.hydrology,b=h?.basins,e=h?.environment,draw=renderer.info.render,mem=renderer.info.memory;
   const loaded=[...world.chunkIndex.values()].filter(c=>c.loaded),p=player.position;
