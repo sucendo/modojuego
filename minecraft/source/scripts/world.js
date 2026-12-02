@@ -306,7 +306,7 @@ export class World extends THREE.Group {
       }));
     };
     chunk.hydrologyLookup = (wx,wz) => {
-      if (this.hybrid?.hydrographyVersion >= 1) {
+      if (this.type==='lava'||this.hybrid?.hydrographyVersion >= 1) {
         const other = this.getChunk(Math.floor(wx / 32), Math.floor(wz / 32));
         if (other?.loaded && other.waterColumns) {
           const ix = ((wx % 32) + 32) % 32, iz = ((wz % 32) + 32) % 32;

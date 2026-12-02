@@ -35,8 +35,8 @@ export function voxelWaterColumn(cell, bed) {
   // Unedited rivers used to round every positive depth up to a full cube.
   // Keep their shallow generated layer, just as for simulated liquid. The
   // one-metre cap still protects legacy rivers with over-deep troughs.
-  if(cell.dynamic||cell.kind==='river'){
-    const maxDepth=cell.dynamic?(cell.finite?256:WATER_MAX_LAYERS):1;
+  if(cell.dynamic||cell.kind==='river'||(cell.kind==='lava'&&cell.finite)){
+    const maxDepth=cell.finite?256:cell.dynamic?WATER_MAX_LAYERS:1;
     const renderedDepth=Math.min(maxDepth,actualDepth);
     if(renderedDepth<=minimum)return null;
     return {kind:cell.kind,bottom,top:bottom+renderedDepth,layers:Math.ceil(renderedDepth)};

@@ -18,6 +18,7 @@ import {fallBow,impactEmitter} from './waterImpact.js';
 import { voxelWaterColumn, exposedVoxelSide, sourceWaterBlocked, isDownstreamWaterfallEdge, mergeCoplanarWaterSurfaces } from './waterVoxelsV1134.js';
 import { hydraulicBedAfterEdit } from './hydraulicColumnV1147.js';
 import {exposedLiquidIntervals, exposedLiquidTop} from './liquidShell.js';
+import {initializeLavaColumns,lavaOcclusionId} from './lavaContact.js';
 
 const geometry = new THREE.BoxGeometry();
 const BLOCK_TYPES = [...new Map(Object.values(blocks).map(b => [b.id, b])).values()];
@@ -68,6 +69,7 @@ export class WorldChunk extends THREE.Group {
     this._generatingTerrain = true;
     this.generateTerrain(rng);
     this._generatingTerrain = false;
+    if(this.type==='lava')initializeLavaColumns(this,![TERRAIN_V112,TERRAIN_HYBRID_V112].includes(this.terrainVersion));
     // The procedural river/lake is an immutable source map. Retain its
     // original bed before applying player blocks so rebuilding fluid cannot
     // move a source uphill or exhaust it.
@@ -82,7 +84,7 @@ export class WorldChunk extends THREE.Group {
     if (this.naturalWaterColumns && this.naturalWaterGround) {
       for (let i = 0; i < this.waterColumns.length; i++) {
         const original = this.naturalWaterColumns[i];
-        if (!original) continue;
+        if (!original || original.kind==='lava') continue;
         const lx = i % this.size.width, lz = Math.floor(i / this.size.width);
         if (sourceWaterBlocked(original,this.naturalWaterGround[i],this.hydrologyGround[i],
           y => this.getBlockId(lx,y,lz)))
@@ -471,7 +473,7 @@ export class WorldChunk extends THREE.Group {
     // The legacy blanket water plane used to overlap voxel rivers, creating
     // hovering transparent patches. New terrain has water ONLY where a
     // physical voxel column exists; keep the plane for pre-hydrology saves.
-    if(!advancedWater){
+    if(!advancedWater&&this.type!=='lava'){
     const winterLiquid=this.type==='snow'&&(this.terrainVersion===TERRAIN_V112||this.terrainVersion===TERRAIN_HYBRID_V112);
     const baseKind=this.type==='lava'?'lava':this.type==='snow'&&!winterLiquid?'frozen':'river';
     const baseColor=this.type==='lava'?0xff4a08:this.type==='snow'&&!winterLiquid?0xb3dfe8:
@@ -511,14 +513,15 @@ export class WorldChunk extends THREE.Group {
     const heightAt=advancedWater?(wx,wz)=>advancedSurfaceHeight(simplex,this.params,this.type,wx,wz,this.size.height):null;
     const boundaryCache=new Map();
     const readBoundary=(x,z)=>{
-      if(!advancedWater)return null;
       const wx=this.position.x+x,wz=this.position.z+z;
       const dynamic=this.hydrologyLookup?.(wx,wz);
+      if(!advancedWater&&this.type!=='lava')return null;
       if(dynamic!==undefined){
         if(dynamic)return dynamic;
         const bed=this.hydrologyGroundLookup?.(wx,wz);
         return Number.isFinite(bed)?{bed}:null;
       }
+      if(!advancedWater)return null;
       const context=this.hybridNearby;
       const hydro=this.terrainVersion===TERRAIN_HYBRID_V112
         ? (context.protectedSet.has(`${Math.floor(wx/size)},${Math.floor(wz/size)}`)
@@ -564,8 +567,9 @@ export class WorldChunk extends THREE.Group {
     const flowVectors=renderCells.map(c=>waterFlowVector(c));
     const newGroup=()=>({verts:[],indices:[],colors:[],falls:[],motion:[]});
 
-    const blockAt=(x,y,z)=>x>=0&&x<size&&z>=0&&z<size
+    const rawBlockAt=(x,y,z)=>x>=0&&x<size&&z>=0&&z<size
       ?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0;
+    const blockAt=this.type==='lava'?(x,y,z)=>lavaOcclusionId(rawBlockAt(x,y,z)):rawBlockAt;
     const debugSources=typeof window!=='undefined'&&
       /(?:\?|&)waterDebug(?:=1|(?=&|$))/.test(window.location?.search||'');
     const voxelCache=new Map();
@@ -606,9 +610,9 @@ export class WorldChunk extends THREE.Group {
     };
     const motionFor=(x,z,corner,y)=>{
       const i=z*size+x,cell=renderCells[i],voxel=voxels[i];
-      const initial=previous[i]?y:voxel.bottom+.001;
-      return {key:'surface:'+corner.key,initial,normal:corner.normal,flow:corner.flow||flowVectors[i],flowSamples:corner.flowSamples||[[this.position.x+x,this.position.z+z,voxel.bottom]],fixed:!Number.isFinite(corner.top)||Math.abs(y-corner.top)>1e-6,alphaKey:`cell:${this.position.x+x},${this.position.z+z}`,
-        alpha:cell.drying?0:1,initialAlpha:previous[i]?1:0};
+      const initial=cell.kind==='lava'||previous[i]?y:voxel.bottom+.001;
+      return {key:'surface:'+corner.key,initial,normal:corner.normal,flow:corner.flow||flowVectors[i],flowSamples:corner.flowSamples||[[this.position.x+x,this.position.z+z,voxel.bottom]],fixed:cell.kind==='lava'||!Number.isFinite(corner.top)||Math.abs(y-corner.top)>1e-6,alphaKey:`cell:${this.position.x+x},${this.position.z+z}`,
+        alpha:cell.drying?0:1,initialAlpha:cell.kind==='lava'||previous[i]?1:0};
     };
     const flat=surfaces.map((cell,i)=>{
       if(!cell)return null;
@@ -646,7 +650,7 @@ export class WorldChunk extends THREE.Group {
       group.indices.push(base,base+2,base+1,base,base+3,base+2);
     }
     if(!groups.size){timeline.end();return;}
-    if(advancedWater){
+    if(advancedWater||this.type==='lava'){
       // The higher liquid owns the exposed edge. Its face reaches a lower
       // river only on the actual downstream side; lateral differences stop
       // at the upper voxel rather than making tall transparent curtains.
@@ -676,8 +680,10 @@ export class WorldChunk extends THREE.Group {
           const {waterfall}=edgeFace;
           const cs=cornersAt(x,z),edgeCorners=dx>0?[cs[1],cs[2]]:dx<0?[cs[0],cs[3]]:
             dz>0?[cs[3],cs[2]]:[cs[0],cs[1]];
-          for(const {top,bottom} of exposedLiquidIntervals(edgeFace.bottom,edgeFace.top,
-            [...(neighbor?[neighbor]:[]),...cavities],y=>blockAt(nx,y,nz))){
+          const exposed=exposedLiquidIntervals(edgeFace.bottom,edgeFace.top,
+            [...(neighbor?[neighbor]:[]),...cavities],y=>blockAt(nx,y,nz));
+          const visible=cell.kind==='lava'?exposed.flatMap(span=>exposedLiquidIntervals(span.bottom,span.top,[],y=>blockAt(x,y,z))):exposed;
+          for(const {top,bottom} of visible){
           const base=group.verts.length/3;
           const topA=Math.min(top,edgeCorners[0].top),topB=Math.min(top,edgeCorners[1].top);
           const joinsLower=waterfall&&cascades&&neighbor&&Math.abs(bottom-neighbor.top)<1e-6;
