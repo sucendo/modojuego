@@ -661,3 +661,26 @@ test('a real lower diversion receives the upstream flow while a sealed old lip l
  assert.ok([...b.nodes.values()].filter(c=>c.x>=40&&c.z===1).every(c=>c.sourceRate===0));
  assert.ok(Math.abs(b.balanceError())<1e-8);
 });
+
+test('a disconnected elevated old channel dries while the new lower channel remains supplied',()=>{
+ const nodes=new Map([
+  ['spring',{...cell(0,0,.7,4.5),kind:'river',sourceRate:.25,sourceHead:5.5}],
+  ['old-lip',{...cell(1,0,.4,4.5),kind:'river'}],
+  ['old-out',{...cell(2,0,0,.5),kind:'river'}],
+  ['new-channel',{...cell(0,1,0,.5),kind:'river',oceanHead:1.5}]
+ ]);
+ // Closing the old entrance separates spring and old lip; the remaining
+ // isolated old water is physically allowed to descend into its low pool.
+ nodes.set('spring',{...nodes.get('spring'),x:-1,z:0});
+ nodes.set('new-channel',{...nodes.get('new-channel'),x:-1,z:1});
+ const initial=total(nodes);let supplied=0,discharged=0;
+ for(let i=0;i<1200;i++){
+  const result=stepBasinWater(nodes,.1);
+  supplied+=result.supplied;discharged+=result.discharged;
+ }
+ assert.ok(nodes.get('old-lip').volume<.001);
+ assert.ok(nodes.get('old-out').volume>.39,'residual water is retained instead of deleted');
+ assert.ok(nodes.get('new-channel').volume>.1);
+ assert.ok(supplied>1&&discharged>0);
+ assert.ok(Math.abs(total(nodes)+discharged-initial-supplied)<1e-8);
+});

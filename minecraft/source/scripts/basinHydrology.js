@@ -466,6 +466,7 @@ export class BasinHydrology {
     return added;
   }
   refreshRiverFrontier(chunk=null){
+    if(!this.riverFrontier.size||!this.supported())return;
     const width=this.world.chunkSize.width;
     for(const [id,[x,z]] of this.riverFrontier){
       if(chunk&&(Math.floor(x/width)!==chunk.position.x/width||Math.floor(z/width)!==chunk.position.z/width))continue;
