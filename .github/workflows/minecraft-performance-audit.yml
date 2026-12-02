@@ -1,0 +1,17 @@
+name: Minecraft 11.9.9.7 CPU performance audit
+on:
+  push:
+    branches: ['minecraft/audit-11.9.9.7-performance']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Measure CPU only
+        working-directory: minecraft/source
+        run: node audit-performance.mjs
