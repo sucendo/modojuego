@@ -1,6 +1,6 @@
 // Presentation only. No particle can add or remove a physical water volume.
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-export const DRIP_MAX_RATE=.035;
+export const DRIP_MAX_RATE=.075;
 export const isCeilingDrip=f=>!!f.vertical&&f.rate<=DRIP_MAX_RATE;
 export function fallImpact(rate,height){
  const q=Math.max(0,Number(rate)||0),h=Math.max(0,Number(height)||0);
@@ -35,11 +35,19 @@ export function sheetPoint(sheet,lane,depth){
  const mid=mixPoint(sheet.bend[0],sheet.bend[1],lane);
  return depth<=.38?mixPoint(top,mid,depth/.38):mixPoint(mid,bottom,(depth-.38)/.62);
 }
-export function particleCount(e){return e.drip?2:e.sheet?8+Math.floor(e.strength*2):Math.min(9,2+Math.floor(e.strength*7));}
+// A single stream of occasional drops grows into overlapping droplets.
+ // The interval is visual, not a discretization of the physical volume.
+export function dripPattern(e){
+ const fallTime=Math.sqrt(2*Math.max(0,e.high-e.low)/9.81);
+ const interval=clamp(.008/Math.max(.0005,e.rate),.14,16);
+ const lanes=clamp(Math.ceil((fallTime+.18)/interval),1,5);
+ return {fallTime,lanes,period:Math.max(fallTime+.18,interval*lanes)};
+}
+export function particleCount(e){return e.drip?2*dripPattern(e).lanes:e.sheet?8+Math.floor(e.strength*2):Math.min(9,2+Math.floor(e.strength*7));}
 export function particlePosition(e,index,time){
  const f=(Math.sin(e.x*12.9898+e.z*78.233+index*17.71)*43758.5453);
  const seed=f-Math.floor(f),angle=seed*6.2831853;
- const h=e.high-e.low,fallTime=Math.sqrt(2*h/9.81);
+ // Non-drip sheets retain impact-only particles.
  if(e.sheet&&!e.drip){
   // Waterfall particles are ONLY impact spray and foam. Separate ceiling
   // drips below still fall under gravity. Five lanes cover the landing edge.
@@ -54,15 +62,23 @@ export function particlePosition(e,index,time){
   const u=t/flight,r=(.025+.12*e.strength)*u;
   return [foot[0]+Math.cos(angle)*r,foot[1]+.015+(.045+.16*e.strength)*4*u*(1-u),foot[2]+Math.sin(angle)*r];
  }
- if(e.drip&&index===0){
-  const period=Math.max(fallTime+.12,Math.min(5,.12/Math.max(.001,e.rate)));
-  const t=(time+seed*period)%period;
-  if(t>fallTime)return null;
-  return [e.x,e.high-.5*9.81*t*t,e.z];
+ if(e.drip){
+  const pattern=dripPattern(e),lane=Math.floor(index/2);
+  if(lane>=pattern.lanes)return null;
+  const phase=Math.sin(e.x*12.9898+e.z*78.233)*43758.5453;
+  const t=(time+(phase-Math.floor(phase))*pattern.period+lane*pattern.period/pattern.lanes)%pattern.period;
+  const theta=lane*2.39996323,r=lane===0?0:Math.min(.18,.055*Math.sqrt(lane));
+  const x=e.x+Math.cos(theta)*r,z=e.z+Math.sin(theta)*r;
+  if(index%2===0){
+   if(t>pattern.fallTime)return null;
+   return [x,Math.max(e.low,e.high-.5*9.81*t*t),z];
+  }
+  const elapsed=t-pattern.fallTime,flight=.14+.04*e.strength;
+  if(elapsed<0||elapsed>flight)return null;
+  const u=elapsed/flight,spray=(.025+.065*e.strength)*u;
+  return [x+Math.cos(angle)*spray,e.low+.012+(.025+.065*e.strength)*4*u*(1-u),z+Math.sin(angle)*spray];
  }
- const period=e.drip?Math.max(fallTime+.12,Math.min(5,.12/Math.max(.001,e.rate))):.65+seed*.4;
- const clockSeed=e.drip?(()=>{const v=Math.sin(e.x*12.9898+e.z*78.233)*43758.5453;return v-Math.floor(v);})():seed;
- const t=(time+clockSeed*period)%period;
+ const period=.65+seed*.4,t=(time+seed*period)%period;
  // A few tiny surface-bound highlights suggest foam in wet, powerful impacts.
  if(!e.drip&&e.wet&&index>=4&&index%2===0){
   if(t>period*.65)return null;
@@ -70,7 +86,7 @@ export function particlePosition(e,index,time){
   return [e.x+Math.cos(angle)*r,e.low+.018,e.z+Math.sin(angle)*r];
  }
  const flight=.16+.18*e.strength;
- const splashTime=e.drip?t-fallTime:t;
+ const splashTime=t;
  if(splashTime<0||splashTime>flight)return null;
  const u=splashTime/flight;
  const radius=(.025+.12*e.strength)*u;

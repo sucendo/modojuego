@@ -4,6 +4,7 @@ import {stabilizeFalls,freeFallRoute,visualFallSignature,FALL_MIN_RATE} from './
 import {waterfallHalfWidth} from './waterVisuals.js';
 import { liquidOccluder } from './liquidShell.js';
 import { voxelWaterColumn } from './waterVoxelsV1134.js';
+import {roofConductance,seepageRate,CAVE_EVAPORATION_SCALE} from './caveSeepage.js';
 
 export const BASIN_COLUMNS = 4096;
 export const BASIN_NODES = 16384;
@@ -24,19 +25,10 @@ const fallChanged=c=>fallWidths(c).some((width,i)=>Math.abs(width-(c.renderedFal
 const capacity=c=>Math.max(0,c.roof-c.bottom);
 // Same porous materials as the legacy cave solver; compact stone and
 // construction blocks seal the roof. Conductance is derived, never saved.
-const seepConductance=id=>id===8?.035:[1,2,10,14].includes(id)?.009:0;
 export function connectGallerySeepage(spans,blockAt){
  for(let i=1;i<spans.length;i++){
-  const lower=spans[i-1],upper=spans[i];
-  let conductance=Infinity,thickness=0;
-  for(let y=Math.ceil(lower.roof);y<upper.bottom;y++){
-   conductance=Math.min(conductance,seepConductance(blockAt(y)));thickness++;
-   if(!conductance)break;
-  }
-  if(thickness&&conductance>0&&Number.isFinite(conductance)){
-   upper.seepTo=lower.bottom;
-   upper.seepRate=Math.min(.03,conductance)/thickness;
-  }
+  const lower=spans[i-1],upper=spans[i],conductance=roofConductance(lower.roof,upper.bottom,blockAt);
+  if(conductance>0){upper.seepTo=lower.bottom;upper.seepRate=conductance;}
  }
 }
 export function fallWidth(rate){return Math.max(.08,Math.min(1,Math.sqrt(Math.max(0,rate)/.6)));}
@@ -160,7 +152,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     seepSources.add(edge.from);
     const v=volumes.get(edge.from)||0,target=nodes.get(edge.to);
     if(v<=eps||infiltration<=0||volumes.get(edge.to)>=capacity(target)-eps)continue;
-    const wanted=Math.min(v,edge.rate*dt*infiltration);
+    const wanted=Math.min(v,seepageRate(edge.rate,v)*dt*infiltration);
     if(wanted<=eps)continue;
     requests.push({from:edge.from,to:edge.to,dx:0,dz:0,amount:wanted,vertical:true});
     out.set(edge.from,(out.get(edge.from)||0)+wanted);
@@ -195,7 +187,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
   for(const [k,c] of nodes){
     let v=Math.max(0,volumes.get(k)+(delta.get(k)||0));
     // Do not remove tiny remainders by a visual visibility threshold.
-    const dry=Math.min(v,c.outdoor?evaporation*dt:0);v-=dry;evaporated+=dry;
+    const dry=Math.min(v,(c.outdoor?1:CAVE_EVAPORATION_SCALE)*evaporation*dt*(c.outdoor||v<capacity(c)-.001?1:0));v-=dry;evaporated+=dry;
     const soak=seepSources.has(k)?0:Math.min(v,(c.permeability||0)*infiltration*dt);v-=soak;infiltrated+=soak;
     c.volume=v;c.flowX*=.5;c.flowZ*=.5;
   }

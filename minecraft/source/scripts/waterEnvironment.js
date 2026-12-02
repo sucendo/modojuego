@@ -4,6 +4,7 @@ import {evolveSoil} from './soilEvolution.js';
 import { evolveSnow } from './snowEvolution.js';
 import { voxelWaterColumn } from './waterVoxelsV1134.js';
 import {recordCaveFall} from './caveFalls.js';
+import {porousConductance,roofConductance,seepageRate} from './caveSeepage.js';
 import {stabilizeFalls,freeFallRoute,visualFallSignature} from './fallContinuity.js';
 
 export const ENVIRONMENT_LIMIT = 16384;
@@ -14,12 +15,7 @@ const SNOW_SUPPORT = new Set([1,2,3,4,5,6,7,8,10,11,12,14,15,16,17,18,19,20,26,2
 const key = (x,z) => `${x},${z}`;
 const nodeKey = c => `${c.x},${c.z},${c.bottom}`;
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
-export function permeability(id) {
-  if(id===8)return .035;
-  if([1,2,10,14].includes(id))return .009;
-  // Compact rock and construction blocks seal the layer.
-  return 0;
-}
+export function permeability(id) { return porousConductance(id); }
 
 export function surfaceWater(world,x,z) {
   const width=world.chunkSize?.width??32;
@@ -268,11 +264,9 @@ export class WaterEnvironment {
       c.boundaryHead=null;
       const own=surfaceWater(this.world,c.x,c.z);
       if(own&&own.bottom>=c.roof-.001){
-        let conductance=Infinity;
-        for(let y=Math.ceil(c.roof);y<own.bottom;y++)
-          conductance=Math.min(conductance,permeability(this.world.getBlockId(c.x,y,c.z)));
-        if(Number.isFinite(conductance)&&conductance>0)
-          requests.push([own,Math.min(.03,conductance)*dt,true]);
+        const conductance=roofConductance(c.roof,own.bottom,y=>this.world.getBlockId(c.x,y,c.z));
+        const rate=seepageRate(conductance,own.top-own.bottom);
+        if(rate>0)requests.push([own,rate*dt,true]);
       }
       // Open side entrances connect cave water to real surface water. Each
       // boundary inlet is capped; the natural surface is a declared reservoir.

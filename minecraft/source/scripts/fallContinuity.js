@@ -34,5 +34,5 @@ export function freeFallRoute(source,target,sourceVolume,targetVolume,fall){
   Math.min(fall.top??source.bottom+.025,target.roof)>target.bottom+targetVolume+.04;
 }
 export function visualFallSignature(falls){
- return falls?.map(f=>id(f)+','+Math.round(Math.sqrt(Math.max(0,f.rate)/.6)*22)+','+Math.round(f.top*250)).sort().join(';')||'';
+ return falls?.map(f=>id(f)+','+Math.round(Math.sqrt(Math.max(0,f.rate)/.6)*22)+','+(f.vertical?Math.round(Math.log2(1+f.rate/.0005)*8):0)+','+Math.round(f.top*250)).sort().join(';')||'';
 }

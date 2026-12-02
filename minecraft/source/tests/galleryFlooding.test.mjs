@@ -43,3 +43,42 @@ test('real voxel roof changes rebuild seepage routes and stop leakage',()=>{
  blocks.set(4,3);const sealed=b.readSpans(0,0).spans;assert.equal(sealed[1].seepTo,undefined);
  blocks.delete(4);assert.equal(b.readSpans(0,0).spans.length,1);
 });
+
+test('seepage increases with water head and decreases with roof thickness',async()=>{
+ const {roofConductance,seepageRate}=await import('../scripts/caveSeepage.js');
+ const thin=roofConductance(3.5,4.5,()=>8),thick=roofConductance(3.5,8.5,()=>8),soil=roofConductance(3.5,4.5,()=>2);
+ assert.ok(thin>soil&&thin>thick);
+ assert.equal(roofConductance(3.5,5.5,y=>y===4?8:3),0);
+ assert.equal(seepageRate(thin,0),0);
+ assert.ok(seepageRate(thin,.01)<seepageRate(thin,1));
+ assert.ok(seepageRate(thin,9)>seepageRate(thin,1));
+ assert.ok(seepageRate(thin,1000)<=.09);
+});
+test('a slight leak leaves a small puddle, sustained intense leaks feed a descending underground stream',()=>{
+ const build=strong=>{
+  const lower=cell(0,2.5,5.5,0),upper=cell(0,6.5,20.5,strong?9:.01,true);
+  connectGallerySeepage([lower,upper],()=>strong?8:2);
+  const nodes=new Map([['lower',lower],['upper',upper]]);
+  if(strong){upper.sourceRate=.25;upper.sourceHead=16.5;
+   for(let x=1;x<=4;x++)nodes.set('stream'+x,cell(x,2.5-x*.5,5.5,0));
+   nodes.get('stream4').oceanHead=.65;
+  }
+  return {nodes,lower,upper};
+ };
+ const weak=build(false),before=sum(weak.nodes),w=run(weak.nodes,300,{infiltration:1});
+ assert.ok(weak.lower.volume>0&&weak.lower.volume<=.01);
+ assert.ok(Math.abs(sum(weak.nodes)+w.loss-before)<1e-8);
+ const strong=build(true),initial=sum(strong.nodes),r=run(strong.nodes,1200,{infiltration:1});
+ assert.ok(strong.nodes.get('stream4').volume>.05,'water travels along the lower gallery');
+ assert.ok(r.supplied>1&&r.loss>0);
+ assert.ok(Math.abs(sum(strong.nodes)+r.loss-initial-r.supplied)<1e-7);
+ strong.upper.sourceRate=0;strong.upper.volume=0;
+ run(strong.nodes,30,{infiltration:1});assert.ok(!strong.lower.visualIncomingFalls?.length);
+});
+test('covered pools evaporate more slowly than exposed water, sealed full chambers do not evaporate',()=>{
+ const nodes=new Map([['open',cell(0,.5,5.5,.1,true)],['cave',cell(5,.5,5.5,.1)],['full',cell(10,.5,1.5,1)]]);
+ const initial=sum(nodes),r=run(nodes,300,{evaporation:.00008,infiltration:1});
+ assert.ok(nodes.get('open').volume<nodes.get('cave').volume);
+ assert.ok(nodes.get('cave').volume<.1);assert.equal(nodes.get('full').volume,1);
+ assert.ok(Math.abs(sum(nodes)+r.loss-initial)<1e-8);
+});
