@@ -26,6 +26,7 @@ import { DistantTerrain } from './distantTerrain.js';
 import { updateWaterAnimation } from './waterVisuals.js';
 import { EnvironmentVisuals, UnderwaterVision } from './environmentVisuals.js';
 import {WaterImpactVisuals} from './waterImpactVisuals.js';
+import {playerTouchesLava} from './lavaContact.js';
 import {PerformanceCapture} from './performanceCapture.js';
 import {setupCaptureUI} from './performanceCaptureUI.js';
 
@@ -146,7 +147,7 @@ function animate() {
     saves.dayNight.tick(dt*1000);
     physics.update(dt, player, world);
     diagnostics.end('physics',phase);phase=diagnostics.begin();
-    if(world.type==='lava' && player.position.y < world.params.terrain.waterOffset+1.7){
+    if(world.type==='lava' && playerTouchesLava(world,player)){
       player.respawn();saves.showStatus('lavaRespawn',true);
     }
     player.update(world);
