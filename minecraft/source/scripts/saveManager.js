@@ -187,7 +187,16 @@ function validateHydrology(raw) {
         const key=row.slice(0,2).join(',');if(seen.has(key))invalidFile();seen.add(key);return [...row];
       });
     }
-    basins={columns,displaced,...(focus?{focus}:{}),...(continuity?{continuity}:{}),...(riverFrontier?{riverFrontier}:{})};
+    let cooling;
+    if(b.cooling!==undefined){
+      if(!Array.isArray(b.cooling)||b.cooling.length>BASIN_SAVED_NODES)invalidFile();
+      const allowed=new Set(columns.flatMap(([x,z,spans])=>spans.filter(n=>n[2]==='lava').map(n=>[x,z,n[0]].join(',')))),seen=new Set();
+      cooling=b.cooling.map(row=>{
+        if(!Array.isArray(row)||row.length!==4||!row.slice(0,3).every(Number.isFinite)||!validNumber(row[3],0,90))invalidFile();
+        const key=row.slice(0,3).join(',');if(!allowed.has(key)||seen.has(key))invalidFile();seen.add(key);return [...row];
+      });
+    }
+    basins={columns,displaced,...(focus?{focus}:{}),...(continuity?{continuity}:{}),...(riverFrontier?{riverFrontier}:{}),...(cooling?{cooling}:{})};
   }
   // Legacy v1 water volumes accumulated on camera approach and caused the
   // artificial flooding. Drop just those transient cells when opening an

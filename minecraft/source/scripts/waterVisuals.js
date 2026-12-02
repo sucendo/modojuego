@@ -16,12 +16,14 @@ const PALETTES=Object.freeze({
 });
 
 /** Pure depth tint: use this on the GPU vertex colors, not per frame on the CPU. */
-export function waterDepthColor(kind,type,depth){
+export function waterDepthColor(kind,type,depth,coolingStage=0){
   const palette=PALETTES[kind==='river'&&type==='ocean'?'ocean':
     kind==='lake'&&type==='jungle'?'jungle':kind]||PALETTES.river;
   const mix=clamp((depth-.6)/5.6);
   const smooth=mix*mix*(3-2*mix);
-  return palette.shallow.map((v,i)=>v+(palette.deep[i]-v)*smooth);
+  const color=palette.shallow.map((v,i)=>v+(palette.deep[i]-v)*smooth);
+  if(kind==='lava'&&coolingStage>0){const t=[0,.28,.66,.92][Math.max(0,Math.min(3,Math.floor(coolingStage)))];return color.map((v,i)=>v*(1-t)+[.075,.062,.052][i]*t);}
+  return color;
 }
 
 export function waterOpacity(kind,type){
@@ -108,6 +110,8 @@ export function applyWaterMotion(material,kind,withFalls=false,withTransition=fa
        ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.71,.88,.96),waterWaves*(.038+.17*fresnel+.13*sparkle));\n'+
        ' diffuseColor.a*=1.0-waterWaves*.095*(1.0-fresnel);\n')+
       '}');
+    if(lava)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\\n float crust=1.0-smoothstep(0.13,0.65,diffuseColor.r);\\n float fissure=pow(1.0-abs(sin(waterWorldPosition.x*7.0+sin(waterWorldPosition.z*4.3)*2.1)*sin(waterWorldPosition.z*8.0)),18.0);\\n totalEmissiveRadiance*=1.0-crust*0.94;\\n totalEmissiveRadiance+=vec3(.32,.055,.003)*fissure*crust;');
     if(withFalls&&!lava)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n totalEmissiveRadiance+=vec3(.055,.105,.13)*min(1.0,waterfallMix);');
   };

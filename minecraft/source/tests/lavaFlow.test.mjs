@@ -59,3 +59,31 @@ test('lava discovered after the first focus scan is activated without further pl
  chunk.loaded=true;f.e.reconcileChunk(chunk);for(let i=0;i<20;i++)f.e.update(.1,{x:1,z:1});
  assert.ok(f.e.basins.columns.has('1,1'));assert.ok(f.e.basins.total()>0);assert.ok(Math.abs(f.e.basins.balanceError())<1e-8);
 });
+
+test('cooling preserves mass and turns only a complete lava voxel into real basalt',()=>{
+ const f=fixture(),b=f.e.basins,chunk=f.chunks.get('0,0');
+ f.world.addBlock=(x,y,z,id,physical)=>{assert.equal(physical,false);const key=[x,y,z].join(',');if(f.blocks.has(key))return false;f.blocks.set(key,id);return true;};
+ const col=b.seedColumn(1,1),c=col.nodes.find(n=>n.outdoor);
+ assert.equal(c.volume,2);
+ for(let i=0;i<30;i++)b.updateLavaCooling(1);
+ assert.equal(c.coolingStage,1);assert.equal(c.volume,2);
+ const raw=JSON.parse(JSON.stringify(f.e.snapshot())),g=fixture();g.e.restore(raw);for(const chunk of g.chunks.values())g.e.reconcileChunk(chunk);
+ assert.equal(g.e.basins.nodes.get('1,1,2.5').coolingStage,1);
+ b.updateLavaCooling(200,{x:1,y:5,z:1});assert.equal(c.volume,2,'player protected from solidification');
+ b.updateLavaCooling(1,{x:8,y:5,z:1});
+ assert.equal(f.blocks.get('1,3,1'),19);assert.equal(b.ledger.solidified,1);
+ assert.ok(Math.abs(b.total()-1)<1e-8);assert.ok(Math.abs(b.balanceError())<1e-8);
+ assert.equal(b.columns.get('1,1').nodes.find(n=>n.outdoor).bottom,3.5);
+ b.publish();
+ assert.equal(chunk.waterColumns[5].bed,3.5);
+ const saved=JSON.parse(JSON.stringify(f.e.snapshot())),h=fixture();h.blocks.set('1,3,1',19);h.e.restore(saved);for(const chunk of h.chunks.values())h.e.reconcileChunk(chunk);
+ assert.equal(h.e.basins.total(),1);
+});
+test('thin cooled films remain liquid, and moving or supplied lava reheats',()=>{
+ const f=fixture(),b=f.e.basins,c=b.seedColumn(1,1).nodes.find(n=>n.outdoor);
+ c.volume=.2;b.ledger.initial=.2;
+ f.world.addBlock=()=>{throw Error('must not manufacture a full block from a film');};
+ b.updateLavaCooling(100);assert.equal(c.coolingStage,3);assert.equal(c.volume,.2);
+ c.thermalPeak=.05;b.updateLavaCooling(20);assert.equal(c.coolingStage,1);
+ c.sourceRate=.04;b.updateLavaCooling(20);assert.equal(c.coolingStage,0);assert.equal(b.total(),.2);
+});

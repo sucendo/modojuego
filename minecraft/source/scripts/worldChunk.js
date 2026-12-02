@@ -588,8 +588,8 @@ export class WorldChunk extends THREE.Group {
     // Equal-height and equal-kind cells share both a tint and a single mesh
     // rectangle. Per-tile depth colors and transparent triangle edges used to
     // expose a checkerboard across otherwise perfectly flat reservoirs.
-    const surfaceColor=(kind,sourceDebug=false)=>sourceDebug
-      ?[.025,.10,.42]:waterDepthColor(kind,this.type,1);
+    const surfaceColor=(kind,sourceDebug=false,coolingStage=0)=>sourceDebug
+      ?[.025,.10,.42]:waterDepthColor(kind,this.type,1,coolingStage);
     const surfaces=new Array(size*size).fill(null),voxels=new Array(size*size).fill(null);
     for(let z=0;z<size;z++)for(let x=0;x<size;x++){
       const i=z*size+x,cell=renderCells[i],voxel=voxelAt(x,z);
@@ -597,7 +597,7 @@ export class WorldChunk extends THREE.Group {
       if(voxel){
         if(!groups.has(cell.kind))groups.set(cell.kind,newGroup());
         if(exposedLiquidTop(voxel.top,y=>blockAt(x,y,z)))
-          surfaces[i]={kind:cell.kind,top:voxel.top,flowKey:flowVectors[i].map(v=>Math.round(v*10)).join(','),sourceDebug:debugSources&&!!cell.source};
+          surfaces[i]={kind:cell.kind,top:voxel.top,coolingStage:cell.coolingStage||0,flowKey:flowVectors[i].map(v=>Math.round(v*10)).join(',')+':'+(cell.coolingStage||0),sourceDebug:debugSources&&!!cell.source};
       }
     }
     const cornerCache=new Map(),sharedCornerCache=new Map();
@@ -630,7 +630,7 @@ export class WorldChunk extends THREE.Group {
         x+width-.5,top,z+depth-.5,
         x-.5,top,z+depth-.5);
       group.indices.push(base,base+2,base+1,base,base+3,base+2);
-      const color=surfaceColor(kind,sourceDebug);
+      const color=surfaceColor(kind,sourceDebug,renderCells[z*size+x]?.coolingStage||0);
       group.colors.push(...color,...color,...color,...color);
       group.falls.push(0,0,0,0);
       const locations=[[x,z,0],[x+width-1,z,1],[x+width-1,z+depth-1,2],[x,z+depth-1,3]];
@@ -644,7 +644,7 @@ export class WorldChunk extends THREE.Group {
       for(let k=0;k<4;k++){
         const sx=k===0||k===3?-.5:.5,sz=k<2?-.5:.5;
         group.verts.push(x+sx,cs[k].top,z+sz);
-        group.colors.push(...surfaceColor(cell.kind,cell.sourceDebug));group.falls.push(0);
+        group.colors.push(...surfaceColor(cell.kind,cell.sourceDebug,cell.coolingStage));group.falls.push(0);
         group.motion.push(motionFor(x,z,cs[k],cs[k].top));
       }
       group.indices.push(base,base+2,base+1,base,base+3,base+2);
@@ -735,7 +735,7 @@ export class WorldChunk extends THREE.Group {
           group.indices.push(...(front
             ?[base,base+1,base+2,base,base+2,base+3]
             :[base,base+2,base+1,base,base+3,base+2]));
-          const tint=surfaceColor(cell.kind,debugSources&&!!cell.source);
+          const tint=surfaceColor(cell.kind,debugSources&&!!cell.source,cell.coolingStage);
           group.colors.push(...tint,...tint,...tint,...tint);
           const animateFall=waterfall&&cascades;
           group.falls.push(animateFall?1:0,animateFall?1:0,
