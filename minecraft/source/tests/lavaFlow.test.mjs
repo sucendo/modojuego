@@ -22,7 +22,9 @@ test('blocked old reach drains downhill while alternate lower channel receives s
  const source=node(0,0,4.5,12.5,1);source.sourceRate=.04;source.sourceHead=6.5;
  const old=node(2,0,4.5,12.5,.4),out=node(3,0,.5,12.5,0),branch=node(0,1,.5,12.5,0);
  const m=new Map([['source',source],['old',old],['out',out],['branch',branch]]);
- const before=total(m),s=run(m,1000);assert.ok(old.volume<.001);assert.ok(out.volume>.39);assert.ok(branch.volume>1);assert.ok(Math.abs(total(m)-before-s)<1e-8);
+ const before=total(m),early=run(m,1000),remaining=old.volume;
+ assert.ok(remaining<.02&&remaining>0,'thin residual film drains slowly, without deletion');
+ const s=early+run(m,5000);assert.ok(old.volume<.001&&old.volume<remaining);assert.ok(out.volume>.39);assert.ok(branch.volume>1);assert.ok(Math.abs(total(m)-before-s)<1e-8);
 });
 function fixture(){
  const width=4,height=16,blocks=new Map(),chunks=new Map();
@@ -49,4 +51,11 @@ test('published cave lava is lethal only when touched',()=>{
  chunk.waterColumns[5]=null;
  const player=y=>({position:{x:1,y,z:1},height:1.75,radius:.5});
  assert.equal(playerTouchesLava(f.world,player(5.5)),true);assert.equal(playerTouchesLava(f.world,player(7)),false);
+});
+
+test('lava discovered after the first focus scan is activated without further player movement',()=>{
+ const f=fixture(),chunk=f.chunks.get('0,0');chunk.loaded=false;
+ f.e.update(.1,{x:1,z:1});assert.equal(f.e.basins.columns.size,0);
+ chunk.loaded=true;f.e.reconcileChunk(chunk);for(let i=0;i<20;i++)f.e.update(.1,{x:1,z:1});
+ assert.ok(f.e.basins.columns.has('1,1'));assert.ok(f.e.basins.total()>0);assert.ok(Math.abs(f.e.basins.balanceError())<1e-8);
 });

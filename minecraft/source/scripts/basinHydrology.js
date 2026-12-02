@@ -825,6 +825,17 @@ export class BasinHydrology {
       for(const n of c.nodes)this.nodes.delete(nk(n));this.columns.delete(id);this.active=null;this.seedColumn(c.x,c.z);
     }
     this.refreshRiverFrontier(chunk);
+    // Chunks may finish loading after the player's first focus scan. Queue
+    // their nearby natural lava without waiting for another movement.
+    if(this.isLava&&this.focus){
+      const width=this.world.chunkSize.width,queued=new Set(this.activation.map(p=>ck(...p)));
+      for(let z=0;z<width;z++)for(let x=0;x<width;x++){
+        const wx=chunk.position.x+x,wz=chunk.position.z+z,id=ck(wx,wz);
+        if(this.nearFocus(wx,wz)&&!this.ownsColumn(wx,wz)&&!queued.has(id)&&this.naturalRiver(wx,wz)){
+          this.activation.push([wx,wz]);queued.add(id);
+        }
+      }
+    }
     this.environmentIndex=null;this.publish();
   }
 }
