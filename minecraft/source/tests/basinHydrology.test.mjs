@@ -619,3 +619,68 @@ test('prewarm work is limited under sustained slow frames and does not create wa
  assert.equal(b.columns.size,4);assert.equal(b.prewarm.length,20);
  assert.ok(Math.abs(b.total()-initial)<1e-8);
 });
+
+test('a dry blocked reach propagates downstream beyond the local discovery radius and survives reload',()=>{
+ const f=waterfallFixture(),b=f.world.hydrology.basins;
+ const upstream=f.chunks.get('0,0'),downstream=f.chunks.get('1,0');
+ downstream.loaded=false;
+ for(let y=5;y<16;y++)f.blocks.set(`10,${y},1`,3);
+ b.edit(10,5,1);
+ for(let i=0;i<80;i++)b.update(.1,{x:10,z:1});
+ assert.ok(b.columns.has('31,1'),'reaches the unloaded border even though the player stays upstream');
+ assert.ok(b.riverFrontier.has('32,1'));
+ const before=b.total(),saved=JSON.parse(JSON.stringify(b.snapshot()));
+ const reload=waterfallFixture(),r=reload.world.hydrology.basins;
+ for(let y=5;y<16;y++)reload.blocks.set(`10,${y},1`,3);
+ reload.chunks.get('1,0').loaded=false;r.restore(saved);r.reconcileChunk(reload.chunks.get('0,0'));
+ assert.ok(r.riverFrontier.has('32,1'));assert.ok(Math.abs(r.total()-before)<1e-8);
+ reload.chunks.get('1,0').loaded=true;r.reconcileChunk(reload.chunks.get('1,0'));
+ for(let i=0;i<200;i++)r.update(.1,{x:10,z:1});
+ assert.ok(r.columns.has('62,1'),'propagation continues along the old river, not only around the camera');
+ assert.ok([...r.nodes.values()].filter(c=>c.x>10&&c.z===1).every(c=>c.sourceRate===0),'no artificial source downstream of the sealed dam');
+ assert.ok(Math.abs(r.balanceError())<1e-8);
+ const state=JSON.parse(JSON.stringify(r.snapshot())),total=r.total();
+ const again=waterfallFixture(),a=again.world.hydrology.basins;
+ for(let y=5;y<16;y++)again.blocks.set(`10,${y},1`,3);
+ a.restore(state);for(const chunk of again.chunks.values())a.reconcileChunk(chunk);
+ assert.ok(Math.abs(a.total()-total)<1e-8,'procedural river does not reset adopted volume');
+ assert.ok(a.ownsColumn(62,1));
+});
+test('a real lower diversion receives the upstream flow while a sealed old lip loses its discharge',()=>{
+ const f=waterfallFixture(),b=f.world.hydrology.basins;
+ // Build a narrow side channel at x=39, z=2, with a much lower floor.
+ // Prevent the old river beyond x=40 from receiving any water through it.
+ for(let y=1;y<16;y++)f.blocks.delete(`39,${y},2`);
+ for(let y=5;y<16;y++)f.blocks.set(`40,${y},1`,3);
+ b.edit(39,5,2);b.edit(40,5,1);
+ for(let i=0;i<450;i++)b.update(.1,{x:39,z:1});
+ const branch=b.columns.get('39,2')?.nodes.find(n=>n.outdoor);
+ assert.ok(branch?.volume>.01,'water takes the real lower opening');
+ const old=b.columns.get('41,1')?.nodes.find(n=>n.outdoor);
+ assert.ok(old);assert.equal(old.sourceRate,0);
+ assert.ok([...b.nodes.values()].filter(c=>c.x>=40&&c.z===1).every(c=>c.sourceRate===0));
+ assert.ok(Math.abs(b.balanceError())<1e-8);
+});
+
+test('a disconnected elevated old channel dries while the new lower channel remains supplied',()=>{
+ const nodes=new Map([
+  ['spring',{...cell(0,0,.7,4.5),kind:'river',sourceRate:.25,sourceHead:5.5}],
+  ['old-lip',{...cell(1,0,.4,4.5),kind:'river'}],
+  ['old-out',{...cell(2,0,0,.5),kind:'river'}],
+  ['new-channel',{...cell(0,1,0,.5),kind:'river',oceanHead:1.5}]
+ ]);
+ // Closing the old entrance separates spring and old lip; the remaining
+ // isolated old water is physically allowed to descend into its low pool.
+ nodes.set('spring',{...nodes.get('spring'),x:-1,z:0});
+ nodes.set('new-channel',{...nodes.get('new-channel'),x:-1,z:1});
+ const initial=total(nodes);let supplied=0,discharged=0;
+ for(let i=0;i<1200;i++){
+  const result=stepBasinWater(nodes,.1);
+  supplied+=result.supplied;discharged+=result.discharged;
+ }
+ assert.ok(nodes.get('old-lip').volume<.001);
+ assert.ok(nodes.get('old-out').volume>.39,'residual water is retained instead of deleted');
+ assert.ok(nodes.get('new-channel').volume>.1);
+ assert.ok(supplied>1&&discharged>0);
+ assert.ok(Math.abs(total(nodes)+discharged-initial-supplied)<1e-8);
+});
