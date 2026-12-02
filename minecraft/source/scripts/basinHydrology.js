@@ -7,6 +7,8 @@ import { voxelWaterColumn } from './waterVoxelsV1134.js';
 import {roofConductance,seepageRate,CAVE_EVAPORATION_SCALE} from './caveSeepage.js';
 import {liquidProfile,WATER_PROFILE} from './liquidProfiles.js';
 import {lavaOcclusionId} from './lavaContact.js';
+import {coolLava,lavaCrustStage,solidificationY} from './lavaCooling.js';
+import {materialPermeability} from './terrainMaterials.js';
 
 export const BASIN_COLUMNS = 4096;
 export const BASIN_NODES = 16384;
@@ -112,6 +114,7 @@ function basinTopology(nodes){
  * transmit pressure above its roof; it never stores water inside the wall. */
 export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0,topology=null,profile=WATER_PROFILE}={}){
   evaporation*=profile.evaporation;infiltration*=profile.infiltration;
+  const lava=profile.id==='lava';
   dt=Math.min(BASIN_STEP,Math.max(0,Number(dt)||0));
   // A completely dry domain with no source or fall history needs no graph
   // solve. Recheck on every tick so edits, rain and new inlets wake it.
@@ -137,6 +140,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     const supply=Math.min(Math.max(0,(c.sourceHead??c.bottom)-c.bottom-v),Math.max(0,c.sourceRate||0)*dt,Math.max(0,capacity(c)-v));
     v+=supply;supplied+=supply;volumes[i]=v;heads[i]=c.bottom+v;
     c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];c.incomingFalls=null;c.outgoingFalls=null;
+    if(lava)c.thermalThroughput=0;
     if(c.kind==='lake'||c.kind==='oasis')hasLake=true;
   }
   // The set of full covered spans is fixed for this proposal snapshot.
@@ -189,6 +193,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     delta[f]-=v;delta[t]+=v;transferred+=v;
     const c=cells[f],r=cells[t],rate=dt?v/dt:0;
     c.flowX+=sx*rate;c.flowZ+=sz*rate;r.flowX+=sx*rate;r.flowZ+=sz*rate;
+    if(lava){c.thermalThroughput+=rate;r.thermalThroughput+=rate;}
     if(!isVertical&&c.bottom>r.bottom+.5){c.fallRate+=rate;c.fallEdges[sx>0?0:sx<0?1:sz>0?2:3]+=rate;}
     if((!c.outdoor||!r.outdoor)&&c.bottom>r.bottom+.49){
       const fall=recordCaveFall(c,r,v,dt,Math.min(c.roof,c.bottom+volumes[f]),isVertical);if(fall)fall.peer=keys[f];
@@ -202,6 +207,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
     const dry=Math.min(v,(c.outdoor?1:CAVE_EVAPORATION_SCALE)*evaporation*dt*(c.outdoor||v<capacity(c)-.001?1:0));v-=dry;evaporated+=dry;
     const soak=seepSources[i]?0:Math.min(v,(c.permeability||0)*infiltration*dt);v-=soak;infiltrated+=soak;
     c.volume=v;c.flowX*=.5;c.flowZ*=.5;
+    if(lava)c.thermalPeak=Math.max(c.thermalPeak||0,c.thermalThroughput);
   }
   // Rivers cannot participate in lake relaxation. Avoid scanning every
   // edge a second time when the graph contains only running water.
@@ -229,11 +235,11 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
  * chunk unloads; unknown and parked boundaries stay closed. */
 export class BasinHydrology {
   constructor(engine){this.engine=engine;this.world=engine.world;this.clear();}
-  clear(){this.reattachSources=new Map();this.columns=new Map();this.nodes=new Map();this.restored=new Map();this.displaced=new Map();this.dirty=new Set();this.flowDirty=new Set();this.accumulator=0;this.visualElapsed=0;this.meshQueue=new Set();this.active=null;this.topology=null;this.activeChunks=new Set();this.activation=[];this.riverFrontier=new Map();this.riverReady=new Set();this.riverTraced=new Set();this.riverAdopted=0;this.prewarm=[];this.prewarmIds=new Set();this.heading=null;this.frameSeconds=1/60;this.prewarmLast=0;this.prewarmTotal=0;this.focus=null;this.savedNodes=0;this.environmentIndex=null;this.ledger={initial:0,supplied:0,evaporated:0,infiltrated:0,discharged:0,exchangeIn:0,exchangeOut:0};}
+  clear(){this.cooling=new Map();this.coolingElapsed=0;this.coolingCursor=0;this.reattachSources=new Map();this.columns=new Map();this.nodes=new Map();this.restored=new Map();this.displaced=new Map();this.dirty=new Set();this.flowDirty=new Set();this.accumulator=0;this.visualElapsed=0;this.meshQueue=new Set();this.active=null;this.topology=null;this.activeChunks=new Set();this.activation=[];this.riverFrontier=new Map();this.riverReady=new Set();this.riverTraced=new Set();this.riverAdopted=0;this.prewarm=[];this.prewarmIds=new Set();this.heading=null;this.frameSeconds=1/60;this.prewarmLast=0;this.prewarmTotal=0;this.focus=null;this.savedNodes=0;this.environmentIndex=null;this.ledger={initial:0,supplied:0,evaporated:0,infiltrated:0,discharged:0,exchangeIn:0,exchangeOut:0,solidified:0};}
   supported(){return typeof this.world?.getBlockId==='function'&&Number.isInteger(this.world.chunkSize?.height);}
   ownsColumn(x,z){return this.columns.has(ck(x,z))||this.restored.has(ck(x,z));}
   total(){let v=0;for(const c of this.nodes.values())v+=c.volume;for(const c of this.restored.values())for(const n of c)v+=n.volume;for(const n of this.displaced.values())v+=n;return v;}
-  balanceError(){const l=this.ledger;return this.total()-(l.initial+l.supplied+l.exchangeIn-l.exchangeOut-l.evaporated-l.infiltrated-l.discharged);}
+  balanceError(){const l=this.ledger;return this.total()-(l.initial+l.supplied+l.exchangeIn-l.exchangeOut-l.evaporated-l.infiltrated-l.discharged-(l.solidified||0));}
   chunkAt(x,z){const w=this.world.chunkSize.width;const c=this.world.getChunk(Math.floor(x/w),Math.floor(z/w));return c?.loaded?c:null;}
   get isLava(){return this.world?.type==='lava';}
   readSpans(x,z){
@@ -252,7 +258,7 @@ export class BasinHydrology {
       const roofY=Math.round(c.roof+.5),roofId=w.getBlockId(x,roofY,z);
       if(roofId===47||roofId===48)c.roof=roofY;
     }
-    for(const c of spans){const id=w.getBlockId(x,Math.round(c.bottom-.5),z);c.permeability=id===8?.0012:[1,2,10,14].includes(id)?.00035:0;}
+    for(const c of spans){const id=w.getBlockId(x,Math.round(c.bottom-.5),z);c.permeability=materialPermeability(id);}
     if(!this.isLava)connectGallerySeepage(spans,y=>w.getBlockId(x,y,z));
     if(snowTop<0&&w.getBlockId(x,0,z)!==0)snowTop=0;
     return {spans,top,snowTop};
@@ -414,6 +420,7 @@ export class BasinHydrology {
     for(const span of spans){
       const c={...span,finite:true,kind:this.isLava?'lava':current?.kind||original?.kind||'river',volume:0,sourceRate:0,sourceHead:0};
       if(c.outdoor&&Number.isFinite(oceanHead)&&c.bottom<oceanHead&&c.roof>oceanHead)c.oceanHead=oceanHead;
+      if(this.isLava)c.coolingStage=lavaCrustStage(this.cooling.get(nk(c))||0);
       this.nodes.set(nk(c),c);column.nodes.push(c);this.active=null;
     }
     for(const record of saved||existing){
@@ -577,6 +584,7 @@ export class BasinHydrology {
       const records=old.nodes.map(c=>({bottom:c.bottom,volume:c.volume,kind:c.kind}));
       for(const c of old.nodes)this.nodes.delete(nk(c));this.columns.delete(id);this.active=null;
       this.restored.set(id,records);this.seedColumn(x,z);
+      if(this.isLava)for(const n of old.nodes)if(!this.nodes.has(nk(n)))this.cooling.delete(nk(n));
     }
     // The edited destination gets its slot before lake discovery does.
     if(!old)this.seedColumn(x,z);
@@ -671,11 +679,60 @@ export class BasinHydrology {
       }
       // Detached changes are included in autosave even without a mesh update.
       if(detached>0&&(result.supplied||result.transferred||result.infiltrated||result.evaporated||result.discharged))this.engine.onChange();
+      if(this.isLava){this.coolingElapsed+=BASIN_STEP;if(this.coolingElapsed>=1-1e-8){const elapsed=this.coolingElapsed;this.coolingElapsed=0;this.updateLavaCooling(elapsed,position);}}
       if(part)this.diagnostics.end('basinPresentation',part);
       this.accumulator-=BASIN_STEP;
       if(trace)this.diagnostics.end('basinStep',trace);
     }
     this.visualElapsed+=dt;if(this.visualElapsed>=VISUAL_STEP){this.publish();this.visualElapsed=0;}
+  }
+  // A bounded solid-block conversion happens AFTER the fluid solve.
+  // Never crystallize inside an unloaded chunk or the player's body.
+  updateLavaCooling(dt,position=null){
+    if(!this.isLava)return;
+    const candidates=[];let changed=false;
+    for(const [key,c] of this.nodes){
+      const column=this.columns.get(ck(c.x,c.z));
+      if(!column?.chunk||this.chunkAt(c.x,c.z)!==column.chunk){c.thermalPeak=0;continue;}
+      const before=this.cooling.get(key)||0;
+      const peak=c.thermalPeak||0;c.thermalPeak=0;
+      const next=coolLava(before,dt,{volume:c.volume,outdoor:c.outdoor,sourceRate:c.sourceRate,throughput:peak,full:c.volume>=capacity(c)-.001});
+      if(next!==before){if(next>0)this.cooling.set(key,next);else this.cooling.delete(key);changed=true;}
+      const stage=lavaCrustStage(next);
+      if(stage!==(c.coolingStage||0)){c.coolingStage=stage;this.dirty.add(ck(c.x,c.z));}
+      const y=solidificationY(c,next);
+      if(y===null||peak>=.005||this.world.getBlockId(c.x,y,c.z)!==0)continue;
+      if(position&&Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&y>position.y-3&&y<position.y+1)continue;
+      candidates.push({c,key,y});
+    }
+    // Rotate candidates instead of repeatedly selecting the same reservoir.
+    if(candidates.length){
+      const start=this.coolingCursor%candidates.length;let done=0,attempted=new Set();
+      for(let i=0;i<candidates.length&&done<2&&i<16;i++){
+        const {c,key,y}=candidates[(start+i)%candidates.length],id=ck(c.x,c.z);
+        if(attempted.has(id)||this.nodes.get(key)!==c)continue;attempted.add(id);
+        const column=this.columns.get(id);
+        if(!column?.chunk||typeof this.world.addBlock!=='function')continue;
+        if(!this.world.addBlock(c.x,y,c.z,19,false))continue;
+        c.volume-=1;this.ledger.solidified=(this.ledger.solidified||0)+1;
+        this.cooling.delete(key);this.reattachSources.set(id,column.nodes);
+        const records=column.nodes.map(n=>({bottom:n.bottom,volume:n.volume,kind:n.kind}));
+        for(const n of column.nodes)this.nodes.delete(nk(n));
+        this.columns.delete(id);this.active=null;this.restored.set(id,records);
+        this.environmentIndex=null;this.seedColumn(c.x,c.z);this.dirty.add(id);
+        done++;changed=true;
+      }
+      this.coolingCursor=(start+Math.max(1,done))%candidates.length;
+    }
+    if(changed)this.engine.onChange();
+  }
+  coolingRecords(){
+    // Drop old floor keys after edits; parked spans retain their clock.
+    return [...this.cooling].flatMap(([key,value])=>{
+      const [x,z,bottom]=key.split(',').map(Number),id=ck(x,z);
+      if(!this.nodes.has(key)&&!this.restored.get(id)?.some(r=>r.bottom===bottom))return [];
+      return [[x,z,bottom,value]];
+    });
   }
   releaseDisplaced(){
     for(const [id,v] of this.displaced){
@@ -726,7 +783,7 @@ export class BasinHydrology {
     for(const c of oldCavities)env.water.delete(nk(c));
     const outdoor=column.nodes.find(c=>c.outdoor),wet=outdoor?.volume>.00001?outdoor:null;
     chunk.waterColumns[index]=wet?{kind:wet.kind,bed:wet.bottom,y:wet.bottom+wet.volume-.25,depth:wet.volume,
-      dynamic:true,finite:true,stable:false,source:wet.sourceRate>0,flowing:true,
+      dynamic:true,finite:true,stable:false,source:wet.sourceRate>0,flowing:true,...(this.isLava?{coolingStage:wet.coolingStage||0}:{}),
       flowX:wet.flowX||0,flowZ:wet.flowZ||0,fallRate:wet.visualFallRate??wet.fallRate??0,fallEdges:wet.visualFallEdges??wet.fallEdges,fallWidth:fallWidth(wet.visualFallRate??wet.fallRate??0)}:null;
     const cavities=column.nodes.filter(c=>!c.outdoor);
     // Outdoor receiving spans participate only in waterfall geometry: their
@@ -758,7 +815,7 @@ export class BasinHydrology {
     const id=ck(x,z),records=this.restored.get(id);if(!records)return;
     const {spans,top,snowTop}=this.readSpans(x,z),width=this.world.chunkSize.width;
     const column={x,z,chunk,index:(z-chunk.position.z)*width+x-chunk.position.x,top,snowTop,
-      nodes:spans.map(c=>({...c,finite:true,kind:this.isLava?'lava':'river',volume:0}))};
+      nodes:spans.map(c=>({...c,finite:true,kind:this.isLava?'lava':'river',volume:0,...(this.isLava?{coolingStage:lavaCrustStage(this.cooling.get(nk(c))||0)}:{})}))};
     for(const r of records)this.assignVolume(column,r.bottom,r.volume,r.kind);
     if(this.writeColumn(id,column))this.engine.environment.revision++;
   }
@@ -778,8 +835,9 @@ export class BasinHydrology {
     this.dirty.add(ck(x,z));return moved;
   }
   detachedColumns(){let count=0;for(const c of this.columns.values())if(!c.chunk)count++;return count;}
-  snapshot(){return {...(this.focus?{focus:[this.focus.x,this.focus.z]}:{}),columns:[...this.columns.values()].map(c=>[c.x,c.z,c.nodes.map(n=>[n.bottom,n.volume,n.kind])]).concat([...this.restored].map(([id,nodes])=>[...id.split(',').map(Number),nodes.map(n=>[n.bottom,n.volume,n.kind||'river'])])),displaced:[...this.displaced].map(([id,v])=>[...id.split(',').map(Number),v]),...(this.riverFrontier.size?{riverFrontier:[...this.riverFrontier.values()]}:{}),...(this.supported()?{continuity:[...this.columns.values()].map(c=>[c.x,c.z,c.nodes.map(n=>[n.bottom,n.roof,!!n.outdoor,n.permeability||0,n.seepTo??null,n.seepRate||0,n.oceanHead??null,n.springHead??null,n.backgroundInlets||[]])])}:{})};}
+  snapshot(){const cooling=this.isLava?this.coolingRecords():[];return {...(cooling.length?{cooling}:{}),...(this.focus?{focus:[this.focus.x,this.focus.z]}:{}),columns:[...this.columns.values()].map(c=>[c.x,c.z,c.nodes.map(n=>[n.bottom,n.volume,n.kind])]).concat([...this.restored].map(([id,nodes])=>[...id.split(',').map(Number),nodes.map(n=>[n.bottom,n.volume,n.kind||'river'])])),displaced:[...this.displaced].map(([id,v])=>[...id.split(',').map(Number),v]),...(this.riverFrontier.size?{riverFrontier:[...this.riverFrontier.values()]}:{}),...(this.supported()?{continuity:[...this.columns.values()].map(c=>[c.x,c.z,c.nodes.map(n=>[n.bottom,n.roof,!!n.outdoor,n.permeability||0,n.seepTo??null,n.seepRate||0,n.oceanHead??null,n.springHead??null,n.backgroundInlets||[]])])}:{})};}
   restore(raw){
+    if(this.isLava)for(const [x,z,bottom,value] of raw?.cooling||[])this.cooling.set([x,z,bottom].join(','),value);
     for(const [x,z,nodes] of raw?.columns||[])this.restored.set(ck(x,z),nodes.map(([bottom,volume,kind])=>({bottom,volume,kind})));
     for(const [x,z,v] of raw?.displaced||[])this.displaced.set(ck(x,z),v);
     this.savedNodes=[...this.restored.values()].reduce((n,rows)=>n+rows.length,0);
@@ -795,7 +853,7 @@ export class BasinHydrology {
       for(const r of records){
         const [,roof,outdoor,permeability,seepTo,seepRate,oceanHead,springHead,backgroundInlets]=byBottom.get(r.bottom);
         if(roof<r.bottom+r.volume-1e-8||roof<=r.bottom){column.nodes.length=0;break;}
-        column.nodes.push({x,z,bottom:r.bottom,roof,outdoor,permeability,seepTo,seepRate,oceanHead:oceanHead??undefined,springHead,backgroundInlets,finite:true,kind:this.isLava?'lava':r.kind,volume:r.volume});
+        column.nodes.push({x,z,bottom:r.bottom,roof,outdoor,permeability,seepTo,seepRate,oceanHead:oceanHead??undefined,springHead,backgroundInlets,finite:true,kind:this.isLava?'lava':r.kind,volume:r.volume,...(this.isLava?{coolingStage:lavaCrustStage(this.cooling.get([x,z,r.bottom].join(','))||0)}:{})});
       }
       if(column.nodes.length!==records.length)continue;
       this.columns.set(id,column);this.restored.delete(id);

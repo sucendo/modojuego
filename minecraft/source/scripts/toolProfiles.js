@@ -18,6 +18,8 @@ export function harvestLevel(toolId, blockId) {
   if (toolId === 'saw') return [6,7,11,12,15,20,34,39,40,41,42,48].includes(blockId) ? 3 : -1;
   return TOOL_PROFILES[toolId]?.level ?? 0;
 }
+import {naturalMaterial} from './terrainMaterials.js';
 export function requiredHarvestLevel(blockId) {
+  if(blockId>=54&&blockId<=62)return naturalMaterial(blockId).harvest;
   return [30,31,52,53].includes(blockId)?3:[5,29,51].includes(blockId)?2 : [3,4,16,19,26,27,33,35,36,37,38,47].includes(blockId) ? 1 : 0;
 }

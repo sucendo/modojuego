@@ -1099,3 +1099,20 @@ test('Indexed transaction failure keeps active world and data, no silent replace
 test('Indexed save remains successful if the world list UI throws after commit',async()=>{local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));x.saves.onWorldsChange=()=>{throw new Error('render failure');};assert.ok(await x.saves.run('saveLocal',false));assert.equal(x.saves.lastSaveFailure,null);assert.ok(x.saves.lastSaveSuccess);});
 test('Indexed save distinguishes snapshot preparation failure from quota, preserves previous snapshot',async()=>{local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));const before=JSON.stringify([...store.data]);x.saves.createSnapshot=()=>{throw new TypeError('bad snapshot');};assert.equal(await x.saves.run('saveLocal',false),false);assert.equal(x.saves.lastSaveFailure.stage,'snapshot');assert.equal(x.saves.lastSaveFailure.name,'TypeError');assert.equal(x.saves.lastSaveError,'saveSnapshotError');assert.equal(JSON.stringify([...store.data]),before);});
 test('Emergency export of active world bypasses failed index check and busy lock',async()=>{local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));x.saves.busy=true;let exported=false;x.saves.exportFile=async()=>{exported=true;};await x.saves.run('exportFile');assert.equal(exported,true);});
+
+test('lava cooling records are optional, validated and preserved in existing save format',()=>{
+ const {saves}=fixture(),snapshot=saves.createSnapshot();
+ const basins={columns:[[1,2,[[.5,.9,'lava']]]],displaced:[],cooling:[[1,2,.5,45.25]]};
+ snapshot.world.hydrology={version:2,cells:[],basins};
+ assert.deepEqual(saves.decode(JSON.parse(JSON.stringify(snapshot))).world.hydrology.basins,basins);
+ for(const cooling of [[[1,2,.5,91]],[[1,2,.5,-1]],[[1,2,2.5,20]],[[1,2,.5,20],[1,2,.5,30]]]){
+  snapshot.world.hydrology.basins={...basins,cooling};assert.throws(()=>saves.decode(snapshot),/invalidFile/);
+ }
+});
+
+test('new natural terrain block IDs and inventory survive save validation',()=>{
+ const {saves}=fixture(),snapshot=saves.createSnapshot();
+ snapshot.world.blocks=Object.fromEntries(Array.from({length:9},(_,i)=>['0,0,'+i+',3,4',54+i]));
+ assert.deepEqual({...saves.decode(snapshot).world.blocks},snapshot.world.blocks);
+ snapshot.world.blocks['0,0,0,3,4']=63;assert.throws(()=>saves.decode(snapshot),/invalidFile/);
+});

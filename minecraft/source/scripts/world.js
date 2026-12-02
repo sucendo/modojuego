@@ -518,7 +518,7 @@ export class World extends THREE.Group {
     return true;
   }
 
-  addBlock(x, y, z, blockId) {
+  addBlock(x, y, z, blockId, physical=true) {
     const coords = this.worldToChunkCoords(x, y, z);
     const chunk = this.getChunk(coords.chunk.x, coords.chunk.z);
 
@@ -531,7 +531,7 @@ export class World extends THREE.Group {
       );
       if (!added) return false;
       this.environmentVisuals?.invalidate(x,z);
-      this.hydrology?.onBlockEdit(x,y,z);
+      if(physical)this.hydrology?.onBlockEdit(x,y,z);
 
       // Hide neighboring blocks if they are completely obscured
       this.hideBlock(x - 1, y, z);

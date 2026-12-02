@@ -1,8 +1,7 @@
 // Shared gravity seepage law. Conductance is a one-block-deep reference
 // rate; thickness and the available water head modulate it. No new water.
-export function porousConductance(id){
- return id===8?.035:[1,2,10,14].includes(id)?.009:0;
-}
+import {materialSeepage} from './terrainMaterials.js';
+export function porousConductance(id){return materialSeepage(id);}
 export function roofConductance(lowerRoof,upperBottom,blockAt){
  let conductance=Infinity,thickness=0;
  for(let y=Math.ceil(lowerRoof);y<upperBottom;y++){

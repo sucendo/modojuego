@@ -69,3 +69,11 @@ test('shared waterfall profile and shader maintain descending movement in low qu
  applyWaterMotion({},'river',true,true,true).onBeforeCompile(shader);
  assert.match(shader.fragmentShader,/waterWorldPosition.y\*6.8\+waterClock\*9.0/);assert.match(shader.fragmentShader,/max\(\.45,waterWaves\)/);assert.match(shader.fragmentShader,/totalEmissiveRadiance\+=/);
 });
+
+test('lava crust stages darken its surface and shader emission without changing water',()=>{
+ const hot=waterDepthColor('lava','lava',1),cold=waterDepthColor('lava','lava',1,3);
+ assert.ok(cold[0]<hot[0]*.2);assert.ok(waterDepthColor('lava','lava',1,2)[0]<waterDepthColor('lava','lava',1,1)[0]);
+ assert.deepEqual(waterDepthColor('river','classic',1,3),waterDepthColor('river','classic',1));
+ const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>\n#include <emissivemap_fragment>'};
+ applyWaterMotion({},'lava').onBeforeCompile(shader);assert.match(shader.fragmentShader,/fissure/);assert.match(shader.fragmentShader,/totalEmissiveRadiance\*=/);
+});

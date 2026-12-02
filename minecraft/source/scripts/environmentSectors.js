@@ -58,7 +58,7 @@ export class EnvironmentSectors{
     const volume=same&&close(old.volume,capped)&&(old.volume>=c.roof-c.bottom-.001)===(capped>=c.roof-c.bottom-.001)?old.volume:capped;
     const v={c:{...c},x,z,id,chunk,roof:c.roof,finite:!!c.finite,wet,dryStart,volume};
     next.set(id,v);add(groups,sectorKey(x,z),v);add(columns,key(x,z),v);relevant=true;
-    if(!same||old.volume!==volume)dirtyNeighbours(dirty,x,z);
+    if(!same||old.volume!==volume||(old.c.coolingStage||0)!==(c.coolingStage||0))dirtyNeighbours(dirty,x,z);
    }
    if(relevant)for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
     const nx=x+dx,nz=z+dz,k=key(nx,nz);if(!needed.has(k))needed.set(k,[nx,nz]);
