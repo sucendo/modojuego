@@ -1,3 +1,4 @@
+import {memoizePass,shouldPlanSnow} from './hydrologyPerformance.js';
 import {snowSurfaces} from './snowSurfaces.js';
 import { waterFlowVector, bindWaterFlow, refreshWaterFlowAttribute } from './waterFlow.js';
 import { continuousCorner, connectedWater, WaterTransitions, waterTime } from './continuousWater.js';
@@ -66,7 +67,7 @@ export class EnvironmentVisuals {
     this.snowMaterial=new THREE.MeshLambertMaterial({color:0xf2f5fa,side:THREE.DoubleSide});
     this.iceMaterial=new THREE.MeshLambertMaterial({color:0xa6cddd,side:THREE.DoubleSide});
     this.snowMeshes=[];this.snowRevision=-1;this.snowChunkRevision=-1;
-    this.meshes=[];this.revision=-1;this.flowRevision=-1;this.elapsed=0;this.waterElapsed=0;
+    this.meshes=[];this.revision=-1;this.flowRevision=-1;this.elapsed=0;this.waterElapsed=0;this.snowElapsed=0;
     this.transitions=new WaterTransitions();this.sectors=new EnvironmentSectors(world);
     this.waterSectors=new Map();this.snowSectors=new Map();this.modelIdentity=null;
     this.work=new VisualWorkQueue();this.reusedBuffers=0;this.createdBuffers=0;this.queueChunkRevision=-1;
@@ -90,7 +91,7 @@ export class EnvironmentVisuals {
     if(this.modelIdentity===model.water)return;
     this.work.cancel();this.disposeMeshes(this.meshes);this.disposeMeshes(this.snowMeshes);this.meshes=[];this.snowMeshes=[];
     this.waterSectors.clear();this.snowSectors.clear();this.transitions.clear();this.sectors.clear();
-    this.queueChunkRevision=-1;this.waterElapsed=0;this.modelIdentity=model.water;this.revision=-1;this.snowRevision=-1;this.snowChunkRevision=-1;this.waterChunkRevision=-1;
+    this.queueChunkRevision=-1;this.waterElapsed=0;this.snowElapsed=0;this.modelIdentity=model.water;this.revision=-1;this.snowRevision=-1;this.snowChunkRevision=-1;this.waterChunkRevision=-1;
   }
   rebuild(model,now=waterTime()){
     this.resetIfNeeded(model);
@@ -282,7 +283,7 @@ export class EnvironmentVisuals {
     this.resetIfNeeded(model);
     this.group.visible=true;
     if(position&&this.queueChunkRevision!==this.world.snowChunkRevision){this.cancelWork();this.queueChunkRevision=this.world.snowChunkRevision;}
-    this.elapsed+=dt;this.waterElapsed+=dt;
+    this.elapsed+=dt;this.waterElapsed+=dt;this.snowElapsed+=dt;
     if(this.elapsed<.15){if(position&&this.work.pending)this.work.pump(4,()=>performance.now(),(k,fn)=>this.measure(k,fn));return;}
     this.elapsed=0;
     // Sample all relevant boundary levels together; no stale seam on a sector edge.
@@ -291,22 +292,26 @@ export class EnvironmentVisuals {
     // within the existing .4s GPU interpolation. Edits, load/unload and
     // expired falls are never delayed by this coalescing interval.
     const urgent=this.waterChunkRevision!==this.world.snowChunkRevision||this.sectors.dirtyWater.size||now>=this.sectors.nextExpiry;
+    let waterPlanned=false;
     if(!this.work.has('water')&&(urgent||this.revision!==model.revision&&(!position||this.waterElapsed>=.30))){
+      waterPlanned=true;
       this.waterElapsed=0;
       this.measure('water',()=>position?this.enqueueWater(model,now,position):this.rebuild(model,now));
       this.revision=model.revision;this.waterChunkRevision=this.world.snowChunkRevision;
     }
     if(this.flowRevision!==model.flowRevision){
       this.flowRevision=model.flowRevision;
-      const sample=(x,z,bottom)=>{
+      const sample=memoizePass((x,z,bottom)=>{
         const surface=surfaceWater(this.world,x,z);
         if(surface&&Math.abs(surface.bottom-bottom)<.001)return waterFlowVector(surface.column);
         const cell=model.columns.get(`${x},${z}`)?.cavities.find(c=>Math.abs(c.bottom-bottom)<.001);
         return cell?waterFlowVector({...cell,volume:model.water.get(`${x},${z},${bottom}`)||0}):[0,0];
-      };
+      });
       for(const mesh of this.meshes)if(mesh.material===this.waterMaterial)refreshWaterFlowAttribute(mesh.geometry,sample);
     }
-    if(this.world.type!=='lava'&&!this.work.has('snow')&&(this.snowRevision!==model.snowRevision||this.snowChunkRevision!==this.world.snowChunkRevision||this.sectors.dirtySnow.size)){
+    const snowUrgent=this.snowChunkRevision!==this.world.snowChunkRevision||this.sectors.dirtySnow.size>0;
+    if(this.world.type!=='lava'&&!this.work.has('snow')&&shouldPlanSnow({position,urgent:snowUrgent,changed:this.snowRevision!==model.snowRevision,elapsed:this.snowElapsed,waterPlanned})){
+      this.snowElapsed=0;
       this.snowRevision=model.snowRevision;this.snowChunkRevision=this.world.snowChunkRevision;this.measure('snow',()=>position?this.enqueueSnow(model,position):this.rebuildSnow(model));
     }
     if(position&&this.work.pending)this.work.pump(4,()=>performance.now(),(k,fn)=>this.measure(k,fn));

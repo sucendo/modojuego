@@ -9,6 +9,7 @@ import {liquidProfile,WATER_PROFILE} from './liquidProfiles.js';
 import {lavaOcclusionId} from './lavaContact.js';
 import {coolLava,lavaCrustStage,solidificationY} from './lavaCooling.js';
 import {materialPermeability} from './terrainMaterials.js';
+import {memoizePass,columnWaterRecords} from './hydrologyPerformance.js';
 
 export const BASIN_COLUMNS = 4096;
 export const BASIN_NODES = 16384;
@@ -240,7 +241,7 @@ export class BasinHydrology {
   ownsColumn(x,z){return this.columns.has(ck(x,z))||this.restored.has(ck(x,z));}
   total(){let v=0;for(const c of this.nodes.values())v+=c.volume;for(const c of this.restored.values())for(const n of c)v+=n.volume;for(const n of this.displaced.values())v+=n;return v;}
   balanceError(){const l=this.ledger;return this.total()-(l.initial+l.supplied+l.exchangeIn-l.exchangeOut-l.evaporated-l.infiltrated-l.discharged-(l.solidified||0));}
-  chunkAt(x,z){const w=this.world.chunkSize.width;const c=this.world.getChunk(Math.floor(x/w),Math.floor(z/w));return c?.loaded?c:null;}
+  chunkAt(x,z){const w=this.world.chunkSize.width,cx=Math.floor(x/w),cz=Math.floor(z/w);const c=this.sourceChunkLookup?this.sourceChunkLookup(cx,cz):this.world.getChunk(cx,cz);return c?.loaded?c:null;}
   get isLava(){return this.world?.type==='lava';}
   readSpans(x,z){
     const w=this.world,height=w.chunkSize.height,spans=[];let start=null,top=0,snowTop=-1;
@@ -365,6 +366,9 @@ export class BasinHydrology {
     }
   }
   environmentRecords(id){
+    // ColumnWaterMap already maintains this index as records change.
+    const indexed=columnWaterRecords(this.engine.environment.water,id);
+    if(indexed!==null)return indexed;
     if(!this.environmentIndex){
       this.environmentIndex=new Map();
       for(const [key,v] of this.engine.environment.water){
@@ -436,6 +440,9 @@ export class BasinHydrology {
     this.dirty.add(id);return column;
   }
   naturalRiver(x,z){
+    return this.sourceRiverLookup?this.sourceRiverLookup(x,z):this.readNaturalRiver(x,z);
+  }
+  readNaturalRiver(x,z){
     const chunk=this.chunkAt(x,z);if(!chunk)return null;
     const width=this.world.chunkSize.width,index=(z-chunk.position.z)*width+x-chunk.position.x;
     const original=chunk.naturalWaterColumns?chunk.naturalWaterColumns[index]:chunk.waterColumns?.[index];
@@ -538,6 +545,8 @@ export class BasinHydrology {
       if(!loaded){
         // Recheck any visible boundary neighbor. A newly placed dam or
         // managed reservoir must disable the old inlet immediately.
+        // Detached spans without any known inlet need no terrain lookup.
+        if(!c.backgroundInlets?.length&&!Number.isFinite(c.springHead)&&!c.sourceRate)continue;
         if(c.backgroundInlets?.length)c.backgroundInlets=c.backgroundInlets.flatMap(([dx,dz,head])=>{
           if(this.ownsColumn(c.x+dx,c.z+dz))return [];
           if(!this.chunkAt(c.x+dx,c.z+dz))return [[dx,dz,head]];
@@ -566,7 +575,13 @@ export class BasinHydrology {
   }
   updateSources(){
     const supported=this.supported();
-    for(const column of this.columns.values())if(supported||this.chunkAt(column.x,column.z)===column.chunk)this.updateColumnSource(column);
+    // This pass only reads procedural water and current geometry. Reuse
+    // lookups within it, never across simulation steps or block edits.
+    this.sourceChunkLookup=memoizePass((cx,cz)=>this.world.getChunk(cx,cz));
+    this.sourceRiverLookup=memoizePass((x,z)=>this.readNaturalRiver(x,z));
+    try{
+      for(const column of this.columns.values())if(supported||this.chunkAt(column.x,column.z)===column.chunk)this.updateColumnSource(column);
+    }finally{this.sourceChunkLookup=null;this.sourceRiverLookup=null;}
   }
   assignVolume(column,bottom,volume,kind=null){
     let remaining=volume;
