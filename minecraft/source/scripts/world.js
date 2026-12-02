@@ -9,6 +9,7 @@ import { TERRAIN_HYBRID_V112, sourceGenerator, makeHybridContext } from './hybri
 import { TERRAIN_V11 } from './hydrology.js';
 import { ICE_THICKNESS } from './hydrologyV112.js';
 import { HydrologyEngine } from './hydrologyEngine.js';
+import {moistureTint} from './soilMoisture.js';
 import { blocks } from './blocks.js';
 
 export class World extends THREE.Group {
@@ -297,6 +298,12 @@ export class World extends THREE.Group {
         ? protectionNearby(upgraded?this.hybridLegacySet:this.hybridProtectedSet,x,z):null;
     const chunk = new WorldChunk(this.chunkSize, this.params, this.dataStore, this.type, this.landmarksEnabled, generator, nearby);
     chunk.waterTransitions=this.waterTransitions;
+    chunk.soilLookup=(wx,wz)=>{
+      const model=this.hydrology?.environment,k=wx+','+wz,r=model?.soil.get(k);
+      if(!r)return null;
+      const id=chunk.getBlockId(wx-chunk.position.x,r.y,wz-chunk.position.z);
+      return {y:r.y,tint:(model.snow.get(k)?.depth||0)>.004?1:moistureTint(id,r.moisture)};
+    };
     chunk.liquidBlockLookup=(wx,y,wz)=>this.getBlockId(wx,y,wz);
     chunk.cavityLiquidLookup=(wx,wz)=>{
       const model=this.hydrology?.environment;

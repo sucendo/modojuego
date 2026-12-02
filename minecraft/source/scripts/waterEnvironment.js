@@ -1,4 +1,5 @@
 import {evolveSoil} from './soilEvolution.js';
+import {moistureSupported,defaultMoisture,moistureTint,soilTransition} from './soilMoisture.js';
 // Local cavity water and snow. No renderer dependency; all rates use game
 // seconds. Solid geometry is authoritative, including player-built seals.
 import { evolveSnow } from './snowEvolution.js';
@@ -132,7 +133,7 @@ export class WaterEnvironment {
   constructor(world,onChange=()=>{}){this.world=world;this.onChange=onChange;this.clear();}
   clear(){
     this.snowPruneAfter=0;this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
-    this.elapsed=0;this.seconds=0;this.cursor=0;this.scanCenter='';this.scan=[];this.revision=(this.revision??0)+1;
+    this.soilPhysicalBudget=1;this.elapsed=0;this.seconds=0;this.cursor=0;this.scanCenter='';this.scan=[];this.revision=(this.revision??0)+1;
     this.epoch=-1;this.ledger={initial:0,inflow:0,drainage:0,displaced:0};
   }
   invalidate(x,z){this.columns.delete(key(x,z));this.revision++;}
@@ -217,6 +218,18 @@ export class WaterEnvironment {
       for(let dz=-20;dz<=20;dz++)for(let dx=-20;dx<=20;dx++)
         if(dx*dx+dz*dz<=400)this.scan.push([cx+dx,cz+dz]);
       this.scan.sort((a,b)=>(a[0]-cx)**2+(a[1]-cz)**2-((b[0]-cx)**2+(b[1]-cz)**2));
+      // Only prune on movement, and only when approaching the save cap.
+      if(this.soil.size>ENVIRONMENT_LIMIT-2048){
+        let inspected=0,removed=0;
+        for(const [k,r] of this.soil){
+          if(++inspected>2048||removed>=512)break;
+          if(Math.max(Math.abs(r.x-cx),Math.abs(r.z-cz))<=64)continue;
+          const width=this.world.chunkSize?.width??32,chunk=this.world.getChunk?.(Math.floor(r.x/width),Math.floor(r.z/width));
+          chunk?.setSoilTint?.(r.x-chunk.position.x,r.y,r.z-chunk.position.z,1);
+          this.soil.delete(k);removed++;
+        }
+        if(removed)this.onChange();
+      }
       for(const [k,c] of this.columns)if((Math.abs(c.x-cx)>32||Math.abs(c.z-cz)>32)&&!this.world.hydrology?.basins?.ownsColumn(c.x,c.z))this.columns.delete(k);
     }
     this.elapsed=Math.min(.5,this.elapsed+Math.max(0,dt));
@@ -224,6 +237,7 @@ export class WaterEnvironment {
     this.elapsed-=CAVITY_STEP;
     const trace=this.diagnostics?.begin();
     // Fixed work budget: no flood fill of the entire world on a frame.
+    this.soilPhysicalBudget=1;
     for(let i=0;i<48&&this.scan.length;i++){
       const [x,z]=this.scan[this.cursor++%this.scan.length];
       const c=this.readColumn(x,z);
@@ -376,19 +390,33 @@ export class WaterEnvironment {
     if(!record||next.depth!==record.depth||next.ice!==(record.ice||0)||next.cold!==(record.cold||0))this.onChange();
   }
   updateSoil(c,weather,dt,melt=0){
-    const {x,z}=c,y=c.top,k=key(x,z),w=this.world,id=w.getBlockId(x,y,z),old=this.soil.get(k);
-    if(![1,2,14].includes(id)||w.getBlockId(x,y+1,z)!==0){if(old){this.soil.delete(k);this.onChange();}return;}
+    const {x,z,chunk}=c,y=c.top,k=key(x,z),w=this.world,id=w.getBlockId(x,y,z),old=this.soil.get(k);
+    const tint=(level,value)=>chunk?.setSoilTint?.(x-chunk.position.x,level,z-chunk.position.z,value);
+    if(old&&old.y!==y)tint(old.y,1);
+    if(!moistureSupported(id)||w.getBlockId(x,y+1,z)!==0){
+      if(old){tint(old.y,1);this.soil.delete(k);this.onChange();}return;
+    }
     if(!old&&this.soil.size>=ENVIRONMENT_LIMIT)return;
-    const source=old?.y===y?old:{moisture:id===2?.15:.4,growth:0,dry:0};
+    const source=old?.y===y&&(old.id===undefined||old.id===id)?old:{moisture:defaultMoisture(id),growth:0,dry:0};
     const covered=(this.snow.get(k)?.depth||0)>.004,water=surfaceWater(w,x,z),wet=!!water&&water.top>y+.51;
     let neighbor=false;
     if(id===2)for(const [dx,dz] of SIDES)for(const dy of [-1,0,1])if([1,14].includes(w.getBlockId(x+dx,y+dy,z+dz)))neighbor=true;
-    const next=evolveSoil({...source,moisture:Math.min(1,source.moisture+melt)},weather,dt,{type:w.type,height:y,covered,wet,neighbor});
-    if(id===2&&next.growth>=1){if(w.replaceBlock?.(x,y,z,w.type==='jungle'?14:1,false))next.growth=0;}
-    else if(id!==2&&next.dry>=180){if(w.replaceBlock?.(x,y,z,2,false)){next.growth=0;next.dry=0;}}
-    if(id!==2)next.growth=0;
-    this.soil.set(k,{x,z,y,...next});
-    if(!old||next.moisture!==old.moisture||next.growth!==old.growth||next.dry!==old.dry)this.onChange();
+    const next=evolveSoil({...source,moisture:Math.min(1,source.moisture+melt)},weather,dt,{type:w.type,height:y,covered,wet,neighbor,id});
+    let finalId=id;
+    const target=soilTransition(id,next,{covered,wet,rain:weather.rain||0,jungle:w.type==='jungle'});
+    // Mud and dirt differ in permeability: use real physical invalidation,
+    // but admit at most one such conversion per existing .25 s scan.
+    const physical=id===54||target===54;
+    if(target!==id&&(!physical||this.soilPhysicalBudget>0)&&w.replaceBlock?.(x,y,z,target,physical)){
+      if(physical)this.soilPhysicalBudget--;
+      finalId=target;next.growth=0;next.dry=0;
+    }
+    if(finalId!==2)next.growth=0;
+    this.soil.set(k,{x,z,y,id:finalId,...next});
+    // The chunk helper compares the actual instance value before uploading.
+    // Also reapply on rebuilt/reloaded meshes and freshly revealed surfaces.
+    tint(y,covered?1:moistureTint(finalId,next.moisture));
+    if(!old||old.y!==y||old.id!==finalId||next.moisture!==old.moisture||next.growth!==old.growth||next.dry!==old.dry)this.onChange();
   }
   clearSurface(x,y,z,tool='broom'){
     const k=key(x,z),record=this.snow.get(k);

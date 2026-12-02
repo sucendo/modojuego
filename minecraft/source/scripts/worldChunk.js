@@ -6,6 +6,8 @@ import { RNG } from './rng.js';
 import { VoxelData } from './voxelData.js';
 import { blocks, resources } from './blocks.js';
 import {naturalBlockQuarterTurn} from './naturalMaterialVisuals.js';
+import {moistureSupported} from './soilMoisture.js';
+import {setInstanceTint,copyInstanceTint,growInstanceTint} from './soilInstanceTint.js';
 import { makeFadeMaterial, disposeFadeMaterial, clampFade } from './chunkFade.js';
 import { biomeForType, terrainHeight } from './worldTypes.js';
 import { advancedSurfaceHeight, isCave, geologyColumn, advancedUndergroundBlock, TERRAIN_V10, LEGACY_HEIGHT } from './terrainV10.js';
@@ -22,6 +24,7 @@ import {exposedLiquidIntervals, exposedLiquidTop} from './liquidShell.js';
 import {initializeLavaColumns,lavaOcclusionId} from './lavaContact.js';
 
 const geometry = new THREE.BoxGeometry();
+const soilColorAttribute=data=>new THREE.InstancedBufferAttribute(data,3).setUsage(THREE.DynamicDrawUsage);
 const BLOCK_TYPES = [...new Map(Object.values(blocks).map(b => [b.id, b])).values()];
 const BLOCK_BY_ID = new Map(BLOCK_TYPES.map(b => [b.id,b]));
 // Los bloques semitransparentes no ocultan por completo a sus vecinos.
@@ -891,6 +894,21 @@ export class WorldChunk extends THREE.Group {
       if(positions.length)mesh.instanceMatrix.needsUpdate=true;
       this.add(mesh);
     }
+    // One lookup per column, not per voxel, and only on mesh generation.
+    if(this.soilLookup)for(let x=0;x<this.size.width;x++)for(let z=0;z<this.size.width;z++){
+      const r=this.soilLookup(this.position.x+x,this.position.z+z);
+      if(r&&this.getBlockId(x,r.y+1,z)===0)this.setSoilTint(x,r.y,z,r.tint);
+    }
+  }
+
+  setSoilTint(x,y,z,tint){
+    const id=this.getBlockId(x,y,z);
+    if(!moistureSupported(id))return false;
+    const index=this.getBlock(x,y,z)?.instanceId;
+    if(!Number.isInteger(index)||index<0)return false;
+    const mesh=this.children.find(m=>m.isInstancedMesh&&Number(m.name)===id);
+    if(!mesh||index>=mesh.count)return false;
+    return setInstanceTint(mesh,index,tint,soilColorAttribute);
   }
 
   /** Natural ice is in the same voxel as its actual geometry and hitbox.
@@ -913,7 +931,7 @@ export class WorldChunk extends THREE.Group {
       matrix.makeScale(1,ICE_THICKNESS,1);
       matrix.setPosition(x,surface-ICE_THICKNESS/2+.003,z);
     }else{
-      const turn=naturalBlockQuarterTurn(id,this.position.x+x,y,this.position.z+z);
+      const turn=id>=54&&id<=62?naturalBlockQuarterTurn(id,this.position.x+x,y,this.position.z+z):0;
       if(turn)matrix.makeRotationY(turn*Math.PI/2);else matrix.identity();
       matrix.setPosition(x,y,z);
     }
@@ -938,6 +956,7 @@ export class WorldChunk extends THREE.Group {
     const matrix=new THREE.Matrix4();
     for(let i=0;i<mesh.count;i++){mesh.getMatrixAt(i,matrix);grown.setMatrixAt(i,matrix);}
     grown.instanceMatrix.needsUpdate=true;
+    if(mesh.instanceColor)growInstanceTint(mesh,grown,soilColorAttribute);
     this.remove(mesh);this.add(grown);
     mesh.dispose?.();
     return grown;
@@ -1033,6 +1052,7 @@ export class WorldChunk extends THREE.Group {
 
     // Swapping the transformation matrices
     mesh.setMatrixAt(instanceId, lastMatrix);
+    if(mesh.instanceColor)copyInstanceTint(mesh,instanceId,mesh.count-1,soilColorAttribute);
 
     // This effectively removes the last instance from the scene
     mesh.count--;
@@ -1076,6 +1096,12 @@ export class WorldChunk extends THREE.Group {
       const matrix = new THREE.Matrix4();
       this.setBlockMatrix(matrix,x,y,z,block.id);
       mesh.setMatrixAt(instanceId, matrix);
+      // Reset a recycled slot and restore tint only for its actual surface.
+      if(mesh.instanceColor||this.soilLookup){
+        const r=this.soilLookup?.(this.position.x+x,this.position.z+z);
+        const value=r?.y===y&&this.getBlockId(x,y+1,z)===0?r.tint:1;
+        if(mesh.instanceColor||value!==1&&moistureSupported(block.id))setInstanceTint(mesh,instanceId,value,soilColorAttribute);
+      }
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
