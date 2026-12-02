@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {SHAPES} from './constructionShapes.js';
+import {hasNaturalFaceAtlas,naturalFaceUV} from './naturalMaterialVisuals.js';
 import {constructionGeometry} from './constructionGeometry.js';
 import { furnitureGeometry, furnitureMaterial, torchMaterial } from './furniture.js';
 
@@ -205,8 +206,20 @@ for(const [name,id,texture] of [['goldOre',29,'gold_ore_v2.svg'],['emeraldOre',3
  blocks[name]=block;
 }
 for(const [name,id,texture] of [["mud",54,"mud.svg"],["clay",55,"clay.svg"],["gravel",56,"gravel.svg"],["granite",57,"granite.svg"],["limestone",58,"limestone.svg"],["sandstone",59,"sandstone.svg"],["obsidian",60,"obsidian.svg"],["magmaRock",61,"magma_rock.svg"],["copperOre",62,"copper_ore.svg"]]){
- const material=new THREE.MeshLambertMaterial({map:loadTexture('textures/'+texture),...(id===61?{emissive:0x932500,emissiveIntensity:.23}:{})});
- blocks[name]={id,name,material};
+ const faced=hasNaturalFaceAtlas(id);
+ const material=new THREE.MeshLambertMaterial({map:loadTexture('textures/'+(faced?texture.replace('.svg','_faces.svg'):texture))});
+ const block={id,name,material};
+ if(faced||id===57||id===60||id===61||id===62){
+  const geometry=new THREE.BoxGeometry(1,1,1),uv=geometry.getAttribute('uv');
+  for(let face=0;face<6;face++)for(let vertex=face*4;vertex<face*4+4;vertex++){
+   let u=uv.getX(vertex),v=uv.getY(vertex);
+   if(faced)[u,v]=naturalFaceUV(face,u,v);
+   else for(let q=0;q<[0,1,2,3,1,2][face];q++)[u,v]=[v,1-u];
+   uv.setXY(vertex,u,v);
+  }
+  block.geometry=geometry;
+ }
+ blocks[name]=block;
 }
 for(const [id,shape] of SHAPES){
  const material=shape.material==='wood'?blocks.planks.material:shape.material==='tile'?blocks.roofTiles.material:blocks.stoneBricks.material;

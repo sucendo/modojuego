@@ -5,6 +5,7 @@ import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { RNG } from './rng.js';
 import { VoxelData } from './voxelData.js';
 import { blocks, resources } from './blocks.js';
+import {naturalBlockQuarterTurn} from './naturalMaterialVisuals.js';
 import { makeFadeMaterial, disposeFadeMaterial, clampFade } from './chunkFade.js';
 import { biomeForType, terrainHeight } from './worldTypes.js';
 import { advancedSurfaceHeight, isCave, geologyColumn, advancedUndergroundBlock, TERRAIN_V10, LEGACY_HEIGHT } from './terrainV10.js';
@@ -912,7 +913,8 @@ export class WorldChunk extends THREE.Group {
       matrix.makeScale(1,ICE_THICKNESS,1);
       matrix.setPosition(x,surface-ICE_THICKNESS/2+.003,z);
     }else{
-      matrix.identity();
+      const turn=naturalBlockQuarterTurn(id,this.position.x+x,y,this.position.z+z);
+      if(turn)matrix.makeRotationY(turn*Math.PI/2);else matrix.identity();
       matrix.setPosition(x,y,z);
     }
   }

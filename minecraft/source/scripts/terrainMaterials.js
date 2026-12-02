@@ -20,7 +20,7 @@ export const NATURAL_MATERIALS=Object.freeze({
  58:Object.freeze({"name":"limestone","soil":"rock","seepage":0.004,"permeability":0.0002,"fertility":0.12,"retention":0.15,"hardness":0.55,"harvest":1,"heat":0}),
  59:Object.freeze({"name":"sandstone","soil":"sand","seepage":0.015,"permeability":0.0006,"fertility":0.08,"retention":0.2,"hardness":0.45,"harvest":1,"heat":0}),
  60:Object.freeze({"name":"obsidian","soil":"impermeable","seepage":0,"permeability":0,"fertility":0,"retention":0,"hardness":1,"harvest":3,"heat":0}),
- 61:Object.freeze({"name":"magmaRock","soil":"rock","seepage":0,"permeability":0,"fertility":0,"retention":0.03,"hardness":0.8,"harvest":2,"heat":0.8}),
+ 61:Object.freeze({"name":"magmaRock","soil":"rock","seepage":0,"permeability":0,"fertility":0,"retention":0.03,"hardness":0.8,"harvest":2,"heat":0}),
  62:Object.freeze({"name":"copperOre","soil":"rock","seepage":0,"permeability":0,"fertility":0,"retention":0.05,"hardness":0.7,"harvest":2,"heat":0})
 });
 export const NEW_NATURAL_IDS=Object.freeze([54,55,56,57,58,59,60,61,62]);
