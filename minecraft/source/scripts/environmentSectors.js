@@ -3,6 +3,8 @@ import {surfaceWater} from './waterEnvironment.js';
 import {waterFlowVector} from './waterFlow.js';
 import {caveFallShape} from './caveFalls.js';
 import {liquidOccluder} from './liquidShell.js';
+import {lavaOcclusionId} from './lavaContact.js';
+const liquidBlock=(w,x,y,z)=>w.type==='lava'?lavaOcclusionId(w.getBlockId(x,y,z)):w.getBlockId(x,y,z);
 import {frozenTerrainSurface} from './snowEvolution.js';
 import {fallBow,isCeilingDrip} from './waterImpact.js';
 export const ENV_VISUAL_SECTOR=16;
@@ -16,7 +18,7 @@ export function dirtyNeighbours(set,x,z){
 const add=(m,k,v)=>{let a=m.get(k);if(!a)m.set(k,a=[]);a.push(v);};
 const loadedChunk=(w,x,z)=>{const s=w.chunkSize?.width??32,c=w.getChunk(Math.floor(x/s),Math.floor(z/s));return c?.loaded?c:null;};
 const close=(a,b)=>Math.abs(a-b)<Math.min(VISUAL_LEVEL_EPS,Math.max(.00005,Math.abs(a)*.1));
-const fallOpening=(w,c,f)=>{if(f.vertical)return true;const y=Math.floor(Math.max(c.bottom,f.bottom)+.51);return !liquidOccluder(w.getBlockId(c.x,y,c.z))&&!liquidOccluder(w.getBlockId(f.x,y,f.z));};
+const fallOpening=(w,c,f)=>{if(f.vertical)return true;const y=Math.floor(Math.max(c.bottom,f.bottom)+.51);return !liquidOccluder(liquidBlock(w,c.x,y,c.z))&&!liquidOccluder(liquidBlock(w,f.x,y,f.z));};
 // A mixed waterfall landing in open air uses the already published surface
 // height, not a second copy of the outdoor water in the cavity map.
 const receiverVolume=(w,m,c)=>{if(!c.outdoor)return m.water.get(key(c.x,c.z)+','+c.bottom)||0;const s=surfaceWater(w,c.x,c.z);return s&&Math.abs(s.bottom-c.bottom)<.001?s.top-s.bottom:Math.max(0,c.volume||0);};
@@ -36,7 +38,7 @@ export class EnvironmentSectors{
     for(const fall of (c.visualIncomingFalls===undefined?c.incomingFalls:c.visualIncomingFalls)??[]){
      if(!loadedChunk(this.world,fall.x,fall.z)||!fallOpening(this.world,c,fall))continue;
      const fid=id+':'+fall.x+','+fall.z+','+fall.bottom+','+Number(fall.vertical);
-     const shape=caveFallShape(c,fall,raw,y=>this.world.getBlockId(x,y,z));if(!shape)continue;
+     const shape=caveFallShape(c,fall,raw,y=>liquidBlock(this.world,x,y,z));if(!shape)continue;
      const prev=this.falls.get(fid);
      const stable=prev&&prev.chunk===chunk&&!prev.drying&&Math.abs(prev.shape.low-shape.low)<.004&&Math.abs(prev.shape.high-shape.high)<.004&&Math.abs(prev.shape.half-shape.half)<.008&&!!prev.shape.foam===!!shape.foam&&isCeilingDrip(prev.fall)===isCeilingDrip(fall)&&Math.abs(fallBow(prev.fall.rate,prev.shape.high-prev.shape.low)-fallBow(fall.rate,shape.high-shape.low))<.015;
      const entry={fallOnly:true,id:fid,x,z,chunk,shape:stable?prev.shape:shape,fall:{...fall},target:{x,z,bottom:c.bottom,roof:c.roof,outdoor:!!c.outdoor},drying:false};
@@ -79,7 +81,7 @@ export class EnvironmentSectors{
    const replacedByExterior=!!target?.outdoor&&sourceColumn?.outdoorFallReceiver?.bottom===old.fall.bottom;
    const until=old.until??now+.45;
    if(chunk===old.chunk&&target&&!replacedByExterior&&loadedChunk(this.world,old.fall.x,old.fall.z)&&fallOpening(this.world,target,old.fall)&&now<until){
-    const shape=caveFallShape(target,old.fall,receiverVolume(this.world,model,target),y=>this.world.getBlockId(old.x,y,old.z));
+    const shape=caveFallShape(target,old.fall,receiverVolume(this.world,model,target),y=>liquidBlock(this.world,old.x,y,old.z));
     if(shape){const entry={...old,shape,drying:true,until};falls.set(id,entry);add(groups,sectorKey(old.x,old.z),entry);this.nextExpiry=Math.min(this.nextExpiry,until+.001);if(!old.drying)dirtyNeighbours(dirty,old.x,old.z);continue;}
    }
    dirtyNeighbours(dirty,old.x,old.z);
@@ -92,9 +94,9 @@ export class EnvironmentSectors{
    for(const v of columns.get(k)??[]){
     if(!v.wet||v.volume<=(v.finite?.001:.025))continue;
     const c=v.c,top=Math.min(c.roof,c.bottom+v.volume);
-    values.push({bottom:c.bottom,top,kind:'river',flow:waterFlowVector({...c,volume:v.volume}),open:top<c.roof-.001});
+    values.push({bottom:c.bottom,top,kind:c.kind==='lava'?'lava':'river',flow:waterFlowVector({...c,volume:v.volume}),open:top<c.roof-.001});
    }
-   const surface=surfaceAt(x,z);if(surface)values.push({...surface,kind:'river',flow:waterFlowVector(surface.column)});
+   const surface=surfaceAt(x,z);if(surface)values.push({...surface,kind:surface.kind==='lava'?'lava':'river',flow:waterFlowVector(surface.column)});
    volumeCache.set(k,values);return values;
   };
   return {groups,dirty,surfaceAt,volumesAt};

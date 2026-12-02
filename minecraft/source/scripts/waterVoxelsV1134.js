@@ -67,7 +67,7 @@ export function exposedVoxelSide(here, next, bankBed, cascade=false) {
 export function isDownstreamWaterfallEdge(cell,neighbor,dx,dz){
   if(cell?.finite&&neighbor&&cell.fallEdges)return (cell.fallEdges[dx>0?0:dx<0?1:dz>0?2:3]||0)>1e-7;
   if(!cell||!neighbor||(cell.dynamic&&!cell.fallRate)||(cell.kind!=='river'&&!cell.finite)||
-    !['river','lake','oasis'].includes(neighbor.kind))return false;
+    !['river','lake','oasis','lava'].includes(neighbor.kind))return false;
   const fx=Number(cell.flowX)||0,fz=Number(cell.flowZ)||0;
   if(!Number.isFinite(fx)||!Number.isFinite(fz))return false;
   // Declared natural waterfall reaches can descend on both grid axes.

@@ -29,7 +29,10 @@ export function initializeLavaColumns(chunk,legacyPlane){
   const bed=chunk.hydrologyGround[i],original=chunk.waterColumns[i];
   const natural=original?.kind==='lava'?voxelWaterColumn(original,bed):null;
   const legacyTop=legacyPlane?chunk.params.terrain.waterOffset+.4:-Infinity;
-  chunk.waterColumns[i]=staticLavaColumn(natural?.bottom??bed,Math.max(natural?.top??-Infinity,legacyTop));
+  const lava=staticLavaColumn(natural?.bottom??bed,Math.max(natural?.top??-Infinity,legacyTop));
+  if(lava&&original?.source)lava.source=true;
+  if(lava&&original){lava.flowX=original.flowX||0;lava.flowZ=original.flowZ||0;}
+  chunk.waterColumns[i]=lava;
  }
 }
 // Test the same voxel-column volume as the renderer, clipped by actual
@@ -47,14 +50,20 @@ export function playerTouchesLava(world,player){
   const chunk=world.getChunk?.(Math.floor(wx/width),Math.floor(wz/width));
   if(!chunk?.loaded)continue;
   const lx=wx-chunk.position.x,lz=wz-chunk.position.z,index=lz*width+lx;
-  const cell=chunk.waterColumns?.[index];
-  if(cell?.kind!=='lava')continue;
-  const volume=voxelWaterColumn(cell,chunk.hydrologyGround?.[index]);
-  if(!volume)continue;
-  const low=Math.max(feet,volume.bottom),high=Math.min(y,volume.top);
-  if(high-low<=epsilon)continue;
-  const spans=exposedLiquidIntervals(low,high,[],level=>lavaOcclusionId(world.getBlockId(wx,level,wz)));
-  if(spans.some(span=>span.top-span.bottom>epsilon))return true;
+  const cell=chunk.waterColumns?.[index],volumes=[];
+  if(cell?.kind==='lava'){const v=voxelWaterColumn(cell,chunk.hydrologyGround?.[index]);if(v)volumes.push(v);}
+  const model=world.hydrology?.environment,column=model?.columns.get(wx+','+wz);
+  if(column?.chunk===chunk)for(const c of column.cavities??[]){
+    if(c.kind!=='lava')continue;
+    const v=model.water.get(wx+','+wz+','+c.bottom)||0;
+    if(v>.001)volumes.push({bottom:c.bottom,top:Math.min(c.roof,c.bottom+v)});
+  }
+  for(const volume of volumes){
+   const low=Math.max(feet,volume.bottom),high=Math.min(y,volume.top);
+   if(high-low<=epsilon)continue;
+   const spans=exposedLiquidIntervals(low,high,[],level=>lavaOcclusionId(world.getBlockId(wx,level,wz)));
+   if(spans.some(span=>span.top-span.bottom>epsilon))return true;
+  }
  }
  return false;
 }

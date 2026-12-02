@@ -61,9 +61,9 @@ test('cross-chunk and negative coordinates use the actual adjacent lava volume',
  assert.equal(playerTouchesLava(f.world,f.player(-.2,5,0)),true);
  left.loaded=false;assert.equal(playerTouchesLava(f.world,f.player(-.2,5,0)),false);
 });
-test('lava edits refresh affected meshes without starting the water solver',()=>{
+test('lava edits activate finite lava using the shared solver',()=>{
  const f=fixture();f.world.hydrology=new HydrologyEngine(f.world);const e=f.world.hydrology;
  f.chunk.waterColumns[5]=staticLavaColumn(2.5,5.5);
  e.onBlockEdit(1,5,1);assert.ok(e.basins.meshQueue.has(f.chunk));
- e.update(.1,{x:1,z:1});assert.equal(f.chunk.refreshed,1);assert.equal(e.basins.nodes.size,0);
+ e.update(.1,{x:1,z:1});assert.ok(f.chunk.refreshed>=1);assert.ok(e.basins.nodes.size>0);assert.ok(Math.abs(e.basins.balanceError())<1e-8);
 });

@@ -8,6 +8,7 @@ import { applyWaterMotion } from './waterVisuals.js';
 import {EnvironmentSectors,dirtyNeighbours} from './environmentSectors.js';
 import {VisualWorkQueue,connectedDirty} from './visualWorkQueue.js';
 import {curveCurtain,isCeilingDrip} from './waterImpact.js';
+import {lavaOcclusionId} from './lavaContact.js';
 
 export function immersionTarget(depth) {
   const d=Math.max(0,depth);
@@ -30,6 +31,7 @@ export class UnderwaterVision {
     this.saved=null;
   }
   update(camera){
+    if(this.world.type==='lava')return;
     const water=waterAtPoint(this.world,camera.position);
     if(!water||!this.scene.fog)return;
     const fog=this.scene.fog;
@@ -59,6 +61,8 @@ export class EnvironmentVisuals {
       transparent:true,opacity:.48,depthWrite:false,side:THREE.DoubleSide}),'river',true,true,true);
     this.waterMaterial.forceSinglePass=true;
     this.waterMaterial.polygonOffset=true;this.waterMaterial.polygonOffsetFactor=-1;this.waterMaterial.polygonOffsetUnits=-1;
+    this.lavaMaterial=applyWaterMotion(new THREE.MeshLambertMaterial({color:0xf25b18,emissive:0x9c2200,emissiveIntensity:.55,transparent:true,opacity:.94,depthWrite:false,side:THREE.DoubleSide}),'lava',true,true,false);
+    this.lavaMaterial.forceSinglePass=true;
     this.snowMaterial=new THREE.MeshLambertMaterial({color:0xf2f5fa,side:THREE.DoubleSide});
     this.iceMaterial=new THREE.MeshLambertMaterial({color:0xa6cddd,side:THREE.DoubleSide});
     this.snowMeshes=[];this.snowRevision=-1;this.snowChunkRevision=-1;
@@ -103,7 +107,8 @@ export class EnvironmentVisuals {
     const task=this.prepareWaterSector(owner,entries,plan,now,old);let r;do{r=task.next();}while(!r.done);this.publishWaterSector(owner,r.value,now);
   }
   *prepareWaterSector(owner,entries,plan,now,old){
-    const water=[],tops=[],motion=[];
+    const water=[],tops=[],motion=[],lava=this.world.type==='lava';
+    const blockAt=(x,y,z)=>lava?lavaOcclusionId(this.world.getBlockId(x,y,z)):this.world.getBlockId(x,y,z);
     const timeline=this.transitions;
     const previous=old?.presented??new Map(),nextPresented=new Map();
     const pushWater=(a,b,c,d,meta)=>{
@@ -113,7 +118,7 @@ export class EnvironmentVisuals {
     const {volumesAt,surfaceAt}=plan;
     const cornersFor=c=>[[-1,-1],[1,-1],[1,1],[-1,1]].map(([sx,sz])=>
       continuousCorner(c.x,c.z,sx,sz,(x,z)=>{
-        if(x===c.x&&z===c.z)return {...c,kind:'river',flow:waterFlowVector(c),open:c.top<c.roof-.001};
+        if(x===c.x&&z===c.z)return {...c,kind:lava?'lava':'river',flow:waterFlowVector(c),open:c.top<c.roof-.001};
         let best=null,delta=Infinity;
         for(const v of volumesAt(x,z)){
           if(Math.min(v.top,c.top)<=Math.max(v.bottom,c.bottom)+.001)continue;
@@ -121,22 +126,22 @@ export class EnvironmentVisuals {
         }
         return best;
       }));
-    const metadata=(c,corner,y,normal=true)=>({key:'cave:'+corner.key,from:previous.has(c.id)?y:c.bottom,
-      fixed:!Number.isFinite(corner.top)||Math.abs(y-corner.top)>1e-6,
-      alphaKey:'cave-cell:'+c.id,alpha:c.drying?0:1,fromAlpha:previous.has(c.id)?1:0,
+    const metadata=(c,corner,y,normal=true)=>({key:'cave:'+corner.key,from:lava||previous.has(c.id)?y:c.bottom,
+      fixed:lava||!Number.isFinite(corner.top)||Math.abs(y-corner.top)>1e-6,
+      alphaKey:'cave-cell:'+c.id,alpha:c.drying?0:1,fromAlpha:lava||previous.has(c.id)?1:0,
       flow:corner.flow||waterFlowVector(c),flowSamples:corner.flowSamples||[[c.x,c.z,c.bottom]],normal:normal?corner.normal:null});
     let workCount=0;
     for(const entry of entries){
         if(workCount++%16===15)yield;
         if(entry.fallOnly){
           const {id,shape,drying}=entry,seen=previous.has(id);nextPresented.set(id,{fall:true});
-          const meta=(strength,alpha=1)=>({key:'fall-height:'+id,fixed:true,alphaKey:'fall-alpha:'+id+':'+alpha,alpha:drying?0:alpha,fromAlpha:seen?alpha:0,flow:[0,0],fall:strength});
+          const meta=(strength,alpha=1)=>({key:'fall-height:'+id,fixed:true,alphaKey:'fall-alpha:'+id+':'+alpha,alpha:drying?0:alpha,fromAlpha:lava||seen?alpha:0,flow:[0,0],fall:strength});
           // Ceiling seepage becomes sparse animated drops instead of a
           // permanent thread. Strong vertical flows retain both curtains.
-          if(!isCeilingDrip(entry.fall)){
+          if(lava||!isCeilingDrip(entry.fall)){
             const dx=entry.fall.vertical?0:entry.x-entry.fall.x,dz=entry.fall.vertical?0:entry.z-entry.fall.z;
             for(const q of shape.curtains){
-              for(const strip of curveCurtain(q,dx,dz,entry.fall.rate))pushWater(...strip,strip.map((_,i)=>meta(i>=2?1.35:1)));
+              for(const strip of (lava?[q]:curveCurtain(q,dx,dz,entry.fall.rate)))pushWater(...strip,strip.map((_,i)=>meta(i>=2?1.35:1)));
             }
           }
           // Use the receiving curtain's foot as a soft highlight instead of a
@@ -151,13 +156,13 @@ export class EnvironmentVisuals {
         let cs=null;const corners=()=>cs??(cs=cornersFor(draw));
         const surface=surfaceAt(x,z);
         if(surface&&surface.bottom<=c.bottom+.001&&surface.top>=top-.001)continue;
-        if(top<c.roof-.001&&exposedLiquidTop(top,y=>this.world.getBlockId(x,y,z)))
-          tops.push({x,z,top,kind:'river',corners:corners(),cell:draw});
+        if(top<c.roof-.001&&exposedLiquidTop(top,y=>blockAt(x,y,z)))
+          tops.push({x,z,top,kind:lava?'lava':'river',corners:corners(),cell:draw});
         for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
           const covered=volumesAt(x+dx,z+dz);
-          if(covered.some(n=>connectedWater({...draw,kind:'river'},n)))continue;
+          if(covered.some(n=>connectedWater({...draw,kind:lava?'lava':'river'},n)))continue;
           for(const span of exposedLiquidIntervals(c.bottom,top,covered,
-            y=>this.world.getBlockId(x+dx,y,z+dz))){
+            y=>blockAt(x+dx,y,z+dz))){
             const low=span.bottom,high=span.top;
             const cs=corners();
             const edge=dx>0?[cs[1],cs[2]]:dx<0?[cs[0],cs[3]]:dz>0?[cs[3],cs[2]]:[cs[0],cs[1]];
@@ -201,7 +206,7 @@ export class EnvironmentVisuals {
   publishWaterSector(owner,data,now){
     if(!data){const old=this.waterSectors.get(owner);if(old)this.disposeMeshes(old.meshes);this.transitions.release(owner);this.waterSectors.delete(owner);return;}
     const {water,motion,nextPresented,old}=data,meshes=[],timeline=this.transitions;timeline.begin(owner);
-    for(const [positions,material,layer] of [[water,this.waterMaterial,1]]){
+    for(const [positions,material,layer] of [[water,this.world.type==='lava'?this.lavaMaterial:this.waterMaterial,1]]){
       if(!positions.length)continue;
       const mesh=this.reusableMesh(old?.meshes,positions,material,layer),geometry=mesh.geometry;
       if(layer===1){
@@ -273,7 +278,7 @@ export class EnvironmentVisuals {
     const model=this.world.hydrology?.environment;
     if(!model)return;
     this.resetIfNeeded(model);
-    this.group.visible=this.world.type!=='lava';
+    this.group.visible=true;
     if(position&&this.queueChunkRevision!==this.world.snowChunkRevision){this.cancelWork();this.queueChunkRevision=this.world.snowChunkRevision;}
     this.elapsed+=dt;this.waterElapsed+=dt;
     if(this.elapsed<.15){if(position&&this.work.pending)this.work.pump(4,()=>performance.now(),(k,fn)=>this.measure(k,fn));return;}
@@ -299,7 +304,7 @@ export class EnvironmentVisuals {
       };
       for(const mesh of this.meshes)if(mesh.material===this.waterMaterial)refreshWaterFlowAttribute(mesh.geometry,sample);
     }
-    if(!this.work.has('snow')&&(this.snowRevision!==model.snowRevision||this.snowChunkRevision!==this.world.snowChunkRevision||this.sectors.dirtySnow.size)){
+    if(this.world.type!=='lava'&&!this.work.has('snow')&&(this.snowRevision!==model.snowRevision||this.snowChunkRevision!==this.world.snowChunkRevision||this.sectors.dirtySnow.size)){
       this.snowRevision=model.snowRevision;this.snowChunkRevision=this.world.snowChunkRevision;this.measure('snow',()=>position?this.enqueueSnow(model,position):this.rebuildSnow(model));
     }
     if(position&&this.work.pending)this.work.pump(4,()=>performance.now(),(k,fn)=>this.measure(k,fn));
