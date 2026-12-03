@@ -59,10 +59,10 @@ export function magmaIntrusion(site,x,z,y,surface){
  const chimney=d<2.8+1.6*Math.sin(y*.19)&&y>=12;
  return chamber||chimney;
 }
-export function regionalLavaGeometry(cells,width,blockAt,waterAt){
+export function regionalLavaGeometry(cells,width,blockAt,waterAt,neighbors=cells){
  const positions=[];
  const quad=(a,b,c,d)=>positions.push(...a,...b,...c,...a,...c,...d);
- const spans=(x,z)=>{const c=x>=0&&z>=0&&x<width&&z<width?cells.get(z*width+x):null;return regionalLavaSpans(c,waterAt(x,z),y=>blockAt(x,y,z));};
+ const spans=(x,z)=>{const c=x>=0&&z>=0&&x<width&&z<width?neighbors.get(z*width+x):null;return regionalLavaSpans(c,waterAt(x,z),y=>blockAt(x,y,z));};
  for(const [index,cell] of cells){
   const x=index%width,z=Math.floor(index/width),at=y=>lavaOcclusionId(blockAt(x,y,z));
   const verticalTop=Math.max(cell.fallTop??-Infinity,cell.riseTop??-Infinity);

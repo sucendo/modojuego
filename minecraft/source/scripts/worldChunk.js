@@ -505,7 +505,7 @@ export class WorldChunk extends THREE.Group {
     for(const band of [-1,0,1,2,3]){
     const crust=band===-1;
     const selected=new Map([...cells].filter(([,c])=>c.crust?crust:!crust&&(c.thermalBand??3)===band));if(!selected.size)continue;
-    const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null);
+    const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null,cells);
     if(!positions.length)continue;
     const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
     const material=new THREE.MeshLambertMaterial({color:crust?0x494447:[0x683729,0xa13d17,0xe95112,0xff8a21][band],emissive:crust?0x000000:0xc43500,emissiveIntensity:crust?0:[.08,.23,.5,.85][band],transparent:true,opacity:this.fade,side:THREE.DoubleSide});material.forceSinglePass=true;

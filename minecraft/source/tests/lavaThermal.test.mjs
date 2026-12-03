@@ -24,3 +24,15 @@ test('legacy rows remain compatible, invalid thermal and skin rows rejected',()=
  assert.throws(()=>validateLavaMemory({regionalLavaSkins:[[10,10,12.4,.4]]}));
  assert.ok(skinThickness(12.51,2)<.05);
 });
+
+test('anchored roof stays fixed while molten material leaves beneath it',()=>{
+ const r=fixture();r.add(10,10,10.5,2.4,5,950);r.ledger.initial=2.4;
+ const c=r.cells.get('10,10,10.5');assert.ok(r.formSkin(c,r.column(10,10,true,10.5)));
+ const skin=r.skins.get('10,10'),before=skin.bottom;
+ const accepted=r.add(9,10,10.5,c.volume,5,c.temperature);c.volume-=accepted;r.cells.delete('10,10,10.5');
+ assert.equal(r.skins.get('10,10').bottom,before);assert.ok(r.crustAt(10,13,10));
+ assert.ok(Math.abs(r.balanceError())<1e-8);
+});
+test('heat reaches an adjacent exposed surface, not one behind a solid block',()=>{
+ const r=fixture();r.add(10,10,10.5,2);assert.ok(r.surfaceHeatAt(9,10,10)>0);assert.equal(r.surfaceHeatAt(11,10,10),0);
+});

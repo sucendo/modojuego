@@ -33,12 +33,12 @@ export class RegionalLavaRuntime{
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
  enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
- snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool,...(Number.isFinite(c.temperature)?[c.fallTop??c.bottom,c.temperature]:Number.isFinite(c.fallTop)?[c.fallTop]:[])]);}
+ snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool,...(Number.isFinite(c.temperature)?[Math.max(c.bottom,c.fallTop??c.bottom),c.temperature]:Number.isFinite(c.fallTop)?[c.fallTop]:[])]);}
  restore(rows){for(const [x,z,bottom,volume,cool,fallTop,temperature] of rows??[]){this.cells.set(key(x,z)+','+bottom,{x,z,bottom,volume,cool,...(Number.isFinite(temperature)?{temperature}:{}),...(Number.isFinite(fallTop)&&fallTop>bottom?{fallTop,fallUntil:1.5}:{})});this.ledger.initial+=volume;this.mark(x,z);}}
  mark(x,z){this.dirty.add(key(Math.floor(x/32),Math.floor(z/32)));}
  skinSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.bottom,s.volume]);}
  restoreSkins(rows){for(const [x,z,bottom,volume] of rows??[]){this.skins.set(key(x,z),{x,z,bottom,volume});this.ledger.initial+=volume;this.mark(x,z);}}
- skinCap(x,z,bottom,cap){const s=this.skins.get(key(x,z));return s&&s.bottom>=bottom?Math.min(cap,s.bottom-bottom):cap;}
+ skinCap(x,z,bottom,cap){const s=this.skins.get(key(x,z));return s&&s.bottom+s.volume>bottom?Math.max(0,Math.min(cap,s.bottom-bottom)):cap;}
  skinSupported(s){
   const y=Math.ceil(s.bottom+s.volume-.5-1e-8);
   return SIDE.some(([dx,dz])=>this.loaded(s.x+dx,s.z+dz)&&this.world.getBlockId(s.x+dx,y,s.z+dz)!==0);
@@ -66,6 +66,16 @@ export class RegionalLavaRuntime{
   this.ledger.solidified+=crust.volume;this.mark(x,z);
   this.onBlockEdit(x,y,z);this.engine.onChange();
   return true;
+ }
+ surfaceHeatAt(x,y,z){
+  // Exposed surface heat only; no heat transmitted through a solid wall.
+  if(!this.enabled()||!this.loaded(x,z)||this.world.getBlockId(x,y+1,z)!==0)return 0;
+  let heat=0;
+  for(const [dx,dz] of [[0,0],...SIDE]){
+   const nx=x+dx,nz=z+dz;if(!this.loaded(nx,nz)||this.world.getBlockId(nx,y+1,nz)!==0)continue;
+   const c=this.cells.get(key(nx,nz)+','+(y+.5));
+   if(c&&c.volume>.001&&lavaTemperature(c)>SOLIDUS)heat=Math.max(heat,(lavaTemperature(c)-SOLIDUS)*.12*((dx||dz)? .5 : 1));
+  }return heat;
  }
  hotChamber(c,col){
   if(c.bottom>=17||!col||col.water)return false;
@@ -104,7 +114,7 @@ export class RegionalLavaRuntime{
  onBlockEdit(x,y,z){
   this.terrain.invalidate(x,z);
   if(!this.enabled())return;
-  for(const [dx,dz] of [[0,0],...SIDE]){const k=key(x+dx,z+dz),skin=this.skins.get(k);if(skin&&this.loaded(skin.x,skin.z)&&!this.skinSupported(skin)){this.skins.delete(k);this.ledger.solidified+=skin.volume;this.mark(skin.x,skin.z);this.engine.onChange();}}
+  for(const [dx,dz] of [[0,0],...SIDE]){const k=key(x+dx,z+dz),skin=this.skins.get(k);if(skin&&this.loaded(skin.x,skin.z)&&SIDE.every(([a,b])=>this.loaded(skin.x+a,skin.z+b))&&!this.skinSupported(skin)){this.skins.delete(k);this.ledger.solidified+=skin.volume;this.mark(skin.x,skin.z);this.engine.onChange();}}
   for(const [dx,dz] of [[0,0],...SIDE]){
    const nx=x+dx,nz=z+dz;
    const urgentKey=key(nx,nz);
@@ -444,12 +454,6 @@ export class RegionalLavaRuntime{
     c.cool=coolingIndex(c.temperature);changed||=c.cool!==before;
     if(thermalBand(oldT)!==thermalBand(c.temperature)||before<25&&c.cool>=25)this.mark(c.x,c.z);
     if(!hot&&!water&&this.formSkin(c,col))changed=true;
-    // Melt existing local snow cover using nearby exposed lava heat. No
-    // terrain edit or new water is made here; the snow model remains owner.
-    if(!col.remote&&c.temperature>800&&col.ground<=c.bottom+.01){
-      const e=this.engine.environment,record=e?.snow?.get(key(c.x,c.z));
-      if(record&&record.y+.5===col.ground){const melt=Math.min(record.depth,step*.025);record.depth-=melt;record.ice=Math.min(record.ice||0,record.depth);if(record.depth<=1e-9)e.snow.delete(key(c.x,c.z));e.snowRevision++;changed=true;}
-    }
     if(!col.remote&&c.cool>=25&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
      const nextKey=key(c.x,c.z)+','+(c.bottom+1),above=this.cells.get(nextKey);

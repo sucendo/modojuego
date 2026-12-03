@@ -272,8 +272,9 @@ export class WaterEnvironment {
       if(c){
         const dtSnow=Math.max(0,this.seconds-(c.snowTime??this.seconds)),oldSnow=this.snow.get(key(x,z)),oldDepth=oldSnow?.depth||0;
         const snowHeight=c.snowTop??c.top,at=weather.localWeatherAt;
-        const snowWeather=at?at(x,z,snowHeight):weather;
-        const soilWeather=at&&c.top!==snowHeight?at(x,z,c.top):snowWeather;
+        const warm=(local,y)=>{const heat=this.world.hydrology?.regionalLava?.surfaceHeatAt?.(x,y,z)||0;return heat?{...local,temperature:(local.temperature??15)+heat,volcanicHeat:(local.volcanicHeat||0)+heat}:local;};
+        const snowWeather=warm(at?at(x,z,snowHeight):weather,snowHeight);
+        const soilWeather=at&&c.top!==snowHeight?warm(at(x,z,c.top),c.top):snowWeather;
         this.updateSnow(c,snowWeather,dtSnow);
         const melt=oldSnow?.y===(c.snowTop??c.top)&&SNOW_SUPPORT.has(this.world.getBlockId(x,c.snowTop??c.top,z))&&!surfaceWater(this.world,x,z)?Math.max(0,oldDepth-(this.snow.get(key(x,z))?.depth||0)):0;
         this.updateRegionalSurface(c,soilWeather,dtSnow,melt);
