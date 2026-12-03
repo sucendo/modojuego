@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lavaVisualBand,lavaLookSettings,applyRegionalLavaLook,updateLavaAnimation} from '../scripts/lavaVisuals.js';
+import {lavaVisualBand,lavaLookSettings,applyRegionalLavaLook,updateLavaAnimation,lavaSparkOffset} from '../scripts/lavaVisuals.js';
 import {applyWaterMotion} from '../scripts/waterVisuals.js';
 import {regionalLavaGeometry} from '../scripts/regionalVolcanism.js';
 const fake=()=>({uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <color_fragment>\n#include <emissivemap_fragment>\n}'});
@@ -27,3 +27,5 @@ test('dense lava curtain clips solid obstructions and leaves the pool surface',(
  const a=regionalLavaGeometry(cells,1,()=>0,()=>null),b=regionalLavaGeometry(cells,1,(x,y,z)=>y===8?19:0,()=>null);
  assert.ok(a.includes(.45));assert.ok(a.includes(10.5));assert.notDeepEqual(a,b);assert.ok(b.length>0);
 });
+
+test('visual impact sparks stay in a bounded arc above their source',()=>{for(let i=0;i<48;i++)for(let t=0;t<3;t+=.1){const [x,y,z]=lavaSparkOffset(i,t);assert.ok(Math.hypot(x,z)<1);assert.ok(y>=0&&y<.53);}});

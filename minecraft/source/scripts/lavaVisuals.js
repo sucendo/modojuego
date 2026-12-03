@@ -65,3 +65,10 @@
  export function applyLegacyLavaLook(shader){
   insertPattern(shader,'waterWorldPosition','lavaPattern(waterWorldPosition,lavaSurfaceUp,smoothstep(.16,.65,diffuseColor.r),1.0-smoothstep(.16,.22,diffuseColor.r),0.0)');
  }
+
+ // A short ballistic-looking visual spark; never a physical liquid particle.
+ export function lavaSparkOffset(index,time){
+  const phase=((time*.65+index*.381966)%1+1)%1,angle=index*2.399963;
+  const radius=.12+phase*.85;
+  return [Math.cos(angle)*radius,Math.max(0,phase*(1-phase)*2.1),Math.sin(angle)*radius];
+ }

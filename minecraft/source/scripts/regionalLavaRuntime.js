@@ -520,7 +520,8 @@ export class RegionalLavaRuntime{
     // Old save rows and explicit legacy cooling values remain readable.
     const t0=Math.abs(coolingIndex(oldT)-c.cool)>1e-6?Math.max(0,MAGMA_T-c.cool*20):oldT;
     const local=weather.localWeatherAt?.(c.x,c.z,Math.floor(c.bottom))??weather;
-    if(!col.remote&&oldT>900&&this.steam.length<128&&(water||(local.rain||0)>.55&&col.ground<=c.bottom+.01)&&!this.steam.some(e=>e.x===c.x&&e.z===c.z))this.steam.push({x:c.x,y:c.bottom+Math.min(c.volume,col.cap),z:c.z,life:2,strength:.1});
+    const snowContact=!col.remote&&col.ground<=c.bottom+.01&&[[0,0],...SIDE].some(([dx,dz])=>{const snow=this.engine.environment?.snow?.get(key(c.x+dx,c.z+dz));return snow?.depth>.01&&Math.abs(snow.y+.5-c.bottom)<1;});
+    if(!col.remote&&oldT>900&&this.steam.length<128&&(water||snowContact||(local.rain||0)>.55&&col.ground<=c.bottom+.01)&&!this.steam.some(e=>e.x===c.x&&e.z===c.z))this.steam.push({x:c.x,y:c.bottom+Math.min(c.volume,col.cap),z:c.z,life:2,strength:.1});
     c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0,wet:!!water,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
     c.cool=coolingIndex(c.temperature);changed||=c.cool!==before;
     if(thermalBand(oldT)!==thermalBand(c.temperature)||before<25&&c.cool>=25)this.mark(c.x,c.z);
