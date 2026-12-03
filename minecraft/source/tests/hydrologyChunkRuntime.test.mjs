@@ -762,7 +762,18 @@ test('regional basalt surface changes land material without changing the existin
 
 test('regional geology changes only solid natural blocks and preserves cavities and water metadata',()=>{
  const p=makeRegionProfile('custom',873,[{id:'temperate',weight:100}]),old={...p};delete old.geologyVersion;
- const a=chunkAt(5,5,'classic',TERRAIN_V112,null,old),b=chunkAt(5,5,'classic',TERRAIN_V112,null,p);
- assert.deepEqual(a.waterColumns,b.waterColumns);assert.deepEqual(a.hydrologyGround,b.hydrologyGround);
- let changed=0;for(let x=0;x<32;x++)for(let z=0;z<32;z++)for(let y=0;y<80;y++){const u=a.getBlockId(x,y,z),v=b.getBlockId(x,y,z);assert.equal(u===0,v===0);if(u!==v){assert.ok([2,3,8,27].includes(u));assert.ok([55,56,57,58,59,60,61,62,19].includes(v));changed++;}}assert.ok(changed>0);
+ let changed=0,wet=0;
+ for(let cx=-4;cx<=4&&(changed===0||wet===0);cx++)for(let cz=-4;cz<=4&&(changed===0||wet===0);cz++){
+  const a=chunkAt(cx,cz,'classic',TERRAIN_V112,null,old),b=chunkAt(cx,cz,'classic',TERRAIN_V112,null,p);
+  assert.deepEqual(a.waterColumns,b.waterColumns);assert.deepEqual(a.hydrologyGround,b.hydrologyGround);
+  for(let x=0;x<32;x++)for(let z=0;z<32;z++){
+   const water=a.waterColumns[z*32+x];if(water)wet++;
+   for(let y=0;y<80;y++){
+    const u=a.getBlockId(x,y,z),v=b.getBlockId(x,y,z);assert.equal(u===0,v===0);
+    if(water)assert.equal(u,v,'wet columns must retain all their original materials');
+    if(u!==v){assert.ok([2,3,8,27].includes(u));assert.ok([55,56,57,58,59,60,61,62,19].includes(v));changed++;}
+   }
+  }
+ }
+ assert.ok(changed>0,'must exercise a genuine solid-rock substitution');assert.ok(wet>0,'must exercise a wet column');
 });
