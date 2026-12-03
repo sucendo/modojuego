@@ -519,7 +519,8 @@ export class RegionalLavaRuntime{
     const before=c.cool,oldT=lavaTemperature(c);
     // Old save rows and explicit legacy cooling values remain readable.
     const t0=Math.abs(coolingIndex(oldT)-c.cool)>1e-6?Math.max(0,MAGMA_T-c.cool*20):oldT;
-    c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(weather.temperature)?weather.temperature:15,rain:weather.rain||0,wet:!!water,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
+    const local=weather.localWeatherAt?.(c.x,c.z,Math.floor(c.bottom))??weather;
+    c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0,wet:!!water,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
     c.cool=coolingIndex(c.temperature);changed||=c.cool!==before;
     if(thermalBand(oldT)!==thermalBand(c.temperature)||before<25&&c.cool>=25)this.mark(c.x,c.z);
     if(!hot&&!water&&this.formSkin(c,col))changed=true;

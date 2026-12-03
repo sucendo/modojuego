@@ -130,3 +130,20 @@ test('real generated active magma chamber stays hot even if an old save marked i
  const original=cell.volume;cell.volume=.45;r.ledger.initial+=.45-original;cell.cool=30;r.urgent.add(cell.x+','+cell.z);
  r.update(.5,pos,{day:1,timeMs:0});assert.ok(cell.cool<25);assert.ok(Math.abs(r.balanceError())<1e-8);world.disposeChunks();
 });
+
+test('seed 2397 old volcanic profile can resume feeding without changing generated terrain',()=>{
+ const world=new World();world.params.seed=2397;world.drawDistance=0;world.asyncLoading=false;world.chunkSize.height=80;world.terrainVersion=6;
+ Object.assign(world.params.terrain,{scale:115,magnitude:11,offset:9,waterOffset:3});
+ world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};world.hybridProtectedSet=new Set(['1,1']);
+ world.regions=validateRegionProfile({version:1,mode:'custom',regions:[{id:'snowMountain',weight:50},{id:'volcanic',weight:20},{id:'temperate',weight:30}],protectedBounds:[-576,-96,351,799],reliefVersion:1,geologyVersion:1,cavesVersion:1,volcanoVersion:1});
+ const site=regionalVolcanoAt(world.regions,2397,-331,1013);assert.equal(site?.state,'active');
+ const cx=Math.floor(site.x/32),cz=Math.floor(site.z/32);world.generateChunk(cx,cz,true);
+ const chunk=world.getChunk(cx,cz),r=world.hydrology.regionalLava;assert.ok(chunk.regionalLavaColumns?.size);
+ const id=Math.round(site.x)+','+Math.round(site.z);r.seededChunks.add(cx+','+cz);chunk.regionalLavaRuntimeOwned=true;
+ const before=chunk.voxels.ids.slice(),clock={day:41,timeMs:736188};
+ r.supply({x:site.x,y:65,z:site.z},clock,.5);
+ assert.ok(r.sources.has(id));assert.ok(r.cells.size>0);assert.deepEqual(chunk.voxels.ids,before);
+ assert.ok(Math.abs(r.balanceError())<1e-8);
+ const state=JSON.parse(JSON.stringify(world.hydrology.snapshot()));world.hydrology.restore(state);assert.ok(r.sources.has(id));assert.ok(Math.abs(r.balanceError())<1e-8);
+ world.disposeChunks();
+});

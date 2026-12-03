@@ -75,3 +75,10 @@ test('existing independent reserve migrates once without resetting the drained c
  const initial=r.ledger.initial;r.connectedSupply(id,site,source,{x:20,y:40,z:20},clock,1,1);
  assert.equal(r.ledger.initial,initial);assert.ok(Math.abs(r.balanceError())<1e-8);
 });
+
+test('empty connected reservoir renews its deep magma without inventing cell mass',()=>{
+ const {r,site}=fixture(),source={remaining:0,pending:0,lastTime:0,connected:true};
+ r.sources.set('10,10',source);
+ r.connectedSupply('10,10',site,source,{x:20,y:40,z:20},{day:1,timeMs:100000},100,1);
+ assert.ok(r.total()>0);assert.ok(r.ledger.deepGenerated>0);assert.ok(Math.abs(r.balanceError())<1e-8);
+});
