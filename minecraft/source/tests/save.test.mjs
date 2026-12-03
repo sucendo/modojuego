@@ -124,7 +124,7 @@ test('round-trip captures edited blocks, world settings and player state', () =>
   const { saves, world, player, scene, getRefresh } = fixture();
   const snapshot = JSON.parse(JSON.stringify(saves.createSnapshot()));
   assert.equal(snapshot.format, 'minecraftjs-save');
-  assert.equal(snapshot.version,27);
+  assert.equal(snapshot.version,28);
   assert.equal(snapshot.world.blocks['1,1,2,3,4'], 6);
   world.params.terrain.scale = 22;
   player.position.fromArray([999, 22, 111]);
@@ -357,7 +357,7 @@ test('v2 exported world and aggregated inventory are migrated without changing i
   assert.equal(world.dataStore.data['1,1,2,3,4'],6);
   assert.equal(player.inventory.count(6),5);
   assert.equal(player.inventory.count(15),10);
-  assert.equal(saves.createSnapshot().version,27);
+  assert.equal(saves.createSnapshot().version,28);
 });
 
 test('bad item stacks, world types and malformed grid are rejected',()=>{
@@ -419,7 +419,7 @@ test('v5 chests, furnaces and harvested animals are isolated per world and expor
   world.removedAnimals=['1:1:0'];
   player.mineMode=true;
   const snap=saves.createSnapshot();
-  assert.equal(snap.version,27);
+  assert.equal(snap.version,28);
   assert.equal(snap.world.stations['7,8,9'].slots[0].count,6);
   assert.deepEqual(snap.world.removedAnimals,['1:1:0']);
   assert.equal(saves.createWorld('Second',17,'ocean'),true);
@@ -449,7 +449,7 @@ test('v6 saves independent key-0 tool and E right-click object, and accepts v5 d
   player.equippedToolId='iron_pickaxe';
   player.rightObjectId=25;
   const snap=JSON.parse(JSON.stringify(saves.createSnapshot()));
-  assert.equal(snap.version,27);
+  assert.equal(snap.version,28);
   assert.equal(snap.player.equippedToolId,'iron_pickaxe');
   assert.equal(snap.player.rightObjectId,25);
   const parsed=saves.decode(snap);
@@ -519,7 +519,7 @@ test('v7 worlds migrate to day 1 morning with empty progress; new state survives
   saves.progress.increment('blocksPlaced',12);
   saves.progress.spotSpecies('cow');
   const state=saves.createSnapshot();
-  assert.equal(state.version,27);
+  assert.equal(state.version,28);
   assert.equal(state.progress.blocksPlaced,12);
   assert.deepEqual(state.progress.speciesSeen,['cow']);
   assert.ok(state.dayNight.timeMs > freshDayNight().timeMs);
@@ -630,7 +630,7 @@ test('v11.3.4 worlds use the preserved hybrid generator and can edit up to level
   assert.equal(player.position.toArray()[1],72);
   world.dataStore.data['1,1,2,65,4']=27;
   const snap=saves.createSnapshot();
-  assert.equal(snap.version,27);
+  assert.equal(snap.version,28);
   assert.equal(snap.world.terrainVersion,TERRAIN_HYBRID_V112);
   assert.equal(saves.decode(snap).world.blocks['1,1,2,65,4'],27);
   world.terrainVersion=1;world.chunkSize.height=32;
@@ -650,7 +650,7 @@ test('v9 imports continue using legacy generator and 32-block edits even after v
   assert.equal(world.terrainVersion,1);
   assert.equal(world.chunkSize.height,LEGACY_HEIGHT);
   const resaved=saves.createSnapshot();
-  assert.equal(resaved.version,27);
+  assert.equal(resaved.version,28);
   assert.equal(resaved.world.terrainVersion,1);
   assert.throws(()=>saves.decode({...resaved,world:{...resaved.world,blocks:{'1,1,1,50,1':3}}}),/invalidFile/);
   assert.throws(()=>saves.decode({...snap,world:{...snap.world,terrainVersion:2}}),/invalidFile/);
@@ -689,7 +689,7 @@ test('v10.1 opt-in freezes old explored chunks and constructions before generati
   assert.ok(world.hybridProtectedSet.has('1,1')); // explored
   const frozen=[...world.hybrid.legacyChunks];
   assert.equal(saves.currentWorld().terrainVersion,3);
-  assert.equal(saves.createSnapshot().version,27);
+  assert.equal(saves.createSnapshot().version,28);
   assert.equal(saves.enableMixedGeneration(),false); // one-way protection
   saves.exploration.observe({x:10000,z:10000});
   assert.deepEqual(world.hybrid.legacyChunks,frozen);
@@ -728,7 +728,7 @@ test('v11.4.2 new worlds export hybrid hydrography v3, while old v11 and v10 sav
   const {saves,world}=fixture();
   assert.equal(saves.initialize(),true);
   const v112=saves.createSnapshot();
-  assert.equal(v112.version,27);
+  assert.equal(v112.version,28);
   assert.equal(v112.world.terrainVersion,TERRAIN_HYBRID_V112);
   assert.equal(v112.world.hybrid.hydrographyVersion,3);
   assert.equal(saves.decode(v112).world.terrainVersion,TERRAIN_HYBRID_V112);
@@ -892,7 +892,7 @@ test('importing an older world preserves its generator until voluntary evolution
   assert.equal(saves.currentWorld().terrainVersion,TERRAIN_V11);
   const saved=JSON.parse(local.get(saves.slotKey(saves.index.activeId)));
   assert.equal(saved.world.terrainVersion,TERRAIN_V11);
-  assert.equal(saved.version,27);
+  assert.equal(saved.version,28);
 });
 
 test('failed migration write keeps the old world and its stored bytes untouched',()=>{
@@ -983,7 +983,7 @@ test('finite lake volumes, dry managed columns and displaced water survive valid
  const basins={columns:[[1,2,[[.5,1.23456789,'lake'],[8.5,0,'river']]],[2,2,[[.5,0,'lake']]]],displaced:[[1,2,.0000001]]};
  snapshot.world.hydrology={version:2,cells:[],basins};
  assert.deepEqual(saves.decode(JSON.parse(JSON.stringify(snapshot))).world.hydrology.basins,basins);
- assert.equal(snapshot.version,27);
+ assert.equal(snapshot.version,28);
  for(const invalid of [
   {columns:[[1,2,[[.5,-1,'lake']]]],displaced:[]},
   {columns:[[1,2,[[.5,1,'lake'],[.5,2,'lake']]]],displaced:[]},
@@ -1014,7 +1014,7 @@ test('format 18 preserves frost, cold exposure and the equipped broom while impo
  snapshot.world.hydrology={version:2,cells:[],environment};
  snapshot.player.equippedToolId='broom';snapshot.player.inventory.mode='creative';
  const result=saves.decode(JSON.parse(JSON.stringify(snapshot)));
- assert.deepEqual(result.world.hydrology.environment,environment);assert.equal(result.player.equippedToolId,'broom');assert.equal(snapshot.version,27);
+ assert.deepEqual(result.world.hydrology.environment,environment);assert.equal(result.player.equippedToolId,'broom');assert.equal(snapshot.version,28);
  for(const row of [[2,-3,12,.12,.13,55],[2,-3,12,.12,-.01,55],[2,-3,12,.12,.06,NaN],[2,-3,12,.12,.06,121],[2,-3,12,.12,.06]]){
   snapshot.world.hydrology.environment={water:[],snow:[row]};assert.throws(()=>saves.decode(snapshot),/invalidFile/);
  }
@@ -1205,7 +1205,7 @@ test('remote lava geometry, buffered geological supply and calendar markers surv
  local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
  const raw=x.saves.createSnapshot();raw.world.terrainVersion=6;raw.world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};
  raw.world.regions=validateRegionProfile({...makeRegionProfile('custom',42,[{id:'volcanic',weight:100}]),hydrologyVersion:1,processVersion:2});
- raw.world.hydrology={version:2,cells:[],regionalLava:[[10,10,5.5,2,0]],regionalLavaTerrain:[[10,10,5.5,5,20.5,20.5,61,false]],regionalLavaSeeds:['0,0'],regionalLavaSources:[[100,100,100,30,1234.5]]};
+ raw.world.hydrology={version:2,cells:[],regionalLava:[[10,10,5.5,2,0]],regionalLavaTerrain:[[10,10,5.5,5,20.5,20.5,61,false,18.5]],regionalLavaActivation:['1,0'],regionalLavaSeeds:['0,0'],regionalLavaSources:[[100,100,100,30,1234.5]]};
  const json=JSON.stringify(raw);assert.ok(await x.saves.run('importFile',{size:json.length,text:async()=>json,name:'remote.json'}));
  const stored=JSON.parse(await store.getItem(x.saves.slotKey(x.saves.index.activeId)));
  assert.deepEqual(x.saves.decode(stored).world.hydrology,raw.world.hydrology);
@@ -1219,4 +1219,9 @@ test('watershed profile and finite regional ledger import into an independent wo
  const json=JSON.stringify(raw);assert.ok(await x.saves.run('importFile',{size:json.length,text:async()=>json,name:'watershed.json'}));
  const imported=JSON.parse(await store.getItem(x.saves.slotKey(x.saves.index.activeId)));assert.deepEqual(x.saves.decode(imported).world.hydrology.regionalWater,raw.world.hydrology.regionalWater);
  const bad=structuredClone(raw);bad.world.hydrology.regionalWater.cells[0][2]+=1;assert.throws(()=>x.saves.decode(bad));
+});
+
+test('format 27 remains readable without changing a previous save',()=>{
+ const {saves}=fixture();const raw=saves.createSnapshot();raw.version=27;
+ const before=JSON.stringify(raw);assert.ok(saves.decode(raw));assert.equal(JSON.stringify(raw),before);
 });

@@ -920,6 +920,21 @@ export class BasinHydrology {
       if(chunk.loaded){const trace=this.diagnostics?.begin();chunk.refreshWater();if(trace)this.diagnostics.end('waterChunkMesh',trace);break;}
     }
   }
+  // A solidified block has already rebuilt this column's topology. Withdraw
+  // from its remapped finite volume, including water displaced by the block.
+  takeAfterSolidification(x,z,requested){
+    const id=ck(x,z),column=this.columns.get(id);if(!column)return 0;
+    let remaining=requested;
+    for(const node of column.nodes){
+      const taken=Math.min(remaining,node.volume);node.volume-=taken;remaining-=taken;
+      if(remaining<=0)break;
+    }
+    const parked=this.displaced.get(id)||0,taken=Math.min(remaining,parked);
+    if(taken){remaining-=taken;if(parked>taken)this.displaced.set(id,parked-taken);else this.displaced.delete(id);}
+    const total=requested-remaining;
+    if(total){this.ledger.exchangeOut+=total;this.dirty.add(id);}
+    return total;
+  }
   exchange(x,z,bottom,amount){
     const column=this.columns.get(ck(x,z));if(!column)return 0;
     const node=column.nodes.find(c=>Math.abs(c.bottom-bottom)<.001);if(!node)return 0;

@@ -499,7 +499,7 @@ export class WorldChunk extends THREE.Group {
     }
   }
   generateRegionalLava(){
-    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaColumns?.size)return;
+    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaLayers?.some(m=>m.size)&&!this.dynamicRegionalLavaColumns?.size)return;
     for(const cells of [this.regionalLavaRuntimeOwned?new Map():this.regionalLavaColumns??new Map(),...(this.dynamicRegionalLavaLayers??[this.dynamicRegionalLavaColumns??new Map()])]){
     const size=this.size.width,inside=(x,z)=>x>=0&&z>=0&&x<size&&z<size;
     for(const crust of [false,true]){
@@ -513,7 +513,7 @@ export class WorldChunk extends THREE.Group {
   }
   }
   refreshRegionalLava(){
-    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaColumns?.size&&!this.children.some(m=>m.userData?.regionalLava))return;
+    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaLayers?.some(m=>m.size)&&!this.dynamicRegionalLavaColumns?.size&&!this.children.some(m=>m.userData?.regionalLava))return;
     for(const mesh of [...this.children])if(mesh.userData?.regionalLava){this.remove(mesh);mesh.geometry.dispose?.();mesh.material.dispose?.();}
     this.generateRegionalLava();
   }

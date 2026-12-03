@@ -98,3 +98,22 @@ test('new watershed generation builds real connected river/lake meshes and prese
  const r=world.hydrology.regionalWater;r.ensure(400,450);for(let i=0;i<5;i++)r.update(1,{x:400,z:450},{day:1,timeMs:400000+i*1000});assert.ok(Math.abs(r.balanceError())<1e-8);
  const snapshot=JSON.parse(JSON.stringify(world.hydrology.snapshot()));world.hydrology.restore(snapshot);assert.deepEqual(world.hydrology.regionalWater.snapshot(),snapshot.regionalWater);world.disposeChunks();
 });
+
+test('real World excavation drains an old volcanic reservoir and persists immediate save/load',()=>{
+ const world=new World();world.params.seed=2397;world.drawDistance=0;world.asyncLoading=false;world.chunkSize.height=80;world.terrainVersion=6;
+ world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};world.hybridProtectedSet=new Set(['1,1']);
+ world.regions=makeRegionProfile('custom',2397,[{id:'volcanic',weight:100}]);
+ let site;for(let x=0;x<5&&!site;x++)for(let z=0;z<5&&!site;z++){const s=volcanoSite(x*224,z*224,2397),v=regionalVolcanoAt(world.regions,2397,s.x,s.z);if(v?.state==='active')site=v;}
+ assert.ok(site);const cx=Math.floor(site.x/32),cz=Math.floor(site.z/32);world.generateChunk(cx,cz,true);
+ const chunk=world.getChunk(cx,cz),r=world.hydrology.regionalLava;r.supply=()=>{};
+ const entry=[...chunk.regionalLavaColumns].find(([i,c])=>c.bottom>2.5&&i%32>1&&i%32<30&&Math.floor(i/32)>1&&Math.floor(i/32)<30);
+ assert.ok(entry);const [i,pool]=entry,x=chunk.position.x+i%32,z=chunk.position.z+Math.floor(i/32),floor=Math.floor(pool.bottom-.5);
+ const position={x,y:pool.top+10,z};r.update(.5,position,{day:1,timeMs:0});assert.equal(r.cells.size,0);
+ assert.equal(world.removeBlock(x,floor,z),true);
+ const saved=JSON.parse(JSON.stringify(world.hydrology.snapshot()));assert.ok(saved.regionalLavaActivation.includes(cx+','+cz));
+ world.hydrology.restore(saved);r.supply=()=>{};
+ for(let t=0;t<12;t++)r.update(.5,position,{day:1,timeMs:0});
+ assert.ok([...r.cells.values()].some(c=>c.x===x&&c.z===z&&c.bottom<pool.bottom));
+ assert.ok(chunk.children.some(m=>m.userData.regionalLava));assert.ok(Math.abs(r.balanceError())<1e-8);
+ world.disposeChunks();
+});

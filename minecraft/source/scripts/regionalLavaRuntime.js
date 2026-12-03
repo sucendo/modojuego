@@ -26,17 +26,17 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.sources=new Map();this.steam=[];this.cells=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0};}
+ clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.steam=[];this.cells=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0};}
  total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const s of this.sources.values())volume+=s.pending||0;return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
- enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.hydrologyVersion===1&&w.regions.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
+ enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
  snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool,...(Number.isFinite(c.fallTop)?[c.fallTop]:[])]);}
  restore(rows){for(const [x,z,bottom,volume,cool,fallTop] of rows??[]){this.cells.set(key(x,z)+','+bottom,{x,z,bottom,volume,cool,...(Number.isFinite(fallTop)?{fallTop,fallUntil:1.5}:{})});this.ledger.initial+=volume;this.mark(x,z);}}
  mark(x,z){this.dirty.add(key(Math.floor(x/32),Math.floor(z/32)));}
  column(x,z,allowWet=false,preferredBottom=null){
   const w=this.world,cx=Math.floor(x/32),cz=Math.floor(z/32);
-  if(w.hybridProtectedSet?.has(key(cx,cz))||!regionalProcessEnabled(w.regions,x,z))return null;
+  if(!this.allowed(x,z))return null;
   const chunk=w.getChunk?.(cx,cz);
   if(!chunk?.loaded){
    const cached=this.terrain.read(x,z,preferredBottom);
@@ -55,6 +55,67 @@ export class RegionalLavaRuntime{
   if(!cap||water&&!allowWet)return null;
   return {chunk,i,bottom,cap,water,ground,naturalGround,floorId,remote:false};
  }
+ allowed(x,z){
+  const w=this.world;
+  return !w.hybridProtectedSet?.has(key(Math.floor(x/32),Math.floor(z/32)))&&
+   (regionalProcessEnabled(w.regions,x,z)||naturalProfileAt(w.regions,x,z)?.volcanoVersion===1);
+ }
+ loaded(x,z){const chunk=this.world.getChunk?.(Math.floor(x/32),Math.floor(z/32));return chunk?.loaded?chunk:null;}
+ onBlockEdit(x,y,z){
+  this.terrain.invalidate(x,z);
+  if(!this.enabled())return;
+  for(const [dx,dz] of [[0,0],...SIDE]){
+   const nx=x+dx,nz=z+dz;
+   const urgentKey=key(nx,nz);
+   if(!this.urgent.has(urgentKey)&&this.urgent.size>=64)this.urgent.delete(this.urgent.values().next().value);
+   this.urgent.add(urgentKey);
+   const chunk=this.loaded(nx,nz);if(!chunk||!this.allowed(nx,nz))continue;
+   const i=(nz-chunk.position.z)*32+nx-chunk.position.x;
+   const pool=chunk.regionalLavaColumns?.get(i)??chunk.magmaticInitialColumns?.get(i);
+   if(pool&&!chunk.regionalLavaRuntimeOwned&&y+.5>=pool.bottom-1&&y-.5<=pool.top&&this.activation.size<64)
+    this.activation.add(key(Math.floor(nx/32),Math.floor(nz/32)));
+  }
+ }
+ // The actual open voxel at the liquid's height identifies the gallery,
+ // even if the mountain's outer surface is many blocks higher.
+ spanAt(x,z,y,allowWet=false){
+  if(!this.allowed(x,z)||!this.loaded(x,z)||y<1||y>=this.world.chunkSize.height||this.world.getBlockId(x,y,z)!==0)return null;
+  let floor=y-1;while(floor>=0&&this.world.getBlockId(x,floor,z)===0)floor--;
+  if(floor<0)return null;
+  const dest=this.column(x,z,allowWet,floor+.5);
+  // Record the verified shaft above the bounded storage capacity, too.
+  if(dest&&this.terrain.extendOpening(x,z,dest.bottom,y+.5))this.engine.onChange();
+  return dest;
+ }
+ sideDestination(c,col,x,z){
+  if(this.loaded(x,z)){
+   const low=Math.floor(c.bottom+.5),high=Math.ceil(c.bottom+Math.min(c.volume,col.cap)-.5);
+   for(let y=low;y<=high;y++){
+    if(Math.min(c.bottom+c.volume,c.bottom+col.cap,y+.5)<=Math.max(c.bottom,y-.5)+.001)continue;
+    const dest=this.spanAt(x,z,y);
+    if(dest&&dest.floorId!==0)return dest;
+   }
+   return null;
+  }
+  // Unknown terrain is not air. Require an observed opening at the same height.
+  const dest=this.terrain.openingAt(x,z,c.bottom,c.bottom+Math.min(c.volume,col.cap));
+  if(!this.allowed(x,z))return null;
+  if(!dest||!dest.floorId)return null;
+  return Math.min(c.bottom+c.volume,c.bottom+col.cap,(dest.openTop??dest.bottom+dest.cap))>Math.max(c.bottom,dest.bottom)+.001?dest:null;
+ }
+ settleDown(c){
+  if(!this.loaded(c.x,c.z)||this.world.getBlockId(c.x,Math.floor(c.bottom-.5),c.z)!==0)return false;
+  const dest=this.spanAt(c.x,c.z,Math.floor(c.bottom+.5),true);
+  if(!dest||dest.bottom>=c.bottom||!dest.floorId)return false;
+  const accepted=this.add(c.x,c.z,dest.bottom,c.volume,dest.cap);
+  if(!accepted)return false;
+  const receiver=this.cells.get(key(c.x,c.z)+','+dest.bottom);
+  receiver.fallTop=Math.max(receiver.fallTop??-Infinity,c.bottom+c.volume);
+  receiver.fallUntil=this.simulationSeconds+1.5;
+  c.volume-=accepted;this.mark(c.x,c.z);
+  if(c.volume<=1e-10)this.cells.delete(key(c.x,c.z)+','+c.bottom);
+  return true;
+ }
  add(x,z,bottom,volume,cap=LAVA_DEPTH){
   if(volume<=0||cap<=0)return 0;
   const k=key(x,z)+','+bottom;let c=this.cells.get(k);
@@ -66,25 +127,43 @@ export class RegionalLavaRuntime{
  }
   seedChambers(position){
     const w=this.world;
+    let seeded=0;
+    for(const id of this.activation){
+      const [cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);
+      if(!chunk?.loaded)continue;
+      if(this.seedChunk(chunk,id)){this.activation.delete(id);seeded++;break;}
+    }
     for(const chunk of w.chunkIndex?.values()??[]){
-      if(!chunk.loaded||!(naturalProfileAt(w.regions,chunk.position.x+16,chunk.position.z+16)?.processVersion>=2)||(!chunk.magmaticInitialColumns?.size&&!chunk.regionalLavaColumns?.size))continue;
-      if(Math.hypot(chunk.position.x+16-position.x,chunk.position.z+16-position.z)>96)continue;
+      if(!chunk.loaded)continue;
       const id=key(Math.floor(chunk.position.x/32),Math.floor(chunk.position.z/32));
       if(this.seededChunks.has(id)){
         if(!chunk.regionalLavaRuntimeOwned){chunk.regionalLavaRuntimeOwned=true;this.dirty.add(id);}
         continue;
       }
-      if(this.seededChunks.size>=4096)continue;
-      const initial=[...(chunk.magmaticInitialColumns??[]),...(chunk.regionalLavaColumns??[])];
-      // Retry under memory pressure; never mark an incomplete chunk as seeded.
-      if(this.cells.size+initial.length>REGIONAL_LAVA_LIMIT)continue;
-      for(const [i,c] of initial){
-        const x=chunk.position.x+i%32,z=chunk.position.z+Math.floor(i/32),col=this.column(x,z,false,c.bottom);
-        if(!col||c.top<=c.bottom)continue;
-        const admitted=this.add(x,z,c.bottom,Math.min(LAVA_DEPTH,c.top-c.bottom),col.cap);this.ledger.initial+=admitted;
-      }
-      chunk.regionalLavaRuntimeOwned=true;this.seededChunks.add(id);this.dirty.add(id);this.engine.onChange();break;
+      if(seeded||!(naturalProfileAt(w.regions,chunk.position.x+16,chunk.position.z+16)?.processVersion>=2)||(!chunk.magmaticInitialColumns?.size&&!chunk.regionalLavaColumns?.size))continue;
+      if(Math.hypot(chunk.position.x+16-position.x,chunk.position.z+16-position.z)>96)continue;
+      if(this.seedChunk(chunk,id))seeded++;
     }
+  }
+  seedChunk(chunk,id){
+    if(this.seededChunks.has(id)){chunk.regionalLavaRuntimeOwned=true;this.dirty.add(id);return true;}
+    if(this.seededChunks.size>=4096)return false;
+    const initial=[...(chunk.magmaticInitialColumns??[]),...(chunk.regionalLavaColumns??[])].filter(([,c])=>c.top>c.bottom);
+    if(!initial.length||this.cells.size+initial.length>REGIONAL_LAVA_LIMIT)return false;
+    const amounts=new Map();
+    for(const [i,c] of initial){
+      const x=chunk.position.x+i%32,z=chunk.position.z+Math.floor(i/32);
+      if(!this.allowed(x,z)||c.bottom<.5||c.bottom>75.5)return false;
+      const k=key(x,z)+','+c.bottom,volume=Math.min(LAVA_DEPTH,c.top-c.bottom);
+      amounts.set(k,{x,z,bottom:c.bottom,volume:volume+(amounts.get(k)?.volume??0)});
+    }
+    // Adopt all original volume once, even if a floor has already been dug.
+    // Blocked volume is retained until an opening exists, never deleted.
+    for(const [k,c] of amounts)if(c.volume+(this.cells.get(k)?.volume??0)>LAVA_DEPTH+1e-8)return false;
+    for(const c of amounts.values()){
+      const admitted=this.add(c.x,c.z,c.bottom,c.volume);this.ledger.initial+=admitted;
+    }
+    chunk.regionalLavaRuntimeOwned=true;this.seededChunks.add(id);this.dirty.add(id);this.engine.onChange();return true;
   }
   supply(position,clock,dt){
   const w=this.world,seed=w.params.seed,profile=w.regions,candidates=new Map();
@@ -105,7 +184,7 @@ export class RegionalLavaRuntime{
   for(const [id,raw] of entries){
    const site=regionalVolcanoAt(profile,seed,raw.x,raw.z);if(!site)continue;
    const angle=site.activity*2*Math.PI,x=Math.round(site.x+Math.cos(angle)*site.radius*.36),z=Math.round(site.z+Math.sin(angle)*site.radius*.36);
-   if(!regionalVolcanoAt(profile,seed,x,z))continue;
+   if(!regionalProcessEnabled(profile,x,z)||!regionalVolcanoAt(profile,seed,x,z))continue;
    const col=this.column(x,z);let source=this.sources.get(id);
    if(!source){
     if(!col||col.remote||col.naturalGround!==col.bottom||![19,61,60].includes(col.floorId)||this.sources.size>=1024)continue;
@@ -136,30 +215,41 @@ export class RegionalLavaRuntime{
   const rotate=(rows,cursor,limit)=>Array.from({length:Math.min(limit,rows.length)},(_,i)=>rows[(cursor+i)%rows.length]);
   const nearWork=rotate(near,this.cursor,remote.length?64:96),remoteWork=rotate(remote,this.remoteCursor,near.length?32:96),local=[];
   for(let i=0;i<Math.max(nearWork.length,remoteWork.length);i++){const remoteFirst=Math.round(this.simulationSeconds*2)%2===0;if(remoteFirst&&i<remoteWork.length)local.push(remoteWork[i]);if(i<nearWork.length)local.push(nearWork[i]);if(!remoteFirst&&i<remoteWork.length)local.push(remoteWork[i]);}
+  const order=new Map([...this.urgent].map((k,i)=>[k,i]));
+  const urgent=near.filter(c=>order.has(key(c.x,c.z))).sort((a,b)=>order.get(key(a.x,a.z))-order.get(key(b.x,b.z))).slice(0,24);
+  if(this.urgent.size){const nearColumns=new Set(near.map(c=>key(c.x,c.z)));for(const k of this.urgent)if(!nearColumns.has(k))this.urgent.delete(k);}
+  const priority=new Set(urgent);local.splice(0,local.length,...urgent,...local.filter(c=>!priority.has(c)));
   const n=Math.min(96,local.length);
   let changed=false,conversions=0,visited=0,nearVisited=0,remoteVisited=0;
   for(let j=0;j<n;j++){
    if(j>0&&performance.now()-started>=2)break;visited++;
    const c=local[j];if(Math.hypot(c.x-position.x,c.z-position.z)<=96&&w.getChunk?.(Math.floor(c.x/32),Math.floor(c.z/32))?.loaded)nearVisited++;else remoteVisited++;
-   const col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom)continue;
+   this.urgent.delete(key(c.x,c.z));
    if(Number.isFinite(c.fallTop)&&c.fallUntil!==undefined&&c.fallUntil<this.simulationSeconds){delete c.fallTop;this.mark(c.x,c.z);changed=true;}
-   if(c.cool>=25&&c.volume<1)continue; // retained, non-hazardous solid crust
-   if(c.volume>col.cap+.001)continue; // displaced by edits: preserve volume, don't teleport
+   if(c.cool>=25&&c.volume<1)continue;
+   if(this.settleDown(c)){changed=true;continue;}
+   const col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom||!col.floorId)continue;
+   // A reduced capacity limits the actual wetted height. Excess volume stays
+   // accounted for and may leave through the remaining open lateral route.
    let moved=0,water=col.water;
    for(const [dx,dz] of SIDE){
     const x=c.x+dx,z=c.z+dz,neighbor=surfaceWater(w,x,z);
     if(neighbor&&neighbor.top>=c.bottom&&neighbor.bottom<=c.bottom+c.volume){water??=neighbor;continue;}
-    let dest=this.column(x,z);
-    if(c.bottom<col.ground-2){
-      // A chamber can communicate only through an actual open voxel.
-      dest=this.column(x,z,false,c.bottom);
-      if(dest?.floorId===0)dest=null;
+    const neighborChunk=this.loaded(x,z);
+    if(neighborChunk&&!neighborChunk.regionalLavaRuntimeOwned){
+     const idx=(z-neighborChunk.position.z)*32+x-neighborChunk.position.x;
+     const pool=neighborChunk.regionalLavaColumns?.get(idx);
+     if(pool&&pool.top>c.bottom&&pool.bottom<c.bottom+c.volume){
+      const id=key(Math.floor(x/32),Math.floor(z/32));
+      if(this.activation.size<64)this.activation.add(id);
+      continue;
+     }
     }
-    if(!dest)continue;
+    const dest=this.sideDestination(c,col,x,z);if(!dest)continue;
     const target=this.cells.get(key(x,z)+','+dest.bottom)??{bottom:dest.bottom,volume:0};
     if(target.bottom!==dest.bottom)continue;
     if(Math.min(c.bottom+c.volume,dest.bottom+dest.cap)<=Math.max(c.bottom,dest.bottom)+.001&&dest.bottom>=c.bottom)continue;
-    const amount=lavaTransfer(c,{...target,cap:dest.cap},step);
+    const amount=lavaTransfer({...c,volume:Math.min(c.volume,col.cap)},{...target,cap:dest.cap},step);
     if(amount>.0005){const accepted=this.add(x,z,dest.bottom,amount,dest.cap);c.volume-=accepted;moved+=accepted;
      const receiver=this.cells.get(key(x,z)+','+dest.bottom);
      if(receiver&&c.bottom>dest.bottom+.6&&accepted>.0005){receiver.fallTop=c.bottom+c.volume;receiver.fallUntil=(this.simulationSeconds||0)+1.5;this.mark(x,z);}}
@@ -171,13 +261,19 @@ export class RegionalLavaRuntime{
     if(before<25&&c.cool>=25)this.mark(c.x,c.z);
     if(!col.remote&&c.cool>=25&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
-     if(!near&&w.getBlockId(c.x,y,c.z)===0){
+     const nextKey=key(c.x,c.z)+','+(c.bottom+1),above=this.cells.get(nextKey);
+     if(!near&&w.getBlockId(c.x,y,c.z)===0&&(!above||above.volume+c.volume-1<=LAVA_DEPTH)){
       // Game rule: contact with a supplied water column produces obsidian.
       // Debit finite water through the existing conservative water API.
-      const wet=water?this.engine.environment.takeSurface(water,.15):0;
-      if(wet>0){this.ledger.vaporized+=wet;if(this.steam.length<128)this.steam.push({x:c.x,y:y+1,z:c.z,life:3,strength:wet});}
-      if(w.addBlock(c.x,y,c.z,wet>0?60:19)){
-       this.cells.delete(key(c.x,c.z)+','+c.bottom);c.volume-=1;this.ledger.solidified++;c.bottom+=1;this.cells.set(key(c.x,c.z)+','+c.bottom,c);c.cool=0;conversions++;this.mark(c.x,c.z);changed=true;
+      if(w.addBlock(c.x,y,c.z,19)){
+       const basins=this.engine.basins;
+       const remapped=water&&water.x===c.x&&water.z===c.z&&basins?.ownsColumn(c.x,c.z);
+       const wet=water?(remapped?basins.takeAfterSolidification(c.x,c.z,.15):this.engine.environment.takeSurface(water,.15)):0;
+       if(wet>0){w.replaceBlock?.(c.x,y,c.z,60,false);this.ledger.vaporized+=wet;if(this.steam.length<128)this.steam.push({x:c.x,y:y+1,z:c.z,life:3,strength:wet});}
+       this.cells.delete(key(c.x,c.z)+','+c.bottom);c.volume-=1;this.ledger.solidified++;c.bottom+=1;
+       if(above){above.volume+=c.volume;above.cool=0;}else if(c.volume>1e-10){this.cells.set(nextKey,c);c.cool=0;}
+       conversions++;this.mark(c.x,c.z);changed=true;
+       continue;
       }
      }
     }
@@ -197,9 +293,10 @@ export class RegionalLavaRuntime{
    if(budget--<=0)break;
    const layers=[new Map()];for(const c of this.cells.values())if(Math.floor(c.x/32)===cx&&Math.floor(c.z/32)===cz){
     const idx=(c.z-chunk.position.z)*32+c.x-chunk.position.x;
-    if(this.column(c.x,c.z,true,c.bottom)){
+    const col=this.column(c.x,c.z,true,c.bottom);
+    if(col&&col.floorId){
       let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}
-      layer.set(idx,{bottom:c.bottom,top:c.bottom+c.volume,kind:'lava',crust:c.cool>=25&&c.volume<1,fallTop:c.fallTop});
+      layer.set(idx,{bottom:c.bottom,top:c.bottom+Math.min(c.volume,col.cap),kind:'lava',crust:c.cool>=25&&c.volume<1,fallTop:c.fallTop});
     }
    }
    chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);
@@ -215,6 +312,11 @@ export function validateLavaMemory(raw,invalid=()=>{throw Error('invalidRegional
   const rows=raw.regionalLavaSeeds;
   if(!Array.isArray(rows)||rows.length>4096||new Set(rows).size!==rows.length||rows.some(k=>typeof k!=='string'||! /^-?\d+,-?\d+$/.test(k)||k.split(',').some(v=>!Number.isSafeInteger(Number(v))||Math.abs(Number(v))>100000)))return invalid();
   result.regionalLavaSeeds=[...rows];
+ }
+ if(raw.regionalLavaActivation!==undefined){
+  const rows=raw.regionalLavaActivation;
+  if(!Array.isArray(rows)||rows.length>64||new Set(rows).size!==rows.length||rows.some(k=>typeof k!=='string'||! /^-?\d+,-?\d+$/.test(k)||k.split(',').some(v=>!Number.isSafeInteger(Number(v))||Math.abs(Number(v))>100000)))return invalid();
+  result.regionalLavaActivation=[...rows];
  }
  if(raw.regionalLavaSources!==undefined){
   const rows=raw.regionalLavaSources,seen=new Set();if(!Array.isArray(rows)||rows.length>1024)return invalid();
