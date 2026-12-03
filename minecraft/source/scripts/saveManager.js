@@ -23,7 +23,7 @@ const PREVIOUS_KEY = 'minecraftjs_save_v1';
 const OLD_PARAMS_KEY = 'minecraft_params';
 const OLD_DATA_KEY = 'minecraft_data';
 const SAVE_FORMAT = 'minecraftjs-save';
-const SAVE_VERSION = 22;
+const SAVE_VERSION = 23;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_EDITED_BLOCKS = 400000;
 const BLOCK_KEY = /^(-?\d+),(-?\d+),(\d+),(\d+),(\d+)$/;
@@ -447,7 +447,7 @@ export class SaveManager {
 
   decode(raw) {
     if (!isObject(raw) || raw.format !== SAVE_FORMAT) invalidFile();
-    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
+    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
     if (!isObject(raw.world)) invalidFile();
     if (raw.world.landmarksEnabled !== undefined && typeof raw.world.landmarksEnabled !== 'boolean')invalidFile();
     const terrainVersion = raw.world.terrainVersion === undefined ? 1 : raw.world.terrainVersion;
@@ -1070,7 +1070,7 @@ export class IndexedSaveManager extends SaveManager {
         const disk=await this.store.getItem(INDEX_KEY);
         if(disk!==JSON.stringify(this.index)){this.saveFailure(Object.assign(new Error('Saved index changed; export before reloading'),{messageKey:'storageOtherTab'}),'index');this.showStatus('storageOtherTab',true);return false;}
       }
-      if(['loadLocal','switchWorld','createWorld','deleteWorld','importFile','enableMixedGeneration','expandRegionalWorld','enableRegionalRelief','enableRegionalGeology'].includes(operation)&&this.player.controls?.isLocked)this.player.controls.unlock();
+      if(['loadLocal','switchWorld','createWorld','deleteWorld','importFile','enableMixedGeneration','expandRegionalWorld','enableRegionalRelief','enableRegionalGeology','enableRegionalCaves'].includes(operation)&&this.player.controls?.isLocked)this.player.controls.unlock();
       return this[operation](...args);
     };
     try{const locks=globalThis.navigator?.locks;return await (locks?locks.request('minecraftjs-world-write',execute):execute());}
@@ -1360,6 +1360,24 @@ export class IndexedSaveManager extends SaveManager {
     }
   }
 
+  async enableRegionalCaves() {
+    const previous=this.world.regions;
+    if(!this.index||!previous||!previous.reliefVersion||!previous.geologyVersion||previous.cavesVersion||this.world.type==='lava'||this.world.terrainVersion!==TERRAIN_HYBRID_V112)return false;
+    if(this.index.worlds.length>=50){this.showStatus('worldLimit',true);return false;}
+    if(!await this.saveLocal(false))return false;
+    const current=this.currentWorld();
+    if(!current)return false;
+    try{
+      const before=this.createSnapshot(),bounds=protectedRegionalBounds(before,[...this.world.chunkIndex.keys()]);
+      const regions=validateRegionProfile({...previous,cavesVersion:1,cavesProtectedBounds:bounds},invalidFile);
+      await this.addSlot(current.name+' (backup 15.4)',before,false);
+      this.world.regions=regions;
+      this.world.terrainEpoch=(this.world.terrainEpoch||0)+1;
+      if(!await this.saveLocal(false)){this.world.regions=previous;this.world.terrainEpoch++;return false;}
+      this.showStatus('saved');return true;
+    }catch(error){this.world.regions=previous;this.showStatus('saveError',true);console.error(error);return false;}
+  }
+
   async enableRegionalGeology() {
     const previous=this.world.regions;
     if(!this.index||!previous||!previous.reliefVersion||previous.geologyVersion||this.world.type==='lava'||this.world.terrainVersion!==TERRAIN_HYBRID_V112)return false;
@@ -1404,7 +1422,7 @@ export class IndexedSaveManager extends SaveManager {
     if(!current)return false;
     try{
       const before=this.createSnapshot();
-      const regions=validateRegionProfile({...profile,reliefVersion:1,geologyVersion:1,protectedBounds:protectedRegionalBounds(before,[...this.world.chunkIndex.keys()])},invalidFile);
+      const regions=validateRegionProfile({...profile,reliefVersion:1,geologyVersion:1,cavesVersion:1,protectedBounds:protectedRegionalBounds(before,[...this.world.chunkIndex.keys()])},invalidFile);
       // The backup retains every field, including exploration and playtime.
       await this.addSlot(current.name+' (backup 15)',before,false);
       this.world.regions=regions;

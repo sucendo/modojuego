@@ -28,6 +28,7 @@ import {exposedLiquidIntervals,exposedLiquidTop} from '../scripts/liquidShell.js
 import {applyWorldPreset,biomeForType,terrainHeight} from '../scripts/worldTypes.js';
 import {regionAt,makeRegionProfile} from '../scripts/worldRegions.js';
 import {regionalGeologyColumn,regionalUndergroundBlock} from '../scripts/regionalGeology.js';
+import {regionalCaveColumn,regionalCaveAt} from '../scripts/regionalCaves.js';
 
 // Minimal 3D facade to exercise the *real* chunk code without loading WebGL.
 class Group{constructor(){this.position={x:0,y:0,z:0};this.children=[];this.userData={};} add(obj){this.children.push(obj);}remove(obj){this.children=this.children.filter(x=>x!==obj);}clear(){this.children=[];}}
@@ -72,7 +73,7 @@ const blocks=Object.fromEntries(Object.entries(ids).map(([key,id])=>[key,{id,mat
 const resources=[{id:4,scarcity:.8,scale:{x:20,y:20,z:20}},{id:5,scarcity:.85,scale:{x:40,y:40,z:40}}];
 const raw=readFileSync(new URL('../scripts/worldChunk.js',import.meta.url),'utf8')
  .replace(/^import .*;\s*$/gm,'').replace('export class WorldChunk','class WorldChunk')+'\nWorldChunk;';
-const WorldChunk=vm.runInNewContext(raw,{regionAt,regionalGeologyColumn,regionalUndergroundBlock,naturalBlockQuarterTurn,moistureSupported,setInstanceTint,copyInstanceTint,growInstanceTint,waterFlowVector,bindWaterFlow,refreshWaterFlowAttribute,continuousCorner,connectedWater,WaterTransitions,WATER_TRANSITION_SECONDS,waterTime,THREE,SimplexNoise,RNG,VoxelData,blocks,resources,
+const WorldChunk=vm.runInNewContext(raw,{regionAt,regionalGeologyColumn,regionalUndergroundBlock,regionalCaveColumn,regionalCaveAt,naturalBlockQuarterTurn,moistureSupported,setInstanceTint,copyInstanceTint,growInstanceTint,waterFlowVector,bindWaterFlow,refreshWaterFlowAttribute,continuousCorner,connectedWater,WaterTransitions,WATER_TRANSITION_SECONDS,waterTime,THREE,SimplexNoise,RNG,VoxelData,blocks,resources,
  makeFadeMaterial:()=>{},disposeFadeMaterial:()=>{},clampFade:a=>a,
  biomeForType,terrainHeight,advancedSurfaceHeight,isCave,geologyColumn,advancedUndergroundBlock,
  TERRAIN_V10,TERRAIN_HYBRID,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112,LEGACY_HEIGHT,hybridSurfaceHeight,transitionWeight,hybridHydrologyColumn,makeHybridContext,
@@ -761,7 +762,7 @@ test('regional basalt surface changes land material without changing the existin
 });
 
 test('regional geology changes only solid natural blocks and preserves cavities and water metadata',()=>{
- const p=makeRegionProfile('custom',873,[{id:'temperate',weight:100}]),old={...p};delete old.geologyVersion;
+ const p=makeRegionProfile('custom',873,[{id:'temperate',weight:100}]);delete p.cavesVersion;delete p.cavesProtectedBounds;const old={...p};delete old.geologyVersion;
  let changed=0,wet=0;
  for(let cx=-4;cx<=4&&(changed===0||wet===0);cx++)for(let cz=-4;cz<=4&&(changed===0||wet===0);cz++){
   const a=chunkAt(cx,cz,'classic',TERRAIN_V112,null,old),b=chunkAt(cx,cz,'classic',TERRAIN_V112,null,p);
@@ -776,4 +777,23 @@ test('regional geology changes only solid natural blocks and preserves cavities 
   }
  }
  assert.ok(changed>0,'must exercise a genuine solid-rock substitution');assert.ok(wet>0,'must exercise a wet column');
+});
+
+test('regional caves add dry underground cavities without removing roofs, original air or water columns',()=>{
+ const p=makeRegionProfile('custom',873,[{id:'temperate',weight:100}]),old={...p};delete old.cavesVersion;delete old.cavesProtectedBounds;
+ let opened=0,wet=0;
+ for(let cx=-5;cx<=5&&(opened===0||wet===0);cx++)for(let cz=-5;cz<=5&&(opened===0||wet===0);cz++){
+  const a=chunkAt(cx,cz,'classic',TERRAIN_V112,null,old),b=chunkAt(cx,cz,'classic',TERRAIN_V112,null,p);
+  assert.deepEqual(a.waterColumns,b.waterColumns);assert.deepEqual(a.hydrologyGround,b.hydrologyGround);
+  for(let x=0;x<32;x++)for(let z=0;z<32;z++){
+   const water=a.waterColumns[z*32+x];if(water)wet++;
+   let top=79;while(top>0&&!a.getBlockId(x,top,z))top--;
+   for(let y=0;y<80;y++){const u=a.getBlockId(x,y,z),v=b.getBlockId(x,y,z);
+    if(water||y<=3||y>top-5)assert.equal(u,v);
+    if(u===0)assert.equal(v,0,'legacy air remains air');
+    if(u!==v){assert.equal(v,0);opened++;}
+   }
+  }
+ }
+ assert.ok(opened>0,'must generate new underground space');assert.ok(wet>0);
 });

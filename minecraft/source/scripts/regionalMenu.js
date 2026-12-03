@@ -2,11 +2,13 @@ import {REGION_PRESETS,SAMULAND_REGIONS,makeRegionProfile} from './worldRegions.
 import {REGIONAL_CLIMATES} from './regionalClimate.js';
 import {RELIEF_LABELS} from './regionalRelief.js';
 import {GEOLOGY_LABELS} from './regionalGeology.js';
+import {CAVE_LABELS} from './regionalCaves.js';
 import {t} from './i18n.js';
 export function setupRegionalMenu(saves,run,type,seed){
  const mode=document.getElementById('regional-mode'),panel=document.getElementById('regional-config'),legacy=document.getElementById('legacy-preset-field'),expand=document.getElementById('expand-regional-world');
  const reliefButton=document.getElementById('enable-regional-relief');
  const geologyButton=document.getElementById('enable-regional-geology');
+ const cavesButton=document.getElementById('enable-regional-caves');
  const selected=new Map(SAMULAND_REGIONS.map(r=>[r.id,r.weight]));
  const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node;};
  const refresh=()=>{
@@ -14,6 +16,7 @@ export function setupRegionalMenu(saves,run,type,seed){
   expand.hidden=mode.value!=='custom'||!saves.currentWorld?.()||!!saves.world.regions||saves.world.terrainVersion!==6||saves.world.type==='lava';
   reliefButton.hidden=!saves.currentWorld?.()||!saves.world.regions||!!saves.world.regions.reliefVersion||saves.world.terrainVersion!==6||saves.world.type==='lava';
   geologyButton.hidden=!saves.currentWorld?.()||!saves.world.regions?.reliefVersion||!!saves.world.regions.geologyVersion||saves.world.terrainVersion!==6||saves.world.type==='lava';
+  cavesButton.hidden=!saves.currentWorld?.()||!saves.world.regions?.geologyVersion||!saves.world.regions?.reliefVersion||!!saves.world.regions.cavesVersion||saves.world.terrainVersion!==6||saves.world.type==='lava';
   panel.replaceChildren();
   if(panel.hidden)return;
   const custom=mode.value==='custom';
@@ -27,12 +30,12 @@ export function setupRegionalMenu(saves,run,type,seed){
    const chips=el('div','','regional-chips');for(const p of REGION_PRESETS){const b=el('button',p.label,'small-button');b.type='button';b.setAttribute('aria-pressed',String(selected.has(p.id)));b.addEventListener('click',()=>{if(selected.has(p.id))selected.delete(p.id);else selected.set(p.id,10);refresh();});chips.append(b);}panel.append(chips);
   }
   const list=el('div','','regional-rows');
-  for(const r of rows){const p=REGION_PRESETS.find(p=>p.id===r.id),row=el('div','','regional-row'),details=el('div');details.append(el('strong',p.label),el('small',t('climate_'+p.climate)+' · '+REGIONAL_CLIMATES[p.climate].base+' °C base · '+t('regionalHumidity')+' '+Math.round(REGIONAL_CLIMATES[p.climate].humidity*100)+' % · '+RELIEF_LABELS[p.relief]+' · '+GEOLOGY_LABELS[p.geology]));row.append(details);
+  for(const r of rows){const p=REGION_PRESETS.find(p=>p.id===r.id),row=el('div','','regional-row'),details=el('div');details.append(el('strong',p.label),el('small',t('climate_'+p.climate)+' · '+REGIONAL_CLIMATES[p.climate].base+' °C base · '+t('regionalHumidity')+' '+Math.round(REGIONAL_CLIMATES[p.climate].humidity*100)+' % · '+RELIEF_LABELS[p.relief]+' · '+GEOLOGY_LABELS[p.geology]+' · '+CAVE_LABELS[p.geology]));row.append(details);
    if(custom){const input=el('input');input.type='number';input.min='1';input.max='100';input.step='1';input.value=String(r.weight);input.setAttribute('aria-label',p.label+' %');input.addEventListener('change',()=>{selected.set(r.id,Math.max(1,Math.min(100,Math.round(Number(input.value)||1))));refresh();});row.append(input,el('span','%'));}
    else row.append(el('span',r.weight+'%'));
    list.append(row);
   }
-  panel.append(list,el('small','Fase 15.3: clima, relieve y estratos minerales regionales. Cuevas específicas, vulcanismo activo e hidrografía regional pendientes.'));
+  panel.append(list,el('small','Fase 15.4: clima, relieve, geología y cuevas regionales. Vulcanismo activo e hidrografía regional pendientes.'));
   expand.disabled=total!==100;
  };
  reliefButton.addEventListener('click',async()=>{
@@ -42,6 +45,10 @@ export function setupRegionalMenu(saves,run,type,seed){
  geologyButton.addEventListener('click',async()=>{
   if(saves.busy||!confirm('¿Activar nuevos estratos solo fuera de las zonas ya conocidas? Se guardará una copia de seguridad completa.'))return;
   if(await run('enableRegionalGeology')){refresh();alert('Geología regional activada en territorio nuevo.');}else alert('No se pudo activar la geología. Comprueba el guardado.');
+ });
+ cavesButton.addEventListener('click',async()=>{
+  if(saves.busy||!confirm('¿Activar las nuevas cuevas exclusivamente fuera de las zonas ya conocidas? Se guardará una copia de seguridad completa.'))return;
+  if(await run('enableRegionalCaves')){refresh();alert('Cuevas regionales activadas en territorio nuevo.');}else alert('No se pudieron activar las cuevas. Comprueba el guardado.');
  });
  const profile=()=>mode.value==='all'&&type.value!=='regional'?null:makeRegionProfile(mode.value,Number(seed.value)||0,[...selected].map(([id,weight])=>({id,weight})));
  mode.addEventListener('change',refresh);type.addEventListener('change',refresh);seed.addEventListener('change',refresh);
