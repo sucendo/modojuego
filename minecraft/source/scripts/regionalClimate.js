@@ -2,6 +2,7 @@ import {DAY_MS} from './dayNight.js';
 import {sampleWeather} from './weather.js';
 import {surfaceTemperature} from './snowEvolution.js';
 import {regionalClimateWeights} from './worldRegions.js';
+import {volcanicWeather} from './regionalVolcanism.js';
 // Temperatures are game-scale Celsius at reference height 12 before
 // diurnal and altitude adjustment. Humidity is a normalized relative index.
 export const REGIONAL_CLIMATES=Object.freeze({
@@ -61,6 +62,8 @@ export function createClimateSampler(world,clock){
   }
   // Repartition only the regional contribution, preserving the original
   // forecast continuously at the edge of a protected legacy area.
+  const volcano=strongest?.id==='volcanic'?volcanicWeather(profile,seed,x,z,height,instant):null;
+  if(volcano){out.temperature+=volcano.heat;out.volcanicHeat=volcano.heat;out.volcanoState=volcano.state;if(enabled)out.ash=Math.max(out.ash,volcano.ash);}
   const precipitation=localRain+localSnow,snowShare=1-smooth((out.temperature+1)/2);
   out.snow=out.snow-localSnow+precipitation*snowShare;
   out.rain=out.rain-localRain+precipitation*(1-snowShare);

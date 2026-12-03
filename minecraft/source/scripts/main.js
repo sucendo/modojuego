@@ -149,7 +149,7 @@ function animate() {
     saves.dayNight.tick(dt*1000);
     physics.update(dt, player, world);
     diagnostics.end('physics',phase);phase=diagnostics.begin();
-    if(world.type==='lava' && playerTouchesLava(world,player)){
+    if((world.type==='lava'||world.regions?.volcanoVersion===1&&world.regions.regions.some(r=>r.id==='volcanic')) && playerTouchesLava(world,player)){
       player.respawn();saves.showStatus('lavaRespawn',true);
     }
     player.update(world);

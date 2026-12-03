@@ -39,7 +39,8 @@ export class Atmosphere {
     const degrees=Math.round(surfaceTemperature(this.world.type,{...weather,hour:this.hour??8},this.height??12));
     const humidity=Number.isFinite(weather.humidity)?` · ${t('regionalHumidity')} ${Math.round(weather.humidity*100)} %`:'';
     const region=weather.climate?` · ${t('climate_'+weather.climate)}`:'';
-    const signature=`${skyIcon} ${label} · ${degrees} °C${humidity}${region}`;
+    const volcano=weather.volcanoState?` · ${t('volcano_'+weather.volcanoState)}`:'';
+    const signature=`${skyIcon} ${label} · ${degrees} °C${humidity}${region}${volcano}`;
     if(this.lastHud!==signature){this.hud.textContent=signature;this.hud.title=t('weatherForecastHelp');this.lastHud=signature;}
   }
 }

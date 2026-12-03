@@ -35,6 +35,12 @@ export function initializeLavaColumns(chunk,legacyPlane){
   chunk.waterColumns[i]=lava;
  }
 }
+// Regional lava is separate from waterColumns and never enters the water solver.
+export function regionalLavaSpans(cell,water,blockAt){
+ if(!cell)return [];
+ const liquid=water&&water.kind!=='lava'?voxelWaterColumn(water,water.bed):null;
+ return exposedLiquidIntervals(cell.bottom,cell.top,liquid?[liquid]:[],y=>lavaOcclusionId(blockAt(y)));
+}
 // Test the same voxel-column volume as the renderer, clipped by actual
 // solid geometry. Cylindrical player body uses eye Y as its upper endpoint.
 // Missing chunks are unknown, not lava. No dependency on nominal sea level.
@@ -52,6 +58,8 @@ export function playerTouchesLava(world,player){
   const lx=wx-chunk.position.x,lz=wz-chunk.position.z,index=lz*width+lx;
   const cell=chunk.waterColumns?.[index],volumes=[];
   if(cell?.kind==='lava'){const v=voxelWaterColumn(cell,chunk.hydrologyGround?.[index]);if(v)volumes.push(v);}
+  const regional=chunk.regionalLavaColumns?.get(index);
+  if(regional)volumes.push(...regionalLavaSpans(regional,cell,y=>world.getBlockId(wx,y,wz)));
   const model=world.hydrology?.environment,column=model?.columns.get(wx+','+wz);
   if(column?.chunk===chunk)for(const c of column.cavities??[]){
     if(c.kind!=='lava')continue;

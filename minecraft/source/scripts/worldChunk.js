@@ -13,6 +13,7 @@ import { biomeForType, terrainHeight } from './worldTypes.js';
 import {regionAt} from './worldRegions.js';
 import {regionalGeologyColumn,regionalUndergroundBlock} from './regionalGeology.js';
 import {regionalCaveColumn,regionalCaveAt} from './regionalCaves.js';
+import {regionalLavaPool,regionalLavaGeometry} from './regionalVolcanism.js';
 import { advancedSurfaceHeight, isCave, geologyColumn, advancedUndergroundBlock, TERRAIN_V10, LEGACY_HEIGHT } from './terrainV10.js';
 import { TERRAIN_HYBRID, hybridSurfaceHeight, transitionWeight } from './hybridTerrain.js';
 import { landmarkForChunk, paintLandmark } from './landmarks.js';
@@ -58,6 +59,7 @@ export class WorldChunk extends THREE.Group {
     this.maxFilledY = 0;
     this.waterColumns = null;
     this.naturalWaterColumns = null;
+    this.regionalLavaColumns = null;
     this.naturalWaterGround = null;
     this.hydrologyGround = null;
     this.size = size;
@@ -131,6 +133,7 @@ export class WorldChunk extends THREE.Group {
     this.maxFilledY = 0;
     this.waterColumns = null;
     this.naturalWaterColumns = null;
+    this.regionalLavaColumns = null;
     this.naturalWaterGround = null;
     this.hydrologyGround = null;
     this.hydraulicCeilings = null;
@@ -245,6 +248,7 @@ export class WorldChunk extends THREE.Group {
       // liquid depth when generating visible shoreline faces.
       this.hydrologyGround=new Float32Array(this.size.width*this.size.width).fill(-.5);
     }
+    this.regionalLavaColumns=null;
     const surface=(x,z)=>advancedSurfaceHeight(simplex,this.params,this.type,x,z,this.size.height);
     for(let x=0;x<this.size.width;x++)for(let z=0;z<this.size.width;z++){
       const wx=this.position.x+x,wz=this.position.z+z;
@@ -316,6 +320,10 @@ export class WorldChunk extends THREE.Group {
           if(regionalRock)id=regionalUndergroundBlock(simplex,wx,y,wz,height,id,regionalRock);
         }
         this.setBlockId(x,y,z,id);
+      }
+      if(this.regions?.volcanoVersion===1&&region?.id==='volcanic'){
+        const lava=regionalLavaPool(simplex,this.params,wx,wz,height,this.regions,{water:!!water,bank:!!hydro?.bank,mix,type:this.type,supported:this.getBlockId(x,height,z)!==0});
+        if(lava)(this.regionalLavaColumns??=new Map()).set(z*this.size.width+x,lava);
       }
       const seaIce=water&&hydro?.waterY===null&&this.type==='snow'&&
         freezeColumn(this.type,this.params.seed,wx,wz,water.y,'lake');
@@ -479,7 +487,22 @@ export class WorldChunk extends THREE.Group {
       }
     }
   }
+  generateRegionalLava(){
+    if(!this.regionalLavaColumns?.size)return;
+    const size=this.size.width,inside=(x,z)=>x>=0&&z>=0&&x<size&&z<size;
+    const positions=regionalLavaGeometry(this.regionalLavaColumns,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null);
+    if(!positions.length)return;
+    const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
+    const material=new THREE.MeshLambertMaterial({color:0xff6817,emissive:0xc43500,emissiveIntensity:.75,transparent:true,opacity:this.fade,side:THREE.DoubleSide});material.forceSinglePass=true;
+    const mesh=new THREE.Mesh(geometry,material);mesh.layers.set(1);mesh.userData.waterSurface=true;mesh.userData.regionalLava=true;mesh.userData.originalOpacity=1;this.add(mesh);
+  }
+  refreshRegionalLava(){
+    if(!this.regionalLavaColumns?.size)return;
+    for(const mesh of [...this.children])if(mesh.userData?.regionalLava){this.remove(mesh);mesh.geometry.dispose?.();mesh.material.dispose?.();}
+    this.generateRegionalLava();
+  }
   generateWater() {
+    this.generateRegionalLava();
     this.waterImpactEmitters=[];
     const advancedWater=this.terrainVersion===TERRAIN_V112||this.terrainVersion===TERRAIN_HYBRID_V112;
     // The legacy blanket water plane used to overlap voxel rivers, creating
@@ -999,6 +1022,7 @@ export class WorldChunk extends THREE.Group {
       this.setBlockId(x, y, z, blockId);
       this.addBlockInstance(x, y, z);
       this.dataStore.set(this.position.x, this.position.z, x, y, z, blockId);
+      this.refreshRegionalLava();
       return true;
     }
     return false;
@@ -1016,6 +1040,7 @@ export class WorldChunk extends THREE.Group {
       this.deleteBlockInstance(x, y, z);
       this.setBlockId(x, y, z, blocks.empty.id);
       this.dataStore.set(this.position.x, this.position.z, x, y, z, blocks.empty.id);
+      this.refreshRegionalLava();
       return true;
     }
     return false;

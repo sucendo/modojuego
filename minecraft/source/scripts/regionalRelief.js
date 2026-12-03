@@ -5,11 +5,15 @@ export const RELIEF_LABELS=Object.freeze({plain:'Llanuras',hills:'Colinas y vall
 const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
 const smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
 const hash=(x,z,seed,salt)=>{let h=Math.imul(x,73856093)^Math.imul(z,19349663)^Math.imul(seed,83492791)^salt;h=Math.imul(h^(h>>>16),0x45d9f3b);return ((h^(h>>>16))>>>0)/4294967296;};
-function volcano(x,z,seed){
+export function volcanoSite(x,z,seed){
  const size=224,cx=Math.floor(x/size),cz=Math.floor(z/size);
  const vx=(cx+.5)*size+(hash(cx,cz,seed,23)-.5)*36;
  const vz=(cz+.5)*size+(hash(cx,cz,seed,81)-.5)*36;
- const radius=73+hash(cx,cz,seed,103)*17,d=Math.hypot(x-vx,z-vz)/radius;
+ const radius=73+hash(cx,cz,seed,103)*17;
+ return {x:vx,z:vz,radius,activity:hash(cx,cz,seed,173),cx,cz};
+}
+function volcano(x,z,seed){
+ const site=volcanoSite(x,z,seed),d=Math.hypot(x-site.x,z-site.z)/site.radius;
  const cone=52*Math.pow(1-smooth(d),.95);
  const crater=20*(1-smooth(d/.22));
  return cone-crater;

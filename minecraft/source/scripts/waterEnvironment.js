@@ -406,7 +406,7 @@ export class WaterEnvironment {
     if(id===2)for(const [dx,dz] of SIDES)for(const dy of [-1,0,1])if([1,14].includes(w.getBlockId(x+dx,y+dy,z+dz)))neighbor=true;
     const next=evolveSoil({...source,moisture:Math.min(1,source.moisture+melt)},weather,dt,{type:w.type,height:y,covered,wet,neighbor,id});
     let finalId=id;
-    const target=soilTransition(id,next,{covered,wet,rain:weather.rain||0,jungle:weather.biome?weather.biome==='Jungle':w.type==='jungle'});
+    const target=soilTransition(id,next,{covered,wet,rain:weather.rain||0,scorching:(weather.volcanicHeat||0)>15&&(weather.ash||0)>.3,jungle:weather.biome?weather.biome==='Jungle':w.type==='jungle'});
     // Mud and dirt differ in permeability: use real physical invalidation,
     // but admit at most one such conversion per existing .25 s scan.
     const physical=id===54||target===54;
