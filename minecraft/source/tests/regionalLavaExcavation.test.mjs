@@ -47,3 +47,21 @@ test('an old pool outside the edited neighbourhood is never activated',()=>{
  const {chunk,r,tick}=fixture(true);chunk.regionalLavaColumns=new Map([[330,{bottom:10.5,top:12.5,kind:'lava'}]]);
  r.onBlockEdit(20,11,20);tick();assert.equal(r.cells.size,0);assert.equal(r.seededChunks.size,0);
 });
+
+test('excavating the floor before a legacy reservoir is adopted preserves the entire initial volume',()=>{
+ const {chunk,edits,r,tick}=fixture(true);isolate(edits);
+ chunk.regionalLavaColumns=new Map([[330,{bottom:10.5,top:12.5,kind:'lava'}]]);
+ edits.set('10,10,10',0);edits.set('10,9,10',0);chunk.hydrologyGround[330]=8.5;
+ r.onBlockEdit(10,10,10);tick();
+ assert.equal(volume(r,10,10,10.5),0);assert.equal(volume(r,10,10,8.5),2);
+ assert.equal(r.ledger.initial,2);assert.ok(Math.abs(r.balanceError())<1e-9);
+});
+test('placed wall closes a formerly open gallery while retaining lava mass',()=>{
+ const {edits,r,tick}=fixture();isolate(edits);
+ r.add(10,10,10.5,2);r.ledger.initial=2;
+ edits.set('11,11,10',0);r.onBlockEdit(11,11,10);tick();
+ const before=volume(r,10,10,10.5);assert.ok(before<2);
+ edits.set('11,11,10',19);r.onBlockEdit(11,11,10);tick();
+ assert.equal(volume(r,10,10,10.5),before);
+ assert.ok(Math.abs(r.balanceError())<1e-9);
+});

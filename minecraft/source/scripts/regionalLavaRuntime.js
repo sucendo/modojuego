@@ -66,7 +66,9 @@ export class RegionalLavaRuntime{
   if(!this.enabled())return;
   for(const [dx,dz] of [[0,0],...SIDE]){
    const nx=x+dx,nz=z+dz;
-   if(this.urgent.size<64)this.urgent.add(key(nx,nz));
+   const urgentKey=key(nx,nz);
+   if(!this.urgent.has(urgentKey)&&this.urgent.size>=64)this.urgent.delete(this.urgent.values().next().value);
+   this.urgent.add(urgentKey);
    const chunk=this.loaded(nx,nz);if(!chunk||!this.allowed(nx,nz))continue;
    const i=(nz-chunk.position.z)*32+nx-chunk.position.x;
    const pool=chunk.regionalLavaColumns?.get(i)??chunk.magmaticInitialColumns?.get(i);
@@ -98,7 +100,7 @@ export class RegionalLavaRuntime{
   return Math.min(c.bottom+c.volume,c.bottom+col.cap,dest.bottom+dest.cap)>Math.max(c.bottom,dest.bottom)+.001?dest:null;
  }
  settleDown(c){
-  if(!this.loaded(c.x,c.z))return false;
+  if(!this.loaded(c.x,c.z)||this.world.getBlockId(c.x,Math.floor(c.bottom-.5),c.z)!==0)return false;
   const dest=this.spanAt(c.x,c.z,Math.floor(c.bottom+.5),true);
   if(!dest||dest.bottom>=c.bottom||!dest.floorId)return false;
   const accepted=this.add(c.x,c.z,dest.bottom,c.volume,dest.cap);
@@ -156,7 +158,6 @@ export class RegionalLavaRuntime{
     for(const [k,c] of amounts)if(c.volume+(this.cells.get(k)?.volume??0)>LAVA_DEPTH+1e-8)return false;
     for(const c of amounts.values()){
       const admitted=this.add(c.x,c.z,c.bottom,c.volume);this.ledger.initial+=admitted;
-      if(this.urgent.size<64)this.urgent.add(key(c.x,c.z));
     }
     chunk.regionalLavaRuntimeOwned=true;this.seededChunks.add(id);this.dirty.add(id);this.engine.onChange();return true;
   }
@@ -210,7 +211,9 @@ export class RegionalLavaRuntime{
   const rotate=(rows,cursor,limit)=>Array.from({length:Math.min(limit,rows.length)},(_,i)=>rows[(cursor+i)%rows.length]);
   const nearWork=rotate(near,this.cursor,remote.length?64:96),remoteWork=rotate(remote,this.remoteCursor,near.length?32:96),local=[];
   for(let i=0;i<Math.max(nearWork.length,remoteWork.length);i++){const remoteFirst=Math.round(this.simulationSeconds*2)%2===0;if(remoteFirst&&i<remoteWork.length)local.push(remoteWork[i]);if(i<nearWork.length)local.push(nearWork[i]);if(!remoteFirst&&i<remoteWork.length)local.push(remoteWork[i]);}
-  const urgent=near.filter(c=>this.urgent.has(key(c.x,c.z))).slice(0,24);
+  const order=new Map([...this.urgent].map((k,i)=>[k,i]));
+  const urgent=near.filter(c=>order.has(key(c.x,c.z))).sort((a,b)=>order.get(key(a.x,a.z))-order.get(key(b.x,b.z))).slice(0,24);
+  if(this.urgent.size){const nearColumns=new Set(near.map(c=>key(c.x,c.z)));for(const k of this.urgent)if(!nearColumns.has(k))this.urgent.delete(k);}
   const priority=new Set(urgent);local.splice(0,local.length,...urgent,...local.filter(c=>!priority.has(c)));
   const n=Math.min(96,local.length);
   let changed=false,conversions=0,visited=0,nearVisited=0,remoteVisited=0;
@@ -218,10 +221,10 @@ export class RegionalLavaRuntime{
    if(j>0&&performance.now()-started>=2)break;visited++;
    const c=local[j];if(Math.hypot(c.x-position.x,c.z-position.z)<=96&&w.getChunk?.(Math.floor(c.x/32),Math.floor(c.z/32))?.loaded)nearVisited++;else remoteVisited++;
    this.urgent.delete(key(c.x,c.z));
+   if(Number.isFinite(c.fallTop)&&c.fallUntil!==undefined&&c.fallUntil<this.simulationSeconds){delete c.fallTop;this.mark(c.x,c.z);changed=true;}
    if(c.cool>=25&&c.volume<1)continue;
    if(this.settleDown(c)){changed=true;continue;}
    const col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom||!col.floorId)continue;
-   if(Number.isFinite(c.fallTop)&&c.fallUntil!==undefined&&c.fallUntil<this.simulationSeconds){delete c.fallTop;this.mark(c.x,c.z);changed=true;}
    // A reduced capacity limits the actual wetted height. Excess volume stays
    // accounted for and may leave through the remaining open lateral route.
    let moved=0,water=col.water;
@@ -254,13 +257,17 @@ export class RegionalLavaRuntime{
     if(before<25&&c.cool>=25)this.mark(c.x,c.z);
     if(!col.remote&&c.cool>=25&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
-     if(!near&&w.getBlockId(c.x,y,c.z)===0){
+     const nextKey=key(c.x,c.z)+','+(c.bottom+1),above=this.cells.get(nextKey);
+     if(!near&&w.getBlockId(c.x,y,c.z)===0&&(!above||above.volume+c.volume-1<=LAVA_DEPTH)){
       // Game rule: contact with a supplied water column produces obsidian.
       // Debit finite water through the existing conservative water API.
-      const wet=water?this.engine.environment.takeSurface(water,.15):0;
-      if(wet>0){this.ledger.vaporized+=wet;if(this.steam.length<128)this.steam.push({x:c.x,y:y+1,z:c.z,life:3,strength:wet});}
-      if(w.addBlock(c.x,y,c.z,wet>0?60:19)){
-       this.cells.delete(key(c.x,c.z)+','+c.bottom);c.volume-=1;this.ledger.solidified++;c.bottom+=1;this.cells.set(key(c.x,c.z)+','+c.bottom,c);c.cool=0;conversions++;this.mark(c.x,c.z);changed=true;
+      if(w.addBlock(c.x,y,c.z,19)){
+       const wet=water?this.engine.environment.takeSurface(water,.15):0;
+       if(wet>0){w.replaceBlock?.(c.x,y,c.z,60,false);this.ledger.vaporized+=wet;if(this.steam.length<128)this.steam.push({x:c.x,y:y+1,z:c.z,life:3,strength:wet});}
+       this.cells.delete(key(c.x,c.z)+','+c.bottom);c.volume-=1;this.ledger.solidified++;c.bottom+=1;
+       if(above){above.volume+=c.volume;above.cool=0;}else if(c.volume>1e-10){this.cells.set(nextKey,c);c.cool=0;}
+       conversions++;this.mark(c.x,c.z);changed=true;
+       continue;
       }
      }
     }

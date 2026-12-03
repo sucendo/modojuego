@@ -513,7 +513,7 @@ export class WorldChunk extends THREE.Group {
   }
   }
   refreshRegionalLava(){
-    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaColumns?.size&&!this.children.some(m=>m.userData?.regionalLava))return;
+    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaLayers?.some(m=>m.size)&&!this.dynamicRegionalLavaColumns?.size&&!this.children.some(m=>m.userData?.regionalLava))return;
     for(const mesh of [...this.children])if(mesh.userData?.regionalLava){this.remove(mesh);mesh.geometry.dispose?.();mesh.material.dispose?.();}
     this.generateRegionalLava();
   }
