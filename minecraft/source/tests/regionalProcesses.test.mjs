@@ -18,6 +18,7 @@ test('lava moves only down hydraulic head, never more than available or capacity
  const q=lavaTransfer(a,b,.5);assert.ok(q>0&&q<a.volume);
  assert.equal(lavaTransfer(a,{bottom:13.5,volume:0},.5),0);
  assert.equal(lavaTransfer(a,{bottom:9.5,volume:2.5},.5),0);
+ assert.equal(lavaTransfer(a,{bottom:9.5,volume:1,cap:1},.5),0);
  const total=a.volume+b.volume;a.volume-=q;b.volume+=q;assert.ok(Math.abs(a.volume+b.volume-total)<1e-10);
 });
 test('lava records are bounded, unique and survive roundtrip',()=>{

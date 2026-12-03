@@ -413,10 +413,11 @@ export class WaterEnvironment {
       if(next.admitted){this.aquifer.set(k,next.volume);this.onChange();}
     }
     const prior=this.ash.get(k),depth=prior?.y===c.top?prior.depth:0;
-    const next=clamp(depth+Math.min(8,dt)*((weather.ash||0)*.0015-(weather.rain||0)*.003),0,.18);
-    if(next>.001&&(prior||this.ash.size<ENVIRONMENT_LIMIT)){
-      this.ash.set(k,{x:c.x,z:c.z,y:c.top,depth:next});if(next!==depth)this.onChange();
-    }else if(prior){this.ash.delete(k);this.onChange();}
+    const supported=SNOW_SUPPORT.has(id)&&!surfaceWater(w,c.x,c.z);
+    const next=supported?clamp(depth+Math.min(8,dt)*((weather.ash||0)*.0015-(weather.rain||0)*.003),0,.18):0;
+    if(next>1e-8&&(prior||this.ash.size<ENVIRONMENT_LIMIT)){
+      this.ash.set(k,{x:c.x,z:c.z,y:c.top,depth:next});if(next!==depth||prior?.y!==c.top){this.snowRevision++;this.onChange();}
+    }else if(prior){this.ash.delete(k);this.snowRevision++;this.onChange();}
   }
   updateSoil(c,weather,dt,melt=0){
     const {x,z,chunk}=c,y=c.top,k=key(x,z),w=this.world,id=w.getBlockId(x,y,z),old=this.soil.get(k);
@@ -451,7 +452,7 @@ export class WaterEnvironment {
     const k=key(x,z),record=this.snow.get(k),ash=this.ash.get(k);
     if(tool==='broom'&&ash?.y===y&&this.world.getBlockId(x,y,z)&&this.world.getBlockId(x,y+1,z)===0){
       ash.depth=Math.max(0,ash.depth-.06);if(ash.depth<=.001)this.ash.delete(k);
-      this.onChange();return true;
+      this.snowRevision++;this.onChange();return true;
     }
     if(!record||record.y!==y||!this.world.getBlockId(x,y,z)||this.world.getBlockId(x,y+1,z)!==0)return false;
     if(tool==='broom'){

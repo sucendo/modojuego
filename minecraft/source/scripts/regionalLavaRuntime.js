@@ -10,7 +10,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function lavaTransfer(a,b,dt){
  const head=a.bottom+a.volume,other=b.bottom+b.volume;
  if(head<=other+.025||a.volume<=0)return 0;
- return Math.max(0,Math.min(a.volume*.25,LAVA_DEPTH-b.volume,(head-other)*.12*dt));
+ return Math.max(0,Math.min(a.volume*.25,(b.cap??LAVA_DEPTH)-b.volume,(head-other)*.12*dt));
 }
 export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegionalLava');}){
  if(rows===undefined)return [];
@@ -24,28 +24,33 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.cells=new Map();this.dirty=new Set();this.presented=new Map();this.elapsed=0;this.cursor=0;this.ledger={supplied:0,solidified:0};}
+ clear(){this.cells=new Map();this.dirty=new Set();this.presented=new Map();this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={supplied:0,solidified:0};}
  get world(){return this.engine.world;}
  enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.hydrologyVersion===1&&w.regions.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
  snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool]);}
  restore(rows){for(const [x,z,bottom,volume,cool] of rows??[]){this.cells.set(key(x,z),{x,z,bottom,volume,cool});this.mark(x,z);}}
  mark(x,z){this.dirty.add(key(Math.floor(x/32),Math.floor(z/32)));}
- column(x,z){
+ column(x,z,allowWet=false){
   const w=this.world,cx=Math.floor(x/32),cz=Math.floor(z/32);
   if(w.hybridProtectedSet?.has(key(cx,cz)))return null;
   const chunk=w.getChunk?.(cx,cz);if(!chunk?.loaded)return null;
   const i=(z-chunk.position.z)*32+x-chunk.position.x,bottom=chunk.hydrologyGround?.[i];
-  if(!Number.isFinite(bottom)||bottom<.5||bottom>75.5||bottom%1!==.5||chunk.regionalLavaColumns?.has(i)||surfaceWater(w,x,z))return null;
-  // Actual voxel edits (including roofs and dikes) are authoritative.
-  if(w.getBlockId(x,Math.floor(bottom+.5),z)!==0)return null;
-  return {chunk,i,bottom};
+  if(!Number.isFinite(bottom)||bottom<.5||bottom>75.5||bottom%1!==.5||chunk.regionalLavaColumns?.has(i))return null;
+  const water=surfaceWater(w,x,z);if(water&&!allowWet)return null;
+  // Actual solid blocks determine free capacity, including roofs/dikes.
+  let cap=0;for(let y=Math.floor(bottom+.5);y<w.chunkSize.height&&cap<LAVA_DEPTH;y++){
+   if(w.getBlockId(x,y,z)!==0)break;cap++;
+  }
+  cap=Math.min(cap,LAVA_DEPTH);if(!cap)return null;
+  return {chunk,i,bottom,cap,water};
  }
- add(x,z,bottom,volume){
+ add(x,z,bottom,volume,cap=LAVA_DEPTH){
+  if(volume<=0||cap<=0)return 0;
   const k=key(x,z);let c=this.cells.get(k);
   if(!c){if(this.cells.size>=REGIONAL_LAVA_LIMIT)return 0;c={x,z,bottom,volume:0,cool:0};this.cells.set(k,c);}
   if(c.bottom!==bottom)return 0;
-  const accepted=Math.min(volume,LAVA_DEPTH-c.volume);
-  if(accepted>0){c.volume+=accepted;c.cool=0;this.mark(x,z);}
+  const accepted=Math.max(0,Math.min(volume,cap-c.volume));
+  if(accepted>0){c.volume+=accepted;if(accepted>.01||c.cool>=25)c.cool=0;this.mark(x,z);}
   return accepted;
  }
  supply(position,clock,dt){
@@ -60,7 +65,7 @@ export class RegionalLavaRuntime{
    if(Math.hypot(x-position.x,z-position.z)>96||!regionalVolcanoAt(profile,seed,x,z))continue;
    const col=this.column(x,z);if(!col||col.chunk.naturalWaterGround?.[col.i]!==col.bottom)continue;
    if(![19,61,60].includes(w.getBlockId(x,Math.floor(col.bottom-.5),z)))continue;
-   const supplied=this.add(x,z,col.bottom,phase.output*.65*dt);
+   const supplied=this.add(x,z,col.bottom,phase.output*.65*dt,col.cap);
    this.ledger.supplied+=supplied;
   }
  }
@@ -72,27 +77,33 @@ export class RegionalLavaRuntime{
   const n=Math.min(96,local.length),start=local.length?this.cursor%local.length:0;
   let changed=false,conversions=0;
   for(let j=0;j<n;j++){
-   const c=local[(start+j)%local.length],col=this.column(c.x,c.z);if(!col||col.bottom!==c.bottom)continue;
-   let moved=0,water=null;
+   const c=local[(start+j)%local.length],col=this.column(c.x,c.z,true);if(!col||col.bottom!==c.bottom)continue;
+   if(c.cool>=25&&c.volume<1)continue; // retained, non-hazardous solid crust
+   if(c.volume>col.cap+.001)continue; // displaced by edits: preserve volume, don't teleport
+   let moved=0,water=col.water;
    for(const [dx,dz] of SIDE){
     const x=c.x+dx,z=c.z+dz,neighbor=surfaceWater(w,x,z);
     if(neighbor&&neighbor.top>=c.bottom&&neighbor.bottom<=c.bottom+c.volume){water??=neighbor;continue;}
     const dest=this.column(x,z);if(!dest)continue;
     const target=this.cells.get(key(x,z))??{bottom:dest.bottom,volume:0};
     if(target.bottom!==dest.bottom)continue;
-    const amount=lavaTransfer(c,target,step);
-    if(amount>.0005){const accepted=this.add(x,z,dest.bottom,amount);c.volume-=accepted;moved+=accepted;}
+    if(Math.min(c.bottom+c.volume,dest.bottom+dest.cap)<=Math.max(c.bottom,dest.bottom)+.001&&dest.bottom>=c.bottom)continue;
+    const amount=lavaTransfer(c,{...target,cap:dest.cap},step);
+    if(amount>.0005){const accepted=this.add(x,z,dest.bottom,amount,dest.cap);c.volume-=accepted;moved+=accepted;}
    }
-   if(moved>0){c.cool=0;this.mark(c.x,c.z);changed=true;}
-   else if(c.volume>=1){
+   if(moved>0){this.mark(c.x,c.z);changed=true;}
+   if(moved>.01)c.cool=0;
+   else if(c.volume>0){
     const before=c.cool;c.cool=clamp(c.cool+step*(water?5:1+(weather.rain||0)),0,60);changed||=c.cool!==before;
-    if(c.cool>=25&&conversions<2){
+    if(before<25&&c.cool>=25)this.mark(c.x,c.z);
+    if(c.cool>=25&&c.volume>=1&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
      if(!near&&w.getBlockId(c.x,y,c.z)===0){
       // Game rule: contact with a supplied water column produces obsidian.
       // Debit finite water through the existing conservative water API.
-      const wet=water?this.engine.environment.takeSurface(water,.15):0;
-      if(w.addBlock(c.x,y,c.z,wet>0?60:19)){
+      if(w.addBlock(c.x,y,c.z,19)){
+       const wet=water&&!(water.x===c.x&&water.z===c.z)?this.engine.environment.takeSurface(water,.15):0;
+       if(wet>0)w.replaceBlock?.(c.x,y,c.z,60,false);
        c.volume-=1;this.ledger.solidified++;c.bottom+=1;c.cool=0;conversions++;this.mark(c.x,c.z);changed=true;
       }
      }
@@ -113,7 +124,7 @@ export class RegionalLavaRuntime{
    if(budget--<=0)break;
    const cells=new Map();for(const c of this.cells.values())if(Math.floor(c.x/32)===cx&&Math.floor(c.z/32)===cz){
     const idx=(c.z-chunk.position.z)*32+c.x-chunk.position.x;
-    if(chunk.hydrologyGround?.[idx]===c.bottom)cells.set(idx,{bottom:c.bottom,top:c.bottom+c.volume,kind:'lava'});
+    if(chunk.hydrologyGround?.[idx]===c.bottom)cells.set(idx,{bottom:c.bottom,top:c.bottom+c.volume,kind:'lava',crust:c.cool>=25&&c.volume<1});
    }
    chunk.dynamicRegionalLavaColumns=cells;chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);
   }

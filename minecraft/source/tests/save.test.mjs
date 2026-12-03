@@ -1,3 +1,4 @@
+import {validateRegionalLava} from '../scripts/regionalLavaRuntime.js';
 import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES } from '../scripts/basinHydrology.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +18,7 @@ import { ExplorationTracker,validateExploration,freshExploration } from '../scri
 import { AchievementTracker,validateAchievements,freshAchievements } from '../scripts/achievements.js';
 import { migrateFogPreferences } from '../scripts/fogAtmosphere.js';
 import {validateRegionProfile,protectedRegionalBounds,makeRegionProfile} from '../scripts/worldRegions.js';
-globalThis.__testRegions={validateRegionProfile,protectedRegionalBounds};
+globalThis.__testRegions={validateRegionProfile,protectedRegionalBounds,validateRegionalLava};
 
 // The persistence module is intentionally decoupled from WebGL. Inject only
 // the block catalog and translation stub, so Node can test it without Three.js.
@@ -45,7 +46,7 @@ globalThis.__testDayNight={DayNightClock,validateDayNight,freshDayNight};
 globalThis.__testProgress={ProgressTracker,validateProgress,freshProgress};
 globalThis.__testExploration={ExplorationTracker,validateExploration,freshExploration};
 globalThis.__testAchievements={AchievementTracker,validateAchievements,freshAchievements};
-const prepared = `const {validateRegionProfile,protectedRegionalBounds}=globalThis.__testRegions; const BASIN_SAVED_COLUMNS=${BASIN_SAVED_COLUMNS}, BASIN_SAVED_NODES=${BASIN_SAVED_NODES}; const migrateFogPreferences=globalThis.__testMigrateFogPrefs; const {TERRAIN_V10,TERRAIN_V11,TERRAIN_V112,V10_HEIGHT,LEGACY_HEIGHT}=globalThis.__testTerrain; const {TERRAIN_HYBRID,HYBRID_BLEND_BLOCKS,collectProtectedChunks,validateHybrid}=globalThis.__testHybrid; const {TERRAIN_HYBRID_V112,HYBRID_V112_SOURCES,validateHydrologyHybrid}=globalThis.__testHydroHybrid; const {ExplorationTracker,validateExploration,freshExploration}=globalThis.__testExploration; const {AchievementTracker,validateAchievements,freshAchievements}=globalThis.__testAchievements; const {DayNightClock,validateDayNight,freshDayNight}=globalThis.__testDayNight; const {ProgressTracker,validateProgress,freshProgress}=globalThis.__testProgress; const {PlaytimeTracker,validatePlaytime,emptyPlaytime}=globalThis.__testPlaytime; const validateStations = globalThis.__validateStations; const resources = globalThis.__testResources; const t = globalThis.__testTranslate; const ITEM_CATALOG = globalThis.__testCatalog; const createStartingInventory = globalThis.__createStartingInventory; const WORLD_TYPES = globalThis.__testWorldTypes; const normalizeWorldType = globalThis.__testNormalize; const applyWorldPreset = globalThis.__testApplyPreset;\n${code}`;
+const prepared = `const {validateRegionProfile,protectedRegionalBounds,validateRegionalLava}=globalThis.__testRegions; const BASIN_SAVED_COLUMNS=${BASIN_SAVED_COLUMNS}, BASIN_SAVED_NODES=${BASIN_SAVED_NODES}; const migrateFogPreferences=globalThis.__testMigrateFogPrefs; const {TERRAIN_V10,TERRAIN_V11,TERRAIN_V112,V10_HEIGHT,LEGACY_HEIGHT}=globalThis.__testTerrain; const {TERRAIN_HYBRID,HYBRID_BLEND_BLOCKS,collectProtectedChunks,validateHybrid}=globalThis.__testHybrid; const {TERRAIN_HYBRID_V112,HYBRID_V112_SOURCES,validateHydrologyHybrid}=globalThis.__testHydroHybrid; const {ExplorationTracker,validateExploration,freshExploration}=globalThis.__testExploration; const {AchievementTracker,validateAchievements,freshAchievements}=globalThis.__testAchievements; const {DayNightClock,validateDayNight,freshDayNight}=globalThis.__testDayNight; const {ProgressTracker,validateProgress,freshProgress}=globalThis.__testProgress; const {PlaytimeTracker,validatePlaytime,emptyPlaytime}=globalThis.__testPlaytime; const validateStations = globalThis.__validateStations; const resources = globalThis.__testResources; const t = globalThis.__testTranslate; const ITEM_CATALOG = globalThis.__testCatalog; const createStartingInventory = globalThis.__createStartingInventory; const WORLD_TYPES = globalThis.__testWorldTypes; const normalizeWorldType = globalThis.__testNormalize; const applyWorldPreset = globalThis.__testApplyPreset;\n${code}`;
 const { SaveManager, IndexedSaveManager } = await import(`data:text/javascript;base64,${Buffer.from(prepared).toString('base64')}`);
 
 const local = new Map();

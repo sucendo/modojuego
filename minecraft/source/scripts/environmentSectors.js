@@ -26,7 +26,7 @@ const receiverVolume=(w,m,c)=>{if(!c.outdoor)return m.water.get(key(c.x,c.z)+','
 const sameSurface=(a,b)=>a?.chunk===b?.chunk&&a?.water?.bottom===b?.water?.bottom&&a?.water?.top===b?.water?.top&&a?.water?.kind===b?.water?.kind;
 export class EnvironmentSectors{
  constructor(world){this.world=world;this.clear();}
- clear(){this.caves=new Map();this.falls=new Map();this.surfaces=new Map();this.snow=new Map();this.snowSupports=new Map();this.dirtyWater=new Set();this.dirtySnow=new Set();this.edited=new Set();this.nextExpiry=Infinity;}
+ clear(){this.caves=new Map();this.falls=new Map();this.surfaces=new Map();this.snow=new Map();this.ash=new Map();this.snowSupports=new Map();this.dirtyWater=new Set();this.dirtySnow=new Set();this.edited=new Set();this.nextExpiry=Infinity;}
  invalidate(x,z){dirtyNeighbours(this.dirtyWater,x,z);dirtyNeighbours(this.dirtySnow,x,z);this.edited.add(key(x,z));}
  waterPlan(model,now){
   const loaded=chunkLookup(this.world);
@@ -124,7 +124,21 @@ export class EnvironmentSectors{
    next.set(k,v);add(groups,sectorKey(c.x,c.z),v);
   }
   for(const [k,c] of this.snow)if(!next.has(k))dirtyNeighbours(dirty,c.x,c.z);
-  this.snow=next;this.snowSupports=supports;this.edited.clear();
-  return {groups,dirty,neighbors:next};
+  // Ash uses the same bounded sector queue as snow, but has its own mesh
+  // and saved depth. A snow cover hides the ash beneath it.
+  const ashGroups=new Map(),ashNext=new Map();
+  for(const [k,c] of model.ash??[]){
+   if(c.depth<=.001||next.get(k)?.depth>.001&&next.get(k).y===c.y)continue;
+   const chunk=loaded(c.x,c.z);if(!chunk)continue;
+   const id=this.world.getBlockId(c.x,c.y,c.z),above=this.world.getBlockId(c.x,c.y+1,c.z);
+   if(!id||above!==0)continue;
+   const old=this.ash.get(k),same=old?.chunk===chunk&&old.y===c.y&&old.id===id;
+   const depth=same&&close(old.depth,c.depth)?old.depth:c.depth;
+   const v={...c,id,chunk,depth,ice:0};ashNext.set(k,v);add(ashGroups,sectorKey(c.x,c.z),v);
+   if(!same||old.depth!==depth)dirtyNeighbours(dirty,c.x,c.z);
+  }
+  for(const [k,c] of this.ash)if(!ashNext.has(k))dirtyNeighbours(dirty,c.x,c.z);
+  this.ash=ashNext;this.snow=next;this.snowSupports=supports;this.edited.clear();
+  return {groups,dirty,neighbors:next,ashGroups,ashNeighbors:ashNext};
  }
 }
