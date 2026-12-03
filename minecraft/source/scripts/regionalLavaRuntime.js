@@ -181,13 +181,42 @@ export class RegionalLavaRuntime{
   // The shaft was generated up to the underside of the crater. Only the
   // original two natural cap voxels may be opened; an edited plug or a
   // structure is never removed. All other unknown/solid routes stay shut.
-  pressureOutlet(site,port,position,mayOpen=false){
-   const w=this.world,{x,z}=port,chunk=this.loaded(x,z);
+  pressureOutlet(site,port,position,mayOpen=false,maxLift=Infinity){
+   const central=this.shaftOutlet(port,port.x,port.z,Math.floor(port.bottom+.5),position,mayOpen,maxLift);
+   if(central)return central;
+   // A narrow lateral fissure can also feed a vertical exit if the actual
+   // horizontal and vertical gallery is open. Do not invent a conduit.
+   const angle=site.activity*2*Math.PI,dx=Math.cos(angle),dz=Math.sin(angle);
+   const from=Math.max(10,Math.floor(port.bottom+.5));
+   for(const distance of [4,8,12,16]){
+    const x=Math.round(port.x+dx*distance),z=Math.round(port.z+dz*distance);
+    if(!this.fissureOpen(port,x,z,from))continue;
+    const outlet=this.shaftOutlet(port,x,z,from,position,mayOpen,maxLift);
+    if(outlet)return outlet;
+   }
+   return null;
+  }
+  fissureOpen(port,x,z,y){
+   const w=this.world;let px=port.x,pz=port.z;
+   const steps=Math.max(Math.abs(x-px),Math.abs(z-pz));
+   if(!steps||steps>20||y>=w.chunkSize.height)return false;
+   const open=(a,b)=>this.allowed(a,b)&&!!this.loaded(a,b)&&w.getBlockId(a,y,b)===0;
+   if(!open(px,pz))return false;
+   for(let i=1;i<=steps;i++){
+    const nx=Math.round(port.x+(x-port.x)*i/steps),nz=Math.round(port.z+(z-port.z)*i/steps);
+    if(!open(nx,nz))return false;
+    if(nx!==px&&nz!==pz&&!open(nx,pz)&&!open(px,nz))return false;
+    px=nx;pz=nz;
+   }
+   return true;
+  }
+  shaftOutlet(port,x,z,from,position,mayOpen,maxLift){
+   const w=this.world,chunk=this.loaded(x,z);
    if(!chunk||!w.dataStore?.get)return null;
    const idx=(z-chunk.position.z)*32+x-chunk.position.x;
    const original=chunk.naturalWaterGround?.[idx];
    if(!Number.isFinite(original)||original<=port.bottom+3)return null;
-   const capTop=Math.floor(original-.5),from=Math.floor(port.bottom+.5);
+   const capTop=Math.floor(original-.5);
    const plugs=[];
    for(let y=from;y<=capTop;y++){
     const block=w.getBlockId(x,y,z);
@@ -204,7 +233,7 @@ export class RegionalLavaRuntime{
    // not prevent flow if its underside remains open at the transfer height.
    for(const [dx,dz] of SIDE)for(let distance=1;distance<=4;distance++){
     const nx=x+dx*distance,nz=z+dz*distance,target=this.column(nx,nz,false);
-    if(!target||target.remote||!target.floorId||target.bottom<original-2||target.bottom>original+2)continue;
+    if(!target||target.remote||!target.floorId||target.bottom<original-2||target.bottom>original+2||target.bottom-port.bottom>=maxLift)continue;
     const y=Math.floor(target.bottom+.5);let open=true;
     for(let n=1;n<distance;n++){const px=x+dx*n,pz=z+dz*n;if(!this.loaded(px,pz)||!this.allowed(px,pz)||w.getBlockId(px,y,pz)!==0){open=false;break;}}
     if(!open)continue;
@@ -213,7 +242,7 @@ export class RegionalLavaRuntime{
     const existing=this.cells.get(key(nx,nz)+','+target.bottom);
     if((existing?.volume??0)>=target.cap-.001)continue;
     for(const yy of plugs){if(!w.removeBlock(x,yy,z))return null;}
-    return {...target,x:nx,z:nz,shaftX:x,shaftZ:z,shaftTop:y+.5};
+    return {...target,x:nx,z:nz,shaftX:x,shaftZ:z,shaftTop:y+.5,shaftBottom:from-.5};
    }
    return null;
   }
@@ -246,12 +275,16 @@ export class RegionalLavaRuntime{
    const integral=eruptionOutputBetween(site,from,now);
    source.blocked=true;source.outflow=0;
    if(cell&&volume>.001&&source.pressure>.2&&integral>0){
-    const outlet=this.pressureOutlet(site,port,position,true);
+    const outlet=this.pressureOutlet(site,port,position,true,source.pressure*96);
     if(outlet){
      const existing=this.cells.get(key(outlet.x,outlet.z)+','+outlet.bottom);
      const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free:Math.max(0,outlet.cap-(existing?.volume??0)),elapsed,eruptionIntegral:integral});
      const delivered=this.add(outlet.x,outlet.z,outlet.bottom,amount,outlet.cap);
      if(delivered){cell.volume-=delivered;cell.cool=0;source.outflow=delivered;this.mark(cell.x,cell.z);
+      // A render-only transport column does not enter the mass balance or
+      // invent stored magma. It expires when no magma is being emitted.
+      if(outlet.shaftX===port.x&&outlet.shaftZ===port.z){cell.riseTop=outlet.shaftTop;cell.riseUntil=this.simulationSeconds+1.5;}
+      source.pressure=magmaPressure(cell.volume,port.cap,activity.pressure);
       if(cell.volume<=1e-10)this.cells.delete(k);
      }
      source.blocked=false;
@@ -324,6 +357,7 @@ export class RegionalLavaRuntime{
    const c=local[j];if(Math.hypot(c.x-position.x,c.z-position.z)<=96&&w.getChunk?.(Math.floor(c.x/32),Math.floor(c.z/32))?.loaded)nearVisited++;else remoteVisited++;
    this.urgent.delete(key(c.x,c.z));
    if(Number.isFinite(c.fallTop)&&c.fallUntil!==undefined&&c.fallUntil<this.simulationSeconds){delete c.fallTop;this.mark(c.x,c.z);changed=true;}
+   if(Number.isFinite(c.riseTop)&&c.riseUntil<this.simulationSeconds){delete c.riseTop;this.mark(c.x,c.z);changed=true;}
    if(c.cool>=25&&c.volume<1)continue;
    if(this.settleDown(c)){changed=true;continue;}
    const col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom||!col.floorId)continue;
@@ -397,7 +431,7 @@ export class RegionalLavaRuntime{
     const col=this.column(c.x,c.z,true,c.bottom);
     if(col&&col.floorId){
       let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}
-      layer.set(idx,{bottom:c.bottom,top:c.bottom+Math.min(c.volume,col.cap),kind:'lava',crust:c.cool>=25&&c.volume<1,fallTop:c.fallTop});
+      layer.set(idx,{bottom:c.bottom,top:c.bottom+Math.min(c.volume,col.cap),kind:'lava',crust:c.cool>=25&&c.volume<1,fallTop:c.fallTop,riseTop:c.riseTop});
     }
    }
    chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);

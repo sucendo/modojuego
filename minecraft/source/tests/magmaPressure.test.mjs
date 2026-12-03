@@ -53,3 +53,25 @@ test('connected source memory roundtrips and rejects unknown marker',()=>{
  assert.throws(()=>validateLavaMemory({regionalLavaSources:[[10,10,250,1,100,2]]}));
  assert.deepEqual(validateLavaMemory({regionalLavaSources:[[10,10,200,5,100]]}),{regionalLavaSources:[[10,10,200,5,100]]});
 });
+
+test('insufficient pressure never removes natural cap',()=>{
+ const {r,world,site}=fixture(),port=r.chamberPort(site);
+ assert.equal(r.pressureOutlet(site,port,{x:20,y:40,z:20},true,10),null);
+ assert.equal(world.getBlockId(10,30,10),19);
+});
+test('a physically opened lateral fissure can discharge when central shaft is blocked',()=>{
+ const {r,world,site,blocks}=fixture(),port=r.chamberPort(site);
+ blocks.set('10,18,10',19);
+ for(let x=11;x<=14;x++)blocks.set(x+',10,10',0);
+ for(let y=10;y<=31;y++)blocks.set('14,'+y+',10',0);
+ const outlet=r.pressureOutlet(site,port,{x:20,y:40,z:20},true,96);
+ assert.ok(outlet);assert.equal(outlet.shaftX,14);
+ blocks.set('12,10,10',19);assert.equal(r.pressureOutlet(site,port,{x:20,y:40,z:20},true,96),null);
+});
+test('existing independent reserve migrates once without resetting the drained chamber',()=>{
+ const {r,site}=fixture(),id='10,10',source={remaining:17,pending:3,lastTime:0};r.sources.set(id,source);r.ledger.initial=3;
+ const clock={day:1,timeMs:1000};r.connectedSupply(id,site,source,{x:20,y:40,z:20},clock,1,1);
+ assert.ok(source.connected);assert.ok(Math.abs(r.total()-20)<1e-8);assert.ok(Math.abs(r.balanceError())<1e-8);
+ const initial=r.ledger.initial;r.connectedSupply(id,site,source,{x:20,y:40,z:20},clock,1,1);
+ assert.equal(r.ledger.initial,initial);assert.ok(Math.abs(r.balanceError())<1e-8);
+});
