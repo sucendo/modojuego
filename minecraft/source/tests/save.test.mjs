@@ -1,4 +1,4 @@
-import {validateRegionalLava} from '../scripts/regionalLavaRuntime.js';
+import {validateRegionalLava,validateLavaMemory} from '../scripts/regionalLavaRuntime.js';
 import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES } from '../scripts/basinHydrology.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ import { ExplorationTracker,validateExploration,freshExploration } from '../scri
 import { AchievementTracker,validateAchievements,freshAchievements } from '../scripts/achievements.js';
 import { migrateFogPreferences } from '../scripts/fogAtmosphere.js';
 import {validateRegionProfile,protectedRegionalBounds,makeRegionProfile} from '../scripts/worldRegions.js';
-globalThis.__testRegions={validateRegionProfile,protectedRegionalBounds,validateRegionalLava};
+globalThis.__testRegions={validateRegionProfile,protectedRegionalBounds,validateRegionalLava,validateLavaMemory,makeRegionProfile};
 
 // The persistence module is intentionally decoupled from WebGL. Inject only
 // the block catalog and translation stub, so Node can test it without Three.js.
@@ -46,7 +46,7 @@ globalThis.__testDayNight={DayNightClock,validateDayNight,freshDayNight};
 globalThis.__testProgress={ProgressTracker,validateProgress,freshProgress};
 globalThis.__testExploration={ExplorationTracker,validateExploration,freshExploration};
 globalThis.__testAchievements={AchievementTracker,validateAchievements,freshAchievements};
-const prepared = `const {validateRegionProfile,protectedRegionalBounds,validateRegionalLava}=globalThis.__testRegions; const BASIN_SAVED_COLUMNS=${BASIN_SAVED_COLUMNS}, BASIN_SAVED_NODES=${BASIN_SAVED_NODES}; const migrateFogPreferences=globalThis.__testMigrateFogPrefs; const {TERRAIN_V10,TERRAIN_V11,TERRAIN_V112,V10_HEIGHT,LEGACY_HEIGHT}=globalThis.__testTerrain; const {TERRAIN_HYBRID,HYBRID_BLEND_BLOCKS,collectProtectedChunks,validateHybrid}=globalThis.__testHybrid; const {TERRAIN_HYBRID_V112,HYBRID_V112_SOURCES,validateHydrologyHybrid}=globalThis.__testHydroHybrid; const {ExplorationTracker,validateExploration,freshExploration}=globalThis.__testExploration; const {AchievementTracker,validateAchievements,freshAchievements}=globalThis.__testAchievements; const {DayNightClock,validateDayNight,freshDayNight}=globalThis.__testDayNight; const {ProgressTracker,validateProgress,freshProgress}=globalThis.__testProgress; const {PlaytimeTracker,validatePlaytime,emptyPlaytime}=globalThis.__testPlaytime; const validateStations = globalThis.__validateStations; const resources = globalThis.__testResources; const t = globalThis.__testTranslate; const ITEM_CATALOG = globalThis.__testCatalog; const createStartingInventory = globalThis.__createStartingInventory; const WORLD_TYPES = globalThis.__testWorldTypes; const normalizeWorldType = globalThis.__testNormalize; const applyWorldPreset = globalThis.__testApplyPreset;\n${code}`;
+const prepared = `const {validateRegionProfile,protectedRegionalBounds,validateRegionalLava,validateLavaMemory,makeRegionProfile}=globalThis.__testRegions; const BASIN_SAVED_COLUMNS=${BASIN_SAVED_COLUMNS}, BASIN_SAVED_NODES=${BASIN_SAVED_NODES}; const migrateFogPreferences=globalThis.__testMigrateFogPrefs; const {TERRAIN_V10,TERRAIN_V11,TERRAIN_V112,V10_HEIGHT,LEGACY_HEIGHT}=globalThis.__testTerrain; const {TERRAIN_HYBRID,HYBRID_BLEND_BLOCKS,collectProtectedChunks,validateHybrid}=globalThis.__testHybrid; const {TERRAIN_HYBRID_V112,HYBRID_V112_SOURCES,validateHydrologyHybrid}=globalThis.__testHydroHybrid; const {ExplorationTracker,validateExploration,freshExploration}=globalThis.__testExploration; const {AchievementTracker,validateAchievements,freshAchievements}=globalThis.__testAchievements; const {DayNightClock,validateDayNight,freshDayNight}=globalThis.__testDayNight; const {ProgressTracker,validateProgress,freshProgress}=globalThis.__testProgress; const {PlaytimeTracker,validatePlaytime,emptyPlaytime}=globalThis.__testPlaytime; const validateStations = globalThis.__validateStations; const resources = globalThis.__testResources; const t = globalThis.__testTranslate; const ITEM_CATALOG = globalThis.__testCatalog; const createStartingInventory = globalThis.__createStartingInventory; const WORLD_TYPES = globalThis.__testWorldTypes; const normalizeWorldType = globalThis.__testNormalize; const applyWorldPreset = globalThis.__testApplyPreset;\n${code}`;
 const { SaveManager, IndexedSaveManager } = await import(`data:text/javascript;base64,${Buffer.from(prepared).toString('base64')}`);
 
 const local = new Map();
@@ -654,21 +654,14 @@ test('v9 imports continue using legacy generator and 32-block edits even after v
   assert.throws(()=>saves.decode({...snap,world:{...snap.world,terrainVersion:2}}),/invalidFile/);
 });
 
-test('opening a previous-version world upgrades only unexplored chunks automatically',()=>{
-  local.clear();
-  const {saves,world}=fixture();
+test('opening and switching an older world retains its generator without automatic evolution',()=>{
+  local.clear();const {saves,world}=fixture();
   const previous=saves.createSnapshot();previous.version=9;delete previous.world.terrainVersion;
   local.set('minecraftjs_save_v1',JSON.stringify(previous));
-  assert.equal(saves.initialize(),true);
-  assert.equal(world.chunkSize.height,V10_HEIGHT);
-  assert.equal(world.terrainVersion,TERRAIN_HYBRID_V112);
-  assert.equal(world.hybrid.sourceVersion,1);
+  assert.equal(saves.initialize(),true);assert.equal(world.chunkSize.height,LEGACY_HEIGHT);assert.equal(world.terrainVersion,1);
   const original=saves.currentWorld().id;
   assert.equal(saves.createWorld('Cueva',834,'snow'),true);
-  assert.equal(world.chunkSize.height,V10_HEIGHT);
-  assert.equal(saves.switchWorld(original),true);
-  assert.equal(world.chunkSize.height,V10_HEIGHT);
-  assert.equal(world.terrainVersion,TERRAIN_HYBRID_V112);
+  assert.equal(saves.switchWorld(original),true);assert.equal(world.terrainVersion,1);
 });
 
 test('v10.1 opt-in freezes old explored chunks and constructions before generating v10 terrain',()=>{
@@ -854,38 +847,13 @@ test('v11.4.1 river networks and their original transition edges survive the v11
     hydrographyV2BaseChunks:['1,1']}}}),/invalidFile/);
 });
 
-test('v11.2.1 migrates an old stored world without prompts and freezes original edits',()=>{
-  local.clear();
-  const {saves,world}=fixture();
-  const old=saves.createSnapshot();
-  old.version=13;old.world.terrainVersion=TERRAIN_V11;
-  old.world.blocks['-8,13,2,2,1']=9;
-  old.exploration.explored=['1,1'];
-  const id='wabcdef123';
-  local.set(saves.slotKey(id),JSON.stringify(old));
-  local.set('minecraftjs_worlds_v2',JSON.stringify({version:2,activeId:id,
-    worlds:[{id,name:'Casa antigua',type:'classic',seed:0,terrainVersion:4,savedAt:old.savedAt}]}));
-  const oldConfirm=window.confirm;
-  window.confirm=()=>{throw new Error('migration must not request permission');};
-  try {assert.equal(saves.initialize(),true);}finally{window.confirm=oldConfirm;}
-  assert.equal(world.terrainVersion,TERRAIN_HYBRID_V112);
-  assert.equal(world.hybrid.sourceVersion,TERRAIN_V11);
-  assert.ok(world.hybridProtectedSet.has('-8,13'));
-  assert.ok(world.hybridProtectedSet.has('1,1'));
-  assert.ok(world.hybridProtectedSet.has('1,1'));
-  assert.equal(world.dataStore.data['-8,13,2,2,1'],9);
-  const migrated=JSON.parse(local.get(saves.slotKey(id)));
-  assert.equal(migrated.version,24);
-  assert.equal(migrated.world.terrainVersion,6);
-  assert.equal(saves.currentWorld().terrainVersion,6);
-  const frozen=structuredClone(migrated.world.hybrid.protectedChunks);
-  saves.exploration.observe({x:10000,z:10000});
-  assert.equal(saves.saveLocal(false),true);
-  assert.deepEqual(JSON.parse(local.get(saves.slotKey(id))).world.hybrid.protectedChunks,frozen);
-  const reopened=fixture();
-  reopened.saves.apply(reopened.saves.decode(JSON.parse(local.get(saves.slotKey(id)))));
-  assert.equal(reopened.world.terrainVersion,6);
-  assert.deepEqual(reopened.world.hybrid.protectedChunks,frozen);
+test('loading an old slot leaves its generator and persistent bytes unchanged',()=>{
+ local.clear();const {saves,world}=fixture();const old=saves.createSnapshot();
+ old.version=13;old.world.terrainVersion=TERRAIN_V11;old.world.blocks['-8,13,2,2,1']=9;
+ const id='wabcdef123',json=JSON.stringify(old);
+ local.set(saves.slotKey(id),json);local.set('minecraftjs_worlds_v2',JSON.stringify({version:2,activeId:id,worlds:[{id,name:'Casa antigua',type:'classic',seed:0,terrainVersion:4,savedAt:old.savedAt}]}));
+ assert.equal(saves.initialize(),true);assert.equal(world.terrainVersion,TERRAIN_V11);assert.equal(local.get(saves.slotKey(id)),json);
+ assert.equal(world.dataStore.data['-8,13,2,2,1'],9);
 });
 
 test('existing v10.1 mixed worlds upgrade automatically without losing two old generators',()=>{
@@ -904,7 +872,7 @@ test('existing v10.1 mixed worlds upgrade automatically without losing two old g
   assert.ok(world.hybridLegacySet.has('-9,0'));
 });
 
-test('importing an older world upgrades it without a separate activation step',async()=>{
+test('importing an older world preserves its generator until voluntary evolution',async()=>{
   local.clear();const {saves,world}=fixture();
   assert.equal(saves.initialize(),true);
   const old=saves.createSnapshot();
@@ -917,12 +885,11 @@ test('importing an older world upgrades it without a separate activation step',a
   const previous=window.confirm;
   window.confirm=()=>{throw new Error('no prompt expected');};
   try{assert.equal(await saves.importFile(file),true);}finally{window.confirm=previous;}
-  assert.equal(world.terrainVersion,6);
-  assert.ok(world.hybridProtectedSet.has('8,8'));
+  assert.equal(world.terrainVersion,TERRAIN_V11);
   assert.equal(world.dataStore.data['8,8,4,18,4'],17);
-  assert.equal(saves.currentWorld().terrainVersion,6);
+  assert.equal(saves.currentWorld().terrainVersion,TERRAIN_V11);
   const saved=JSON.parse(local.get(saves.slotKey(saves.index.activeId)));
-  assert.equal(saved.world.terrainVersion,6);
+  assert.equal(saved.world.terrainVersion,TERRAIN_V11);
   assert.equal(saved.version,24);
 });
 
@@ -1180,4 +1147,44 @@ test('volcanism upgrade protects explored terrain and preserves the exact pre-up
  const backup=x.saves.listWorlds().find(w=>w.name.includes('backup 15.5'));assert.ok(backup);
  const saved=JSON.parse(await store.getItem('minecraftjs_slot_'+backup.id));assert.equal(saved.world.regions.volcanoVersion,undefined);assert.deepEqual(saved.world.blocks,x.world.dataStore.data);
  const reopened=asyncFixture(store);assert.ok(await reopened.saves.run('initialize'));assert.deepEqual(reopened.world.regions,x.world.regions);
+});
+
+test('universal evolution selects an inactive world, backs it up and leaves the active world untouched',async()=>{
+ local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
+ assert.ok(await x.saves.run('createWorld','Pruebas',42,'classic'));
+ const target=x.saves.index.activeId;
+ assert.ok(await x.saves.run('createWorld','Samuland',2397,'snow'));
+ const samuland=x.saves.index.activeId,samuBefore=await store.getItem(x.saves.slotKey(samuland)),before=await store.getItem(x.saves.slotKey(target));
+ assert.ok((await x.saves.inspectEvolution(target)).available);
+ assert.equal(await x.saves.run('evolveWorld',target),target);
+ assert.equal(x.saves.index.activeId,samuland);assert.equal(x.world.type,'snow');
+ assert.equal(await store.getItem(x.saves.slotKey(samuland)),samuBefore);
+ const meta=x.saves.index.worlds.find(w=>w.id===target);
+ assert.equal(await store.getItem(x.saves.slotKey(meta.evolutionBackupId)),before);
+ const upgraded=JSON.parse(await store.getItem(x.saves.slotKey(target))),old=JSON.parse(before);
+ assert.equal(upgraded.world.regions.processVersion,2);
+ assert.deepEqual(upgraded.world.blocks,old.world.blocks);assert.deepEqual(upgraded.world.hydrology,old.world.hydrology);
+ assert.deepEqual(upgraded.exploration,old.exploration);assert.deepEqual(upgraded.player,old.player);
+ assert.ok(upgraded.world.regions.evolutionBounds);assert.deepEqual(x.saves.decode(JSON.parse(JSON.stringify(upgraded))).world.regions,upgraded.world.regions);
+ assert.ok(await x.saves.run('restoreEvolution',target));assert.equal(await store.getItem(x.saves.slotKey(target)),before);
+});
+test('experimental integral evolution creates independent copy and preserves source bytes',async()=>{
+ local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
+ const id=x.saves.index.activeId;await x.saves.run('saveLocal',false);const before=await store.getItem(x.saves.slotKey(id));
+ const created=await x.saves.run('evolveWorld',id,{experimental:true});assert.ok(created&&created!==id);
+ assert.equal(x.saves.index.activeId,id);assert.equal(await store.getItem(x.saves.slotKey(id)),before);
+ const copy=JSON.parse(await store.getItem(x.saves.slotKey(created)));assert.equal(copy.world.regions.processVersion,2);assert.equal(copy.world.regions.evolutionBounds,undefined);
+ assert.equal(x.saves.index.worlds.length,3);
+});
+test('failed evolution transaction leaves every world and index byte intact',async()=>{
+ local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
+ const before=JSON.stringify([...store.data]),index=JSON.stringify(x.saves.index);store.fail=true;
+ assert.equal(await x.saves.run('evolveWorld',x.saves.index.activeId),false);
+ assert.equal(JSON.stringify([...store.data]),before);assert.equal(JSON.stringify(x.saves.index),index);
+});
+test('loading through IndexedDB never rewrites an old generator',async()=>{
+ local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
+ const id=x.saves.index.activeId,raw=JSON.parse(await store.getItem(x.saves.slotKey(id)));
+ raw.world.terrainVersion=4;delete raw.world.hybrid;const json=JSON.stringify(raw);await store.setItem(x.saves.slotKey(id),json);
+ const reopened=asyncFixture(store);assert.ok(await reopened.saves.run('initialize'));assert.equal(reopened.world.terrainVersion,4);assert.equal(await store.getItem(x.saves.slotKey(id)),json);
 });

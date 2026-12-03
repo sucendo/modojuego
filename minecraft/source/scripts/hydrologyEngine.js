@@ -875,6 +875,7 @@ export class HydrologyEngine {
     if (this.world?.hybrid?.hydrographyVersion >= 1)
       return { version: HYDROLOGY_SCHEMA, cells: [], environment,
         ...(this.regionalLava.cells.size?{regionalLava:this.regionalLava.snapshot()}:{}),
+        regionalLavaSeeds:[...this.regionalLava.seededChunks],regionalLavaSources:[...this.regionalLava.sources].map(([k,v])=>[...k.split(',').map(Number),v.remaining]),
         ...(this.basins.columns.size||this.basins.restored.size?{basins:this.basins.snapshot()}:{}),
         suppressed: [...this.suppressedNatural].slice(0, HYDROLOGY_LIMIT)
           .map(k => k.split(',').map(Number)),
@@ -896,7 +897,11 @@ export class HydrologyEngine {
     if (!snapshot || !Array.isArray(snapshot.cells)) return;
     this.environment.restore(snapshot.environment);
     this.basins.restore(snapshot.basins);
-    if(this.regionalLava.enabled())this.regionalLava.restore(snapshot.regionalLava);
+    if(this.regionalLava.enabled()){
+      this.regionalLava.restore(snapshot.regionalLava);
+      this.regionalLava.seededChunks=new Set(snapshot.regionalLavaSeeds||[]);
+      this.regionalLava.sources=new Map((snapshot.regionalLavaSources||[]).map(([x,z,remaining])=>[x+','+z,{remaining}]));
+    }
     if (this.world?.hybrid?.hydrographyVersion >= 1) {
       // Old conservative cells were transient and could contain the water
       // depletion bug. Player structures and natural rivers are not reset.

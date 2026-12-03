@@ -8,6 +8,7 @@ import {roofConductance,seepageRate,CAVE_EVAPORATION_SCALE} from './caveSeepage.
 import {liquidProfile,WATER_PROFILE} from './liquidProfiles.js';
 import {lavaOcclusionId} from './lavaContact.js';
 import {coolLava,lavaCrustStage,solidificationY} from './lavaCooling.js';
+import {regionalProcessEnabled} from './worldRegions.js';
 import {regionalRunoff} from './regionalHydrology.js';
 import {materialPermeability} from './terrainMaterials.js';
 import {memoizePass,columnWaterRecords} from './hydrologyPerformance.js';
@@ -576,7 +577,7 @@ export class BasinHydrology {
   }
   regionalSourceMultiplier(x,z){
     const w=this.world,clock=this.engine.regionalClock;
-    if(w?.regions?.hydrologyVersion!==1||!clock||w.hybridProtectedSet?.has(ck(Math.floor(x/32),Math.floor(z/32))))return 1;
+    if(!regionalProcessEnabled(w?.regions,x,z)||!clock||w.hybridProtectedSet?.has(ck(Math.floor(x/32),Math.floor(z/32))))return 1;
     const key=ck(Math.floor(x/32),Math.floor(z/32));
     const period=clock.day*144+Math.floor(clock.timeMs/8333.333);
     if(this.regionalRunoffPeriod!==period){this.regionalRunoffPeriod=period;this.regionalRunoffCache=new Map();}

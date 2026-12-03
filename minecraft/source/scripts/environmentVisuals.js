@@ -74,6 +74,22 @@ export class EnvironmentVisuals {
     this.work=new VisualWorkQueue();this.reusedBuffers=0;this.createdBuffers=0;this.queueChunkRevision=-1;
     this.lastWaterRebuilt=0;this.lastSnowRebuilt=0;this.totalWaterRebuilt=0;this.totalSnowRebuilt=0;
     world.environmentVisuals=this;
+    const gasGeometry=new THREE.BufferGeometry();gasGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(192*3),3));
+    this.gasPoints=new THREE.Points(gasGeometry,new THREE.PointsMaterial({color:0xd9e4e6,size:.65,transparent:true,opacity:.38,depthWrite:false}));
+    this.group.add(this.gasPoints);this.gasPoints.frustumCulled=false;
+
+  }
+  updateGeothermal(model,position,time){
+    const events=[...(model.geothermalEvents||[]),...(this.world.hydrology?.regionalLava?.steam||[])],attr=this.gasPoints.geometry.getAttribute('position');
+    let n=0;
+    for(const e of events){
+      if(n>=192||Math.hypot(e.x-position.x,e.z-position.z)>96)continue;
+      for(let j=0;j<3&&n<192;j++){
+        const rise=((time*.45+j*.31)%1+1)%1,height=e.geyser?5:2;
+        attr.setXYZ(n++,e.x+Math.sin(j*2.1+time)*rise*.35,e.y+rise*height,e.z+Math.cos(j*2.1+time)*rise*.35);
+      }
+    }
+    attr.needsUpdate=true;this.gasPoints.geometry.setDrawRange(0,n);this.gasPoints.visible=n>0;
   }
   invalidate(x,z){const ids=new Set();dirtyNeighbours(ids,x,z);this.cancelWork(j=>j.ids.some(id=>ids.has(id)));this.sectors.invalidate(x,z);}
   cancelWork(predicate){const pending=this.work.cancel(predicate);for(const id of pending.water)this.sectors.dirtyWater.add(id);for(const id of pending.snow)this.sectors.dirtySnow.add(id);}

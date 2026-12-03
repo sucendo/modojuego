@@ -58,8 +58,8 @@ export function playerTouchesLava(world,player){
   const lx=wx-chunk.position.x,lz=wz-chunk.position.z,index=lz*width+lx;
   const cell=chunk.waterColumns?.[index],volumes=[];
   if(cell?.kind==='lava'){const v=voxelWaterColumn(cell,chunk.hydrologyGround?.[index]);if(v)volumes.push(v);}
-  const regional=chunk.dynamicRegionalLavaColumns?.get(index)??chunk.regionalLavaColumns?.get(index);
-  if(regional&&!regional.crust)volumes.push(...regionalLavaSpans(regional,cell,y=>world.getBlockId(wx,y,wz)));
+  for(const regional of [chunk.dynamicRegionalLavaColumns?.get(index),chunk.regionalLavaColumns?.get(index)])
+    if(regional&&!regional.crust)volumes.push(...regionalLavaSpans(regional,cell,y=>world.getBlockId(wx,y,wz)));
   const model=world.hydrology?.environment,column=model?.columns.get(wx+','+wz);
   if(column?.chunk===chunk)for(const c of column.cavities??[]){
     if(c.kind!=='lava')continue;

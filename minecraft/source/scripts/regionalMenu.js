@@ -56,7 +56,7 @@ export function setupRegionalMenu(saves,run,type,seed){
   if(saves.busy||!confirm('¿Activar el vulcanismo solo fuera del territorio conocido? Se guardará una copia de seguridad completa.'))return;
   if(await run('enableRegionalVolcanoes')){refresh();alert('Vulcanismo activado en territorio nuevo.');}else alert('No se pudo activar el vulcanismo. Comprueba el guardado.');
  });
- const profile=()=>mode.value==='all'&&type.value!=='regional'?null:validateRegionProfile({...makeRegionProfile(mode.value,Number(seed.value)||0,[...selected].map(([id,weight])=>({id,weight}))),hydrologyVersion:1});
+ const profile=()=>mode.value==='all'&&type.value!=='regional'?null:validateRegionProfile({...makeRegionProfile(mode.value,Number(seed.value)||0,[...selected].map(([id,weight])=>({id,weight}))),hydrologyVersion:1,processVersion:2});
  mode.addEventListener('change',refresh);type.addEventListener('change',refresh);seed.addEventListener('change',refresh);
  expand.addEventListener('click',async()=>{
   if(saves.busy||!confirm('¿Ampliar el mundo activo únicamente fuera del territorio protegido? Se guardará una copia de seguridad completa. La distribución no podrá cambiarse después.'))return;

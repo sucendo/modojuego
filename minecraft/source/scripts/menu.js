@@ -68,6 +68,21 @@ export function setupMenu(player, saves) {
       }));
       actions.append(action('duplicateWorld',() => run('duplicateWorld',world.id)));
       actions.append(action('export',()=>run('exportFile',world.id)));
+      const evolve=document.createElement('button');evolve.type='button';evolve.className='small-button';evolve.textContent='Evolucionar sistemas';
+      evolve.addEventListener('click',async()=>{
+        const state=await saves.inspectEvolution(world.id);if(!state)return;
+        const description=Object.entries(state.systems).map(([k,v])=>k+': '+v).join(' · ');
+        const dialog=document.createElement('dialog');dialog.className='evolution-dialog';
+        const heading=document.createElement('h3');heading.textContent='Evolución de '+world.name;
+        const info=document.createElement('p');info.textContent=description;
+        const note=document.createElement('p');note.textContent=state.available?'Disponible: procesos naturales 15.6.3 (en validación). La actualización conserva el territorio conocido y crea una copia completa.':'Sistemas actuales instalados. Puedes probar la regeneración integral en una copia.';
+        const controls=document.createElement('div');controls.className='world-actions';
+        const choice=(text,callback)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.addEventListener('click',async()=>{b.disabled=true;try{await callback();}finally{dialog.close();dialog.remove();}});controls.append(b);};
+        if(state.available)choice('Actualizar territorio nuevo',()=>run('evolveWorld',world.id));
+        choice('Crear copia experimental integral',()=>run('evolveWorld',world.id,{experimental:true}));
+        if(state.backupId)choice('Restaurar copia anterior',()=>run('restoreEvolution',world.id));
+        choice('Cancelar',async()=>{});dialog.append(heading,info,note,controls);document.body.append(dialog);dialog.addEventListener('cancel',()=>dialog.remove());dialog.showModal();
+      });actions.append(evolve);
       if (items.length > 1) actions.append(action('deleteWorld',() => {
         if (window.confirm(t('confirmDeleteWorld').replace('{name}',world.name))) run('deleteWorld',world.id);
       },true));

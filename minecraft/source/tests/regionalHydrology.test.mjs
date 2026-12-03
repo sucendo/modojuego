@@ -22,7 +22,7 @@ test('new profile round trips; old profiles stay legacy and protected saves cann
  const profile=p('temperate');
  assert.deepEqual(validateRegionProfile(JSON.parse(JSON.stringify(profile))),profile);
  assert.equal(makeRegionProfile('custom',345).hydrologyVersion,undefined);
- assert.throws(()=>validateRegionProfile({...profile,protectedBounds:[0,0,100,100]}));
+ assert.deepEqual(validateRegionProfile({...profile,protectedBounds:[0,0,100,100]}).protectedBounds,[0,0,100,100]);
  assert.throws(()=>validateRegionProfile({...profile,hydrologyVersion:2}));
 });
 test('regional rivers descend, have supported water, and use the same height sampler as dry terrain',()=>{

@@ -1,4 +1,5 @@
 import {volcanoSite,reliefTarget} from './regionalRelief.js';
+import {naturalProfileAt,evolutionDistance} from './worldRegions.js';
 import {regionAt} from './worldRegions.js';
 import {regionalLavaSpans,lavaOcclusionId} from './lavaContact.js';
 import {exposedLiquidIntervals,exposedLiquidTop} from './liquidShell.js';
@@ -8,6 +9,8 @@ const distance=(b,x,z)=>b?Math.max(b[0]-x,0,x-b[2],b[1]-z,0,z-b[3]):Infinity;
 const protectedDistance=(p,x,z)=>Math.min(...[p.protectedBounds,p.reliefProtectedBounds,p.geologyProtectedBounds,p.cavesProtectedBounds,p.volcanoProtectedBounds].map(b=>distance(b,x,z)));
 export const volcanoState=activity=>activity<.4?'active':activity<.75?'dormant':'extinct';
 export function regionalVolcanoAt(profile,seed,x,z){
+ profile=naturalProfileAt(profile,x,z);
+ if(profile?.evolutionBounds&&evolutionDistance(profile,x,z)<96)return null;
  if(profile?.volcanoVersion!==1||!profile.regions.some(r=>r.id==='volcanic'))return null;
  const site=volcanoSite(x,z,seed),d=Math.hypot(x-site.x,z-site.z);
  if(d>=site.radius||protectedDistance(profile,site.x,site.z)<site.radius+96||protectedDistance(profile,x,z)<=0)return null;
@@ -72,4 +75,16 @@ export function regionalLavaGeometry(cells,width,blockAt,waterAt){
   }
  }
  return positions;
+}
+
+// Liquid chamber with a walkable rim, a chimney and a narrow radial fissure.
+// This is an INITIAL geological reservoir; runtime seeding is persisted once.
+export function magmaVoid(site,x,z,y,surface){
+ if(!site||site.state==='extinct'||y<5||y>surface-2)return false;
+ const dx=x-site.x,dz=z-site.z,d=Math.hypot(dx,dz),radius=site.radius*.14;
+ const chamber=(d/radius)**2+((y-12)/5)**2<1;
+ const chimney=d<2&&y>=12;
+ const angle=site.activity*2*Math.PI,along=dx*Math.cos(angle)+dz*Math.sin(angle),across=-dx*Math.sin(angle)+dz*Math.cos(angle);
+ const fissure=along>0&&along<radius*1.5&&Math.abs(across)<.7&&y>9&&y<17;
+ return chamber||chimney||fissure;
 }
