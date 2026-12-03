@@ -4,6 +4,7 @@ import { migrateFogPreferences } from './fogAtmosphere.js';
 import { t } from './i18n.js';
 import { ITEM_CATALOG, createStartingInventory } from './inventory.js';
 import { WORLD_TYPES, normalizeWorldType, applyWorldPreset } from './worldTypes.js';
+import {validateRegionProfile,protectedRegionalBounds} from './worldRegions.js';
 import { TERRAIN_V10, V10_HEIGHT, LEGACY_HEIGHT } from './terrainV10.js';
 import { TERRAIN_HYBRID, HYBRID_BLEND_BLOCKS, collectProtectedChunks, validateHybrid } from './hybridTerrain.js';
 import { TERRAIN_V11 } from './hydrology.js';
@@ -22,7 +23,7 @@ const PREVIOUS_KEY = 'minecraftjs_save_v1';
 const OLD_PARAMS_KEY = 'minecraft_params';
 const OLD_DATA_KEY = 'minecraft_data';
 const SAVE_FORMAT = 'minecraftjs-save';
-const SAVE_VERSION = 19;
+const SAVE_VERSION = 20;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_EDITED_BLOCKS = 400000;
 const BLOCK_KEY = /^(-?\d+),(-?\d+),(\d+),(\d+),(\d+)$/;
@@ -425,7 +426,7 @@ export class SaveManager {
       playtime: this.playtime.snapshot(),
       dayNight: this.dayNight.snapshot(), progress: this.progress.snapshot(),
       exploration: this.exploration.snapshot(), achievements: this.achievements.snapshot(),
-      world: { type: normalizeWorldType(world.type), terrainVersion:world.terrainVersion, hybrid:world.hybrid?clone(world.hybrid):undefined, params: clone(world.params), blocks: { ...world.dataStore.data },
+      world: { type: normalizeWorldType(world.type), terrainVersion:world.terrainVersion, hybrid:world.hybrid?clone(world.hybrid):undefined, regions:world.regions?clone(world.regions):undefined, params: clone(world.params), blocks: { ...world.dataStore.data },
         legacyIceEdits:[...(world.dataStore.legacyIceEdits??[])],
         hydrology: world.hydrology?.snapshot?.() || {version:2,cells:[]},
         stations: clone(world.stations||{}), removedAnimals:[...(world.removedAnimals||[])], landmarksEnabled:!!world.landmarksEnabled },
@@ -446,7 +447,7 @@ export class SaveManager {
 
   decode(raw) {
     if (!isObject(raw) || raw.format !== SAVE_FORMAT) invalidFile();
-    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
+    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
     if (!isObject(raw.world)) invalidFile();
     if (raw.world.landmarksEnabled !== undefined && typeof raw.world.landmarksEnabled !== 'boolean')invalidFile();
     const terrainVersion = raw.world.terrainVersion === undefined ? 1 : raw.world.terrainVersion;
@@ -467,7 +468,7 @@ export class SaveManager {
       oldIceKeys.some(k=>typeof k!=='string'||!BLOCK_KEY.test(k)||validatedBlocks[k]!==0)||
       new Set(oldIceKeys).size!==oldIceKeys.length)invalidFile();
     const normalized = {
-      world: { terrainVersion, hybrid, type: raw.world.type === undefined ? 'classic' : (WORLD_TYPES.includes(raw.world.type) ? raw.world.type : invalidFile()), params: validateParamTree(this.defaultParams, raw.world.params), blocks: validatedBlocks,
+      world: { terrainVersion, hybrid, regions:validateRegionProfile(raw.world.regions,invalidFile), type: raw.world.type === undefined ? 'classic' : (WORLD_TYPES.includes(raw.world.type) ? raw.world.type : invalidFile()), params: validateParamTree(this.defaultParams, raw.world.params), blocks: validatedBlocks,
         legacyIceEdits:oldIceKeys,
         hydrology:validateHydrology(raw.world.hydrology),
         stations: validateStations(raw.world.stations,invalidFile), removedAnimals:validateRemovedAnimals(raw.world.removedAnimals),
@@ -583,6 +584,7 @@ export class SaveManager {
     this.lastSavedPlaytimeMs = this.playtime.total();
     assignNestedValues(world.params, normalized.world.params);
     world.type = normalized.world.type;
+    world.regions = normalized.world.regions || null;
     world.terrainVersion = normalized.world.terrainVersion || 1;
     world.hybrid = normalized.world.hybrid || null;
     world.hybridProtectedSet = new Set(world.hybrid?.protectedChunks || world.hybrid?.legacyChunks || []);
@@ -842,7 +844,7 @@ export class SaveManager {
     }
   }
 
-  createWorld(name, seed, type = 'classic', mode = 'creative', starterKit = true) {
+  createWorld(name, seed, type = 'classic', mode = 'creative', starterKit = true, regions = null) {
     if (!this.index && !this.initialize()) return false;
     if(this.index.worlds.length>=50){this.showStatus('worldLimit',true);return false;}
     if (!['creative','survival'].includes(mode)) { this.showStatus('invalidFile',true); return false; }
@@ -854,6 +856,7 @@ export class SaveManager {
       snapshot.world.params = clone(this.defaultParams);
       snapshot.world.params.seed = seed;
       snapshot.world.type = type;
+      snapshot.world.regions = validateRegionProfile(regions,invalidFile);
       snapshot.world.terrainVersion = TERRAIN_HYBRID_V112;
       snapshot.world.hybrid={sourceVersion:TERRAIN_V112,
         protectedChunks:['1,1'],blendBlocks:HYBRID_BLEND_BLOCKS,hydrographyVersion:3};
@@ -1067,7 +1070,7 @@ export class IndexedSaveManager extends SaveManager {
         const disk=await this.store.getItem(INDEX_KEY);
         if(disk!==JSON.stringify(this.index)){this.saveFailure(Object.assign(new Error('Saved index changed; export before reloading'),{messageKey:'storageOtherTab'}),'index');this.showStatus('storageOtherTab',true);return false;}
       }
-      if(['loadLocal','switchWorld','createWorld','deleteWorld','importFile','enableMixedGeneration'].includes(operation)&&this.player.controls?.isLocked)this.player.controls.unlock();
+      if(['loadLocal','switchWorld','createWorld','deleteWorld','importFile','enableMixedGeneration','expandRegionalWorld'].includes(operation)&&this.player.controls?.isLocked)this.player.controls.unlock();
       return this[operation](...args);
     };
     try{const locks=globalThis.navigator?.locks;return await (locks?locks.request('minecraftjs-world-write',execute):execute());}
@@ -1267,7 +1270,7 @@ export class IndexedSaveManager extends SaveManager {
     }
   }
 
-  async createWorld(name, seed, type = 'classic', mode = 'creative', starterKit = true) {
+  async createWorld(name, seed, type = 'classic', mode = 'creative', starterKit = true, regions = null) {
     if (!this.index && !await this.initialize()) return false;
     if(this.index.worlds.length>=50){this.showStatus('worldLimit',true);return false;}
     if (!['creative','survival'].includes(mode)) { this.showStatus('invalidFile',true); return false; }
@@ -1279,6 +1282,7 @@ export class IndexedSaveManager extends SaveManager {
       snapshot.world.params = clone(this.defaultParams);
       snapshot.world.params.seed = seed;
       snapshot.world.type = type;
+      snapshot.world.regions = validateRegionProfile(regions,invalidFile);
       snapshot.world.terrainVersion = TERRAIN_HYBRID_V112;
       snapshot.world.hybrid={sourceVersion:TERRAIN_V112,
         protectedChunks:['1,1'],blendBlocks:HYBRID_BLEND_BLOCKS,hydrographyVersion:3};
@@ -1354,6 +1358,24 @@ export class IndexedSaveManager extends SaveManager {
       this.showStatus(this.lastSaveError||'saveError',true);
       return false;
     }
+  }
+
+  async expandRegionalWorld(profile) {
+    if(!this.index||this.world.regions||this.world.terrainVersion!==TERRAIN_HYBRID_V112||this.world.type==='lava')return false;
+    if(this.index.worlds.length>=50){this.showStatus('worldLimit',true);return false;}
+    if(!await this.saveLocal(false))return false;
+    const current=this.currentWorld();
+    if(!current)return false;
+    try{
+      const before=this.createSnapshot();
+      const regions=validateRegionProfile({...profile,protectedBounds:protectedRegionalBounds(before,[...this.world.chunkIndex.keys()])},invalidFile);
+      // The backup retains every field, including exploration and playtime.
+      await this.addSlot(current.name+' (backup 15)',before,false);
+      this.world.regions=regions;
+      this.world.terrainEpoch=(this.world.terrainEpoch||0)+1;
+      if(!await this.saveLocal(false)){this.world.regions=null;this.world.terrainEpoch++;return false;}
+      this.showStatus('saved');return true;
+    }catch(error){this.world.regions=null;this.showStatus('saveError',true);console.error(error);return false;}
   }
 
   async renameWorld(id,name) {

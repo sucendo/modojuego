@@ -1,5 +1,6 @@
 import { toggleFullscreen, fullscreenSupported, isFullscreen } from './fullscreen.js';
 import { getLanguage, setLanguage, t, onLanguageChange } from './i18n.js';
+import {setupRegionalMenu} from './regionalMenu.js';
 
 export function setupMenu(player, saves) {
   const select = document.getElementById('language-select');
@@ -13,12 +14,13 @@ export function setupMenu(player, saves) {
   const modeSelect = document.getElementById('new-world-mode');
   const starterSelect = document.getElementById('new-world-starter');
   const typeHelp = document.getElementById('world-type-help');
-  const updateTypeHelp = () => { typeHelp.textContent=t(`typeHelp_${typeSelect.value}`); };
+  const updateTypeHelp = () => { typeHelp.textContent=typeSelect.value==='regional'?'Regiones deterministas; los porcentajes son objetivos de distribución.':t(`typeHelp_${typeSelect.value}`); };
   typeSelect.addEventListener('change',updateTypeHelp);
   modeSelect.addEventListener('change',()=>{ starterSelect.disabled=modeSelect.value==='creative'; });
   starterSelect.disabled=true;
 
   const run=(name,...args)=>saves.run(name,...args);
+  const regional=setupRegionalMenu(saves,run,typeSelect,seedInput);
   const persistButton=document.getElementById('persist-world-storage');
   const storageState=document.getElementById('world-storage-state');
   const health=document.getElementById('world-save-health');
@@ -40,7 +42,7 @@ export function setupMenu(player, saves) {
   }
   function renderWorlds() {
     list.replaceChildren();
-    const items = saves.listWorlds();
+    const items = saves.listWorlds();regional.refresh();
     const usage=saves.storageUsage();
     document.getElementById('world-storage-usage').textContent=usage===null?t('storageUnavailable'):`IndexedDB · ${t('worldStorageUsage')}: ${(usage/1048576).toFixed(2)} MiB · ${items.length}/50`;
     for (const world of items) {
@@ -92,8 +94,9 @@ export function setupMenu(player, saves) {
     if(seedInput.value.trim()===''||!Number.isInteger(seed)||seed<0||seed>10000){
       saves.showStatus('invalidSeed',true);result.textContent=t('invalidSeed');result.dataset.error='true';return;
     }
+    let profile;try{profile=regional.profile();}catch{result.textContent='Selecciona regiones con un total de 100 %.';result.dataset.error='true';return;}
     creating=true;createButton.disabled=true;result.dataset.error='false';result.textContent=t('worldCreating');
-    const args=[nameInput.value.trim()||t('worldDefault'),seed,typeSelect.value,modeSelect.value,starterSelect.checked];
+    const args=[nameInput.value.trim()||t('worldDefault'),seed,profile?'classic':typeSelect.value,modeSelect.value,starterSelect.checked,profile];
     // Yield one paint to show progress before generating the new world.
     setTimeout(async()=>{
       try{
@@ -102,7 +105,7 @@ export function setupMenu(player, saves) {
         result.dataset.error=String(!ok||saves.lastStatusError);
         if(ok){
           nameInput.value='';seedInput.value=String(Math.floor(Math.random()*10001));
-          typeSelect.value='classic';modeSelect.value='creative';starterSelect.checked=true;starterSelect.disabled=true;updateTypeHelp();
+          typeSelect.value='regional';regional.reset();modeSelect.value='creative';starterSelect.checked=true;starterSelect.disabled=true;updateTypeHelp();
         }
       }catch(error){console.error(error);result.textContent=t('worldCreateError');result.dataset.error='true';}
       finally{creating=false;createButton.disabled=false;renderWorlds();}

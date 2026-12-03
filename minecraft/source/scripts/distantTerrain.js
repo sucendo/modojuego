@@ -108,6 +108,7 @@ export class DistantTerrain extends THREE.Group {
     const {height,biome,water}=sample,world=this.world;
     if(world.type==='lava')return water?[.95,.30,.06]:[.29,.27,.29];
     if(water)return sample.waterKind==='frozen'?[.66,.83,.89]:sample.waterKind==='oasis'?[.23,.66,.61]:world.type==='ocean'?[.12,.43,.71]:[.18,.49,.66];
+    if(biome==='Volcanic')return [.29,.27,.29];
     if(sample.waterBank)return world.type==='snow'?[.61,.69,.71]:[.75,.66,.43];
     if(height<=world.params.terrain.waterOffset+1)return [.75,.66,.43];
     const base=biome==='Desert'?[.74,.63,.38]:biome==='Tundra'?[.78,.83,.88]:
@@ -150,12 +151,12 @@ export class DistantTerrain extends THREE.Group {
       const h=hash(Math.imul(cx+31,73856093)^Math.imul(cz+71,19349663)^Math.imul(i+1,83492791));
       const wx=cx*width+4+(h%24),wz=cz*width+4+((h>>>9)%24);
       const sample=this.map.sample(wx,wz);
-      if(sample.water||sample.height<=waterOffset+1||sample.height>=this.world.chunkSize.height-11||this.world.type==='lava')continue;
+      if(sample.water||sample.height<=waterOffset+1||sample.height>=this.world.chunkSize.height-11||this.world.type==='lava'||sample.biome==='Volcanic')continue;
       if(sample.biome==='Desert'){
         if((h&3)===0)this.appendBox(builder,wx-.5,sample.height+.51,wz-.5,1,2.5,1,[.17,.42,.20]);
         continue;
       }
-      if(sample.biome==='Tundra'&&this.world.type!=='snow')continue;
+      if(sample.biome==='Tundra'&&this.world.type!=='snow'&&!this.world.regions)continue;
       const isJungle=sample.biome==='Jungle';
       const snowy=sample.biome==='Tundra';
       const treeHeight=isJungle?6:4.5;

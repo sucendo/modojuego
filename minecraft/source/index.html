@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#182d35" />
-  <title>Minecraft.js v11.9.9.14.4 · Cierre lateral de nieve y hielo</title>
+  <title>Minecraft.js v11.9.9.15 · Mundos regionales</title>
   <link rel="stylesheet" href="./style.css" />
   <!-- Allows running this folder on a simple static web server without bundling. -->
   <script type="importmap">
@@ -51,7 +51,7 @@
             <h1 id="menu-title">MINECRAFT<span>.JS</span></h1>
             <p class="subtitle" data-i18n="subtitle">Explora, construye y lleva tus mundos contigo.</p>
           </div>
-          <span class="menu-edition" aria-label="Versión 11.9.9.14.4">v11.9.9.14.4</span>
+          <span class="menu-edition" aria-label="Versión 11.9.9.15">v11.9.9.15</span>
         </div>
         <div class="menu-hero-bottom">
           <button id="start-game" class="game-button primary" type="button" data-i18n="resume">Jugar / Continuar</button>
@@ -70,9 +70,12 @@
         <div class="new-world-form">
           <label class="world-name-field"><span data-i18n="worldNamePlaceholder">Nombre del nuevo mundo</span><input id="new-world-name" type="text" maxlength="40" data-i18n-aria="worldNamePlaceholder" /></label>
           <label class="seed-field"><span data-i18n="seed">Semilla</span><input id="new-world-seed" type="number" min="0" max="10000" step="1" value="1234" /></label>
-          <label class="world-type-field"><span data-i18n="worldType">Tipo de mundo</span><select id="new-world-type"><option value="classic" data-i18n="typeclassic">Clásico mixto</option><option value="ocean" data-i18n="typeocean">Océano e islas</option><option value="jungle" data-i18n="typejungle">Selva</option><option value="desert" data-i18n="typedesert">Desierto</option><option value="snow" data-i18n="typesnow">Nieve</option><option value="lava" data-i18n="typelava">Volcánico y lava</option></select></label>
+          <label class="world-type-field"><span>Generación del mundo</span><select id="regional-mode"><option value="all">Todos los biomas</option><option value="random">Aleatorio</option><option value="custom">Personalizado</option></select></label>
+          <label class="world-type-field" id="legacy-preset-field"><span>Base / compatibilidad</span><select id="new-world-type"><option value="regional">Todos los biomas (regional)</option><option value="classic" data-i18n="typeclassic">Clásico mixto</option><option value="ocean" data-i18n="typeocean">Océano e islas</option><option value="jungle" data-i18n="typejungle">Selva</option><option value="desert" data-i18n="typedesert">Desierto</option><option value="snow" data-i18n="typesnow">Nieve</option><option value="lava" data-i18n="typelava">Volcánico y lava</option></select></label>
           <label class="world-mode-field"><span data-i18n="startingMode">Modo inicial</span><select id="new-world-mode"><option value="creative" data-i18n="creativeMode">Creativo</option><option value="survival" data-i18n="survivalMode">Supervivencia</option></select></label>
           <label class="starter-kit-field"><input id="new-world-starter" type="checkbox" checked/><span data-i18n="starterKit">Kit inicial (herramientas y bloques)</span></label>
+          <div id="regional-config" class="regional-config" hidden></div>
+          <button id="expand-regional-world" type="button" class="game-button" hidden>Ampliar mundo activo con estas regiones</button>
           <button id="create-world" type="button" class="game-button" data-i18n="createWorld">Crear mundo</button>
           <p id="create-world-result" role="status" aria-live="polite"></p>
         </div>

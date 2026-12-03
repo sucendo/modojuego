@@ -1,6 +1,7 @@
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { RNG } from './rng.js';
 import { biomeForType, terrainHeight } from './worldTypes.js';
+import {regionalBiome} from './worldRegions.js';
 import { advancedSurfaceHeight, TERRAIN_V10 } from './terrainV10.js';
 import { TERRAIN_HYBRID, generatorForChunk, protectionNearby, coordinateChunk, hybridSurfaceHeight, legacySurfaceHeight } from './hybridTerrain.js';
 import { TERRAIN_V11, hydrologyColumn } from './hydrology.js';
@@ -24,7 +25,7 @@ export class MapTerrain{
     let n=.5*this.simplex.noise(x/p.biomes.scale,z/p.biomes.scale)+.5;
     n+=p.biomes.variation.amplitude*this.simplex.noise(x/p.biomes.variation.scale,z/p.biomes.variation.scale);
     const base=n<p.biomes.tundraToTemperate?'Tundra':n<p.biomes.temperateToJungle?'Temperate':n<p.biomes.jungleToDesert?'Jungle':'Desert';
-    const biome=biomeForType(this.world.type,base,n);
+    let biome=biomeForType(this.world.type,base,n);
     const cx=coordinateChunk(x),cz=coordinateChunk(z);
     const upgraded=this.world.terrainVersion===TERRAIN_HYBRID_V112;
     const gen=upgraded
@@ -32,6 +33,7 @@ export class MapTerrain{
         ? sourceGenerator(this.world.hybrid,cx,cz,this.world.hybridLegacySet,this.world.hybridV1Set,this.world.hybridV2Set):TERRAIN_HYBRID_V112)
       : generatorForChunk(this.world.terrainVersion,this.world.hybridProtectedSet,cx,cz);
     const key=`${cx},${cz}`;
+    if(gen===TERRAIN_HYBRID_V112&&!this.world.hybridProtectedSet.has(key))biome=regionalBiome(this.world.regions,p.seed,x,z,biome);
     if((gen===TERRAIN_HYBRID||gen===TERRAIN_HYBRID_V112)&&!this.nearbyCache.has(key))
       this.nearbyCache.set(key,gen===TERRAIN_HYBRID_V112
         ?makeHybridContext(this.world.hybridProtectedSet,this.world.hybridLegacySet,this.world.hybrid,cx,cz)
@@ -65,6 +67,7 @@ export class MapTerrain{
       /(?:\?|&)waterDebug(?:=1|(?=&|$))/.test(window.location?.search||''))return '#123975';
     if(this.world.type==='lava')return water?'#f2632c':height>11?'#61565b':'#3d454c';
     if(water)return waterKind==='frozen'?'#b2d9e3':waterKind==='oasis'?'#41ada9':this.world.type==='ocean'?'#2679aa':'#2e83a4';
+    if(biome==='Volcanic')return '#49474b';
     if(waterBank)return this.world.type==='snow'?'#9faeb2':'#c9ae72';
     if(height<=this.world.params.terrain.waterOffset+1)return '#d2be83';
     const base=biome==='Desert'?[210,183,113]:biome==='Tundra'?[215,224,227]:biome==='Jungle'?[47,120,68]:[82,152,83];

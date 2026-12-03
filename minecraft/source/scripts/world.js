@@ -83,6 +83,7 @@ export class World extends THREE.Group {
   type = 'classic';
   terrainVersion = 1; // Updated on loading: protected old chunks plus v11.2 in unexplored terrain.
   hybrid = null;
+  regions = null;
   hybridProtectedSet = new Set();
   hybridV1Set = new Set();
   hybridV2Set = new Set();
@@ -297,6 +298,7 @@ export class World extends THREE.Group {
       : generator === TERRAIN_HYBRID
         ? protectionNearby(upgraded?this.hybridLegacySet:this.hybridProtectedSet,x,z):null;
     const chunk = new WorldChunk(this.chunkSize, this.params, this.dataStore, this.type, this.landmarksEnabled, generator, nearby);
+    chunk.regions=generator===TERRAIN_HYBRID_V112&&!this.hybridProtectedSet.has(`${x},${z}`)?this.regions:null;
     chunk.waterTransitions=this.waterTransitions;
     chunk.soilLookup=(wx,wz)=>{
       const model=this.hydrology?.environment,k=wx+','+wz,r=model?.soil.get(k);

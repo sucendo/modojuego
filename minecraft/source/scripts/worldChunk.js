@@ -10,6 +10,7 @@ import {moistureSupported} from './soilMoisture.js';
 import {setInstanceTint,copyInstanceTint,growInstanceTint} from './soilInstanceTint.js';
 import { makeFadeMaterial, disposeFadeMaterial, clampFade } from './chunkFade.js';
 import { biomeForType, terrainHeight } from './worldTypes.js';
+import {regionAt} from './worldRegions.js';
 import { advancedSurfaceHeight, isCave, geologyColumn, advancedUndergroundBlock, TERRAIN_V10, LEGACY_HEIGHT } from './terrainV10.js';
 import { TERRAIN_HYBRID, hybridSurfaceHeight, transitionWeight } from './hybridTerrain.js';
 import { landmarkForChunk, paintLandmark } from './landmarks.js';
@@ -282,7 +283,8 @@ export class WorldChunk extends THREE.Group {
       const geologyMix=advancedSource?1:this.terrainVersion===TERRAIN_HYBRID_V112&&
         this.hybridNearby.hybrid.sourceVersion===TERRAIN_HYBRID
           ? Math.max(mix,transitionWeight(wx,wz,this.hybridNearby.legacyNear)):mix;
-      const biome=this.getBiome(simplex,x,z);
+      const region=regionAt(this.regions,this.params.seed,wx,wz);
+      const biome=region?.biome??this.getBiome(simplex,x,z);
       const profile=geologyColumn(simplex,wx,wz);
       for(let y=0;y<=height;y++){
         // Cavities are suppressed near original territory: no sudden vertical
@@ -290,14 +292,14 @@ export class WorldChunk extends THREE.Group {
         if(geologyMix>=.82 && (!water || y<height-4) && isCave(simplex,wx,y,wz,height))continue;
         let id;
         if(y===height){
-          id=this.type==='lava'?blocks.basalt.id:
+          id=this.type==='lava'||biome==='Volcanic'?blocks.basalt.id:
             // The legacy generator marked an extra six-block corridor around
             // every river as bare stone/sand, even without terrain changes.
             // Keep the natural biome wherever no actual carving took place.
             hydro?.bank&&height<originalHeight-1?(this.type==='snow'?blocks.stone.id:blocks.sand.id):
             height<=this.params.terrain.waterOffset?blocks.sand.id:
             biome==='Desert'?blocks.sand.id:biome==='Tundra'?blocks.snow.id:
-            biome==='Jungle'&&this.type!=='classic'?blocks.jungleGrass.id:blocks.grass.id;
+            biome==='Jungle'&&(region||this.type!=='classic')?blocks.jungleGrass.id:blocks.grass.id;
         }else{
           if(geologyMix<1){
             // Deterministic geological dither, grading dirt/old ore into the
@@ -320,7 +322,7 @@ export class WorldChunk extends THREE.Group {
           this.setBlockId(x,iceY,z,blocks.ice.id);
       }
       // Tree placement is still deterministic and uses the same biome rules.
-      if(!water && this.getBlockId(x,height,z)!==blocks.empty.id && height>this.params.terrain.waterOffset+1 && height<this.size.height-12 && rng.random()<this.params.trees.frequency)
+      if(biome!=='Volcanic'&&!water && this.getBlockId(x,height,z)!==blocks.empty.id && height>this.params.terrain.waterOffset+1 && height<this.size.height-12 && rng.random()<this.params.trees.frequency)
         this.generateTree(rng,biome,x,height+1,z);
     }
     this._generatingTerrain=wasGenerating;
@@ -371,7 +373,7 @@ export class WorldChunk extends THREE.Group {
     }
 
     // Generate canopy centered on the top of the tree
-    if (biome === 'Temperate' || biome === 'Jungle' || (biome === 'Tundra' && this.type === 'snow')) {
+    if (biome === 'Temperate' || biome === 'Jungle' || (biome === 'Tundra' && (this.type === 'snow'||this.regions))) {
       this.generateTreeCanopy(biome, x, y + h, z, rng);
     }
   }

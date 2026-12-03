@@ -1,0 +1,3 @@
+# 11.9.9.15 — Mundos regionales, primera fase
+
+Tres modos, 16 perfiles, pesos enteros que suman 100, regiones deterministas de superficie, mapa y horizonte. Los perfiles almacenan clima, relieve y geología por catálogo; sus motores específicos todavía no se aplican. Se conserva hidrología, altura, cuevas y clima global. Volcánico regional es basalto frío, no lava local. Los presets antiguos siguen accesibles. Partidas existentes sin cambios hasta ampliación explícita; copia de seguridad completa, margen protegido de 128 bloques y transición de 96. La distribución es inmutable. Guardado v20, lectura v1–19. No se toca Samuland local desde GitHub.
