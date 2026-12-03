@@ -60,7 +60,7 @@ export class MapTerrain{
     return {height,biome,water,waterY:hydro?.waterY??(naturalWater?p.terrain.waterOffset:null),
       waterKind:hydro?.ice||naturalIce?'frozen':hydro?.kind??(naturalWater?(this.world.type==='lava'?'lava':'sea'):null),
       waterBank:hydro?.bank??false,stableWater:!!hydro?.stable&&hydro?.waterY!==null,
-      waterSource:!!hydro?.source};
+      waterSource:!!hydro?.source,flowX:hydro?.flowX??0,flowZ:hydro?.flowZ??0};
   }
   color(x,z){
     const {height,biome,water,waterKind,waterBank,waterSource}=this.sample(x,z);

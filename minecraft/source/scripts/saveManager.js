@@ -1,3 +1,4 @@
+import {validateLavaTerrain} from './regionalLavaTerrain.js';
 import {makeRegionProfile} from './worldRegions.js';
 import {validateRegionalLava,validateLavaMemory} from './regionalLavaRuntime.js';
 import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES, BASIN_COLUMNS, BASIN_NODES, RIVER_FRONTIER_LIMIT } from './basinHydrology.js';
@@ -25,7 +26,7 @@ const PREVIOUS_KEY = 'minecraftjs_save_v1';
 const OLD_PARAMS_KEY = 'minecraft_params';
 const OLD_DATA_KEY = 'minecraft_data';
 const SAVE_FORMAT = 'minecraftjs-save';
-const SAVE_VERSION = 25;
+const SAVE_VERSION = 26;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_EDITED_BLOCKS = 400000;
 const BLOCK_KEY = /^(-?\d+),(-?\d+),(\d+),(\d+),(\d+)$/;
@@ -210,7 +211,7 @@ function validateHydrology(raw) {
   // artificial flooding. Drop just those transient cells when opening an
   // older save; its player edits, terrain and exploration are preserved.
   return raw.version===1?{version:2,cells:[]}:
-    {version:2,cells,...(raw.regionalLava===undefined?{}:{regionalLava:validateRegionalLava(raw.regionalLava,invalidFile)}),...validateLavaMemory(raw,invalidFile),...(basins?{basins}:{}),...(environment?{environment}:{}),...(raw.flows===undefined?{}:{flows:checkedFlows}),
+    {version:2,cells,...(raw.regionalLava===undefined?{}:{regionalLava:validateRegionalLava(raw.regionalLava,invalidFile)}),...validateLavaMemory(raw,invalidFile),...(raw.regionalLavaTerrain===undefined?{}:{regionalLavaTerrain:validateLavaTerrain(raw.regionalLavaTerrain,invalidFile)}),...(basins?{basins}:{}),...(environment?{environment}:{}),...(raw.flows===undefined?{}:{flows:checkedFlows}),
       ...(raw.suppressed===undefined?{}:{suppressed:checkedSuppressed}),
       ...(raw.pressure===undefined?{}:{pressure:checkedPressure}),
       ...(raw.pressureInlets===undefined?{}:{pressureInlets:checkedInlets}),
@@ -454,7 +455,7 @@ export class SaveManager {
 
   decode(raw) {
     if (!isObject(raw) || raw.format !== SAVE_FORMAT) invalidFile();
-    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
+    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
     if (!isObject(raw.world)) invalidFile();
     if (raw.world.landmarksEnabled !== undefined && typeof raw.world.landmarksEnabled !== 'boolean')invalidFile();
     const terrainVersion = raw.world.terrainVersion === undefined ? 1 : raw.world.terrainVersion;
@@ -1378,9 +1379,9 @@ export class IndexedSaveManager extends SaveManager {
       next.savedAt=new Date().toISOString();next.version=SAVE_VERSION;
       const valid=this.decode(next);
       const backupId=newId(),targetId=experimental?newId():id;
-      const backup={...metadata,id:backupId,name:worldName(metadata.name+' (copia antes de 15.6.3)',t('worldDefault')),createdAt:next.savedAt};
+      const backup={...metadata,id:backupId,name:worldName(metadata.name+' (copia antes de 15.6.4)',t('worldDefault')),createdAt:next.savedAt};
       delete backup.evolutionBackupId;
-      const target={...metadata,id:targetId,name:experimental?worldName(metadata.name+' (experimental 15.6.3)',t('worldDefault')):metadata.name,
+      const target={...metadata,id:targetId,name:experimental?worldName(metadata.name+' (experimental 15.6.4)',t('worldDefault')):metadata.name,
         savedAt:next.savedAt,terrainVersion:next.world.terrainVersion,evolutionBackupId:backupId};
       const index={...this.index,worlds:[...this.index.worlds.map(w=>w.id===id&&!experimental?target:w),backup,...(experimental?[target]:[])]};
       const previousIndex=this.index;

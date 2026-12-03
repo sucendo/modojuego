@@ -95,3 +95,16 @@ export function magmaVoid(site,x,z,y,surface){
  const fissure=along>0&&along<radius*1.5&&Math.abs(across)<.7&&y>9&&y<17;
  return chamber||chimney||fissure;
 }
+
+// Exact integral of eruption output on the saved game calendar. Scheduling
+// and rendering distance cannot change production; the geological reserve caps it.
+export function eruptionOutputBetween(site,startSeconds,endSeconds){
+ if(site.state==='extinct'||!Number.isFinite(startSeconds)||!Number.isFinite(endSeconds)||endSeconds<=startSeconds)return 0;
+ const period=(site.state==='active'?8:28)*1200,area=.24/Math.PI;
+ const primitive=seconds=>{
+  const cycles=seconds/period+site.activity*3,whole=Math.floor(cycles),t=cycles-whole;
+  const partial=t<=.79?0:t>=.91?area:.12/Math.PI*(1-Math.cos(Math.PI*(t-.79)/.12));
+  return period*(whole*area+partial);
+ };
+ return Math.max(0,primitive(endSeconds)-primitive(startSeconds));
+}

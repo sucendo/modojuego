@@ -44,3 +44,30 @@ test('cascade curtains add continuous geometry and respect solid bridge occlusio
  assert.ok(clipped.length>0&&clipped.length!==geometry.length);
  const {runtime:r}=fixture();r.restore([[1,1,4.5,1,0,10.5]]);assert.deepEqual(r.snapshot(),[[1,1,4.5,1,0,10.5]]);
 });
+
+test('an unloaded observed lava donor continues supplying a loaded receiving chunk',()=>{
+ const {chunks,runtime:r}=fixture();
+ for(let x=28;x<=36;x++)for(let z=14;z<=18;z++)r.column(x,z);
+ r.add(31,16,10.5,2);r.ledger.initial=2;
+ chunks.get('0,0').loaded=false;
+ for(let i=0;i<8;i++)r.update(.5,{x:40,y:20,z:16},{day:1,timeMs:i*500});
+ assert.ok([...r.cells.values()].some(c=>c.x>=32&&c.volume>0));assert.ok(r.lastRemoteCells>0);
+ assert.ok(Math.abs(r.balanceError())<1e-9);assert.equal(r.presented.has('0,0'),false);
+});
+test('saved remote terrain and lava resume without loading either chunk or creating meshes',async()=>{
+ const {RegionalLavaTerrain,validateLavaTerrain}=await import('../scripts/regionalLavaTerrain.js');
+ const {world,chunks,runtime:r,metrics}=fixture();
+ for(let x=29;x<=34;x++)for(let z=15;z<=17;z++)r.column(x,z);
+ r.add(31,16,10.5,2);const cells=JSON.parse(JSON.stringify(r.snapshot())),terrain=JSON.parse(JSON.stringify(r.terrain.snapshot()));
+ chunks.clear();world.getBlockId=()=>{throw Error('must not treat unloaded blocks as air');};
+ const copy=new RegionalLavaRuntime({world,onChange(){},environment:{takeSurface:()=>0}});copy.supply=()=>{};copy.restore(validateRegionalLava(cells));copy.terrain=new RegionalLavaTerrain();copy.terrain.restore(validateLavaTerrain(terrain));
+ for(let i=0;i<8;i++)copy.update(.5,{x:1000,y:20,z:1000},{day:1,timeMs:i*500});
+ assert.ok([...copy.cells.values()].some(c=>c.x>=32&&c.volume>0));assert.ok(Math.abs(copy.balanceError())<1e-9);assert.equal(metrics().rebuilt,0);
+});
+test('unobserved terrain stays closed and saved dam/bridge clearance survives unloading',()=>{
+ const {chunks,runtime:r,edits}=fixture();
+ for(let y=11;y<17;y++)edits.set('32,'+y+',16',16);
+ r.column(31,16);r.column(32,16);r.add(31,16,10.5,2);r.ledger.initial=2;
+ chunks.clear();for(let i=0;i<6;i++)r.update(.5,{x:1000,y:20,z:1000},{day:1,timeMs:i*500});
+ assert.equal([...r.cells.values()].some(c=>c.x>=32),false);assert.equal(r.total(),2);assert.ok(r.terrain.misses>0);
+});

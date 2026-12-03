@@ -1,6 +1,7 @@
+import {RegionalLavaTerrain} from './regionalLavaTerrain.js';
 // Bounded, separate surface lava domain. Water solver never receives lava.
 // Remote volumes are parked, and are restored by chunk without reseeding.
-import {regionalVolcanoAt,eruptionPhase} from './regionalVolcanism.js';
+import {regionalVolcanoAt,eruptionOutputBetween} from './regionalVolcanism.js';
 import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
@@ -25,8 +26,8 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.seededChunks=new Set();this.sources=new Map();this.steam=[];this.cells=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0};}
- total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;return volume;}
+ clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.sources=new Map();this.steam=[];this.cells=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0};}
+ total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const s of this.sources.values())volume+=s.pending||0;return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
  enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.hydrologyVersion===1&&w.regions.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
@@ -36,16 +37,23 @@ export class RegionalLavaRuntime{
  column(x,z,allowWet=false,preferredBottom=null){
   const w=this.world,cx=Math.floor(x/32),cz=Math.floor(z/32);
   if(w.hybridProtectedSet?.has(key(cx,cz))||!regionalProcessEnabled(w.regions,x,z))return null;
-  const chunk=w.getChunk?.(cx,cz);if(!chunk?.loaded)return null;
+  const chunk=w.getChunk?.(cx,cz);
+  if(!chunk?.loaded){
+   const cached=this.terrain.read(x,z,preferredBottom);
+   return cached&&cached.cap>0&&!cached.wet?cached:null;
+  }
   const i=(z-chunk.position.z)*32+x-chunk.position.x,bottom=preferredBottom??chunk.hydrologyGround?.[i];
   if(!Number.isFinite(bottom)||bottom<.5||bottom>75.5||bottom%1!==.5||(preferredBottom===null&&!chunk.regionalLavaRuntimeOwned&&chunk.regionalLavaColumns?.has(i)))return null;
-  const water=surfaceWater(w,x,z);if(water&&!allowWet)return null;
+  const water=surfaceWater(w,x,z);
   // Actual solid blocks determine free capacity, including roofs/dikes.
   let cap=0;for(let y=Math.floor(bottom+.5);y<w.chunkSize.height&&cap<LAVA_DEPTH;y++){
    if(w.getBlockId(x,y,z)!==0)break;cap++;
   }
-  cap=Math.min(cap,LAVA_DEPTH);if(!cap)return null;
-  return {chunk,i,bottom,cap,water};
+  cap=Math.min(cap,LAVA_DEPTH);
+  const ground=chunk.hydrologyGround[i],naturalGround=chunk.naturalWaterGround?.[i]??ground,floorId=w.getBlockId(x,Math.floor(bottom-.5),z);
+  if(this.terrain.observe(x,z,bottom,cap,ground,naturalGround,floorId,!!water))this.engine.onChange();
+  if(!cap||water&&!allowWet)return null;
+  return {chunk,i,bottom,cap,water,ground,naturalGround,floorId,remote:false};
  }
  add(x,z,bottom,volume,cap=LAVA_DEPTH){
   if(volume<=0||cap<=0)return 0;
@@ -79,35 +87,61 @@ export class RegionalLavaRuntime{
     }
   }
   supply(position,clock,dt){
-  const w=this.world,seed=w.params.seed,profile=w.regions;
+  const w=this.world,seed=w.params.seed,profile=w.regions,candidates=new Map();
+  for(const id of this.sources.keys()){const [x,z]=coords(id);const raw=volcanoSite(x,z,seed);candidates.set(id,raw);}
   const gx=Math.floor(position.x/224),gz=Math.floor(position.z/224);
   for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
-   const raw=volcanoSite((gx+dx+.5)*224,(gz+dz+.5)*224,seed);
+   const raw=volcanoSite((gx+dx+.5)*224,(gz+dz+.5)*224,seed),id=key(Math.round(raw.x),Math.round(raw.z));
+   if(Math.hypot(raw.x-position.x,raw.z-position.z)<=192)candidates.set(id,raw);
+  }
+  const near=[],far=[];
+  for(const entry of candidates)(Math.hypot(entry[1].x-position.x,entry[1].z-position.z)<=192?near:far).push(entry);
+  let nearCount=Math.min(far.length?6:8,near.length),farCount=Math.min(8-nearCount,far.length);
+  nearCount=Math.min(8-farCount,near.length);
+  const take=(rows,cursor,count)=>Array.from({length:count},(_,i)=>rows[(cursor+i)%rows.length]);
+  const entries=[...take(near,this.sourceNearCursor,nearCount),...take(far,this.sourceCursor,farCount)];
+  this.sourceNearCursor+=nearCount;this.sourceCursor+=farCount;
+  const now=Number.isFinite(clock?.day)&&Number.isFinite(clock?.timeMs)?(clock.day-1)*1200+clock.timeMs/1000:null;
+  for(const [id,raw] of entries){
    const site=regionalVolcanoAt(profile,seed,raw.x,raw.z);if(!site)continue;
-   const phase=eruptionPhase(site,clock);if(phase.output<=0)continue;
-   // A secondary flank fissure, not a teleport from the crater pool.
    const angle=site.activity*2*Math.PI,x=Math.round(site.x+Math.cos(angle)*site.radius*.36),z=Math.round(site.z+Math.sin(angle)*site.radius*.36);
-   if(Math.hypot(x-position.x,z-position.z)>96||!regionalVolcanoAt(profile,seed,x,z))continue;
-   const col=this.column(x,z);if(!col||col.chunk.naturalWaterGround?.[col.i]!==col.bottom)continue;
-   if(![19,61,60].includes(w.getBlockId(x,Math.floor(col.bottom-.5),z)))continue;
-   const id=key(Math.round(site.x),Math.round(site.z));
-   let source=this.sources.get(id);
-   if(!source){if(this.sources.size>=1024)continue;source={remaining:256};this.sources.set(id,source);}
-   const supplied=this.add(x,z,col.bottom,Math.min(source.remaining,phase.output*.65*dt),col.cap);source.remaining-=supplied;
-   this.ledger.supplied+=supplied;
+   if(!regionalVolcanoAt(profile,seed,x,z))continue;
+   const col=this.column(x,z);let source=this.sources.get(id);
+   if(!source){
+    if(!col||col.remote||col.naturalGround!==col.bottom||![19,61,60].includes(col.floorId)||this.sources.size>=1024)continue;
+    source={remaining:256,pending:0,lastTime:now===null?null:Math.max(0,now-dt)};this.sources.set(id,source);
+   }
+   if(now!==null){
+    const from=Number.isFinite(source.lastTime)?source.lastTime:Math.max(0,now-dt);
+    const produced=Math.min(source.remaining,.65*eruptionOutputBetween(site,from,now));
+    source.remaining-=produced;source.pending=(source.pending||0)+produced;source.lastTime=now;
+    this.ledger.supplied+=produced;
+    // Calendar advancement is persistent, even during repose or a blocked vent.
+    this.engine.onChange();
+   }
+   if(col&&col.naturalGround===col.bottom&&[19,61,60].includes(col.floorId)&&(source.pending||0)>0){
+    const delivered=this.add(x,z,col.bottom,source.pending,col.cap);source.pending-=delivered;
+    if(delivered)this.engine.onChange();
+   }
   }
  }
+
  update(dt,position,clock,weather={}){
   if(!this.enabled()||!position)return;
   this.elapsed=Math.min(1,this.elapsed+Math.max(0,dt));if(this.elapsed<.5)return;this.elapsed-=.5;
   const started=performance.now();
   const step=.5,w=this.world;this.simulationSeconds=(this.simulationSeconds||0)+step;this.steam=this.steam.filter(e=>(e.life-=step)>0);this.seedChambers(position);this.supply(position,clock,step);
-  const local=[...this.cells.values()].filter(c=>Math.hypot(c.x-position.x,c.z-position.z)<=96);
-  const n=Math.min(96,local.length),start=local.length?this.cursor%local.length:0;
-  let changed=false,conversions=0,visited=0;
+  const near=[],remote=[];
+  for(const c of this.cells.values())(Math.hypot(c.x-position.x,c.z-position.z)<=96&&w.getChunk?.(Math.floor(c.x/32),Math.floor(c.z/32))?.loaded?near:remote).push(c);
+  const rotate=(rows,cursor,limit)=>Array.from({length:Math.min(limit,rows.length)},(_,i)=>rows[(cursor+i)%rows.length]);
+  const nearWork=rotate(near,this.cursor,remote.length?64:96),remoteWork=rotate(remote,this.remoteCursor,near.length?32:96),local=[];
+  for(let i=0;i<Math.max(nearWork.length,remoteWork.length);i++){const remoteFirst=Math.round(this.simulationSeconds*2)%2===0;if(remoteFirst&&i<remoteWork.length)local.push(remoteWork[i]);if(i<nearWork.length)local.push(nearWork[i]);if(!remoteFirst&&i<remoteWork.length)local.push(remoteWork[i]);}
+  const n=Math.min(96,local.length);
+  let changed=false,conversions=0,visited=0,nearVisited=0,remoteVisited=0;
   for(let j=0;j<n;j++){
    if(j>0&&performance.now()-started>=2)break;visited++;
-   const c=local[(start+j)%local.length],col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom)continue;
+   const c=local[j];if(Math.hypot(c.x-position.x,c.z-position.z)<=96&&w.getChunk?.(Math.floor(c.x/32),Math.floor(c.z/32))?.loaded)nearVisited++;else remoteVisited++;
+   const col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom)continue;
    if(Number.isFinite(c.fallTop)&&c.fallUntil!==undefined&&c.fallUntil<this.simulationSeconds){delete c.fallTop;this.mark(c.x,c.z);changed=true;}
    if(c.cool>=25&&c.volume<1)continue; // retained, non-hazardous solid crust
    if(c.volume>col.cap+.001)continue; // displaced by edits: preserve volume, don't teleport
@@ -116,10 +150,10 @@ export class RegionalLavaRuntime{
     const x=c.x+dx,z=c.z+dz,neighbor=surfaceWater(w,x,z);
     if(neighbor&&neighbor.top>=c.bottom&&neighbor.bottom<=c.bottom+c.volume){water??=neighbor;continue;}
     let dest=this.column(x,z);
-    if(c.bottom<col.chunk.hydrologyGround[col.i]-2){
+    if(c.bottom<col.ground-2){
       // A chamber can communicate only through an actual open voxel.
       dest=this.column(x,z,false,c.bottom);
-      if(w.getBlockId(x,Math.floor(c.bottom-.5),z)===0)dest=null;
+      if(dest?.floorId===0)dest=null;
     }
     if(!dest)continue;
     const target=this.cells.get(key(x,z)+','+dest.bottom)??{bottom:dest.bottom,volume:0};
@@ -135,7 +169,7 @@ export class RegionalLavaRuntime{
    else if(c.volume>0){
     const before=c.cool;c.cool=clamp(c.cool+step*(water?5:1+(weather.rain||0)),0,60);changed||=c.cool!==before;
     if(before<25&&c.cool>=25)this.mark(c.x,c.z);
-    if(c.cool>=25&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
+    if(!col.remote&&c.cool>=25&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
      if(!near&&w.getBlockId(c.x,y,c.z)===0){
       // Game rule: contact with a supplied water column produces obsidian.
@@ -150,7 +184,7 @@ export class RegionalLavaRuntime{
    }
    if(c.volume<=1e-10){this.cells.delete(key(c.x,c.z)+','+c.bottom);this.mark(c.x,c.z);}
   }
-  this.cursor=start+visited;
+  this.cursor+=nearVisited;this.remoteCursor+=remoteVisited;this.lastNearCells=nearVisited;this.lastRemoteCells=remoteVisited;
   // A reloaded chunk receives the saved dynamic cells, even if it is now cold.
   for(const c of this.cells.values()){
    const id=key(Math.floor(c.x/32),Math.floor(c.z/32)),[cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);
@@ -185,7 +219,7 @@ export function validateLavaMemory(raw,invalid=()=>{throw Error('invalidRegional
  if(raw.regionalLavaSources!==undefined){
   const rows=raw.regionalLavaSources,seen=new Set();if(!Array.isArray(rows)||rows.length>1024)return invalid();
   result.regionalLavaSources=rows.map(r=>{
-   if(!Array.isArray(r)||r.length!==3||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!Number.isFinite(r[2])||r[2]<0||r[2]>256||seen.has(r.slice(0,2).join(',')))return invalid();
+   if(!Array.isArray(r)||![3,5].includes(r.length)||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!Number.isFinite(r[2])||r[2]<0||r[2]>256||(r.length===5&&(!Number.isFinite(r[3])||r[3]<0||r[3]+r[2]>256+1e-8||!(r[4]===null||Number.isFinite(r[4])&&r[4]>=0&&r[4]<=1200000000)))||seen.has(r.slice(0,2).join(',')))return invalid();
    seen.add(r.slice(0,2).join(','));return [...r];
   });
  }

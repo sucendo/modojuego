@@ -37,3 +37,48 @@ test('evolution regenerates protected terrain and river columns byte-for-byte li
  assert.deepEqual(next.voxels.ids,ids);assert.equal(JSON.stringify(next.waterColumns),water);assert.equal(next.magmaticInitialColumns,null);
  world.disposeChunks();
 });
+test('a real regional river receives verified natural inflow when its upstream chunk was never loaded',async()=>{
+ const {MapTerrain}=await import('../scripts/mapTerrain.js');
+ const {hydrographyDebugNetworkV1142}=await import('../scripts/hydrographyV1142.js');
+ const {SimplexNoise}=await import('three/addons/math/SimplexNoise.js');const {RNG}=await import('../scripts/rng.js');
+ const world=new World();world.params.seed=42;world.drawDistance=0;world.asyncLoading=false;world.chunkSize.height=80;world.terrainVersion=6;
+ world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};world.hybridProtectedSet=new Set(['1,1']);
+ world.regions=validateRegionProfile({...makeRegionProfile('custom',42,[{id:'temperate',weight:100}]),hydrologyVersion:1,processVersion:2});
+ const sampler=new MapTerrain(world),noise=new SimplexNoise(new RNG(42)),routes=hydrographyDebugNetworkV1142(noise,world.params,'classic',-700,-700,700,700,world.regions);
+ let selected;
+ outer:for(const route of routes)for(const p of route.path){
+  for(const [x,z,dx,dz] of [[Math.ceil(p.x/32)*32,p.z,-1,0],[p.x,Math.ceil(p.z/32)*32,0,-1]]){
+   if(Math.hypot(x-32,z-32)<160||Math.hypot(x-p.x,z-p.z)>8)continue;
+   const a=sampler.sample(x,z),b=sampler.sample(x+dx,z+dz);
+   if(a.waterKind==='river'&&b.waterKind==='river'&&a.stableWater&&b.stableWater&&b.flowX*(-dx)+b.flowZ*(-dz)>.2*Math.hypot(b.flowX,b.flowZ)&&b.waterY>=a.waterY-.01){selected={x,z,dx,dz};break outer;}
+  }
+ }
+ assert.ok(selected,'deterministic network must contain a suitable directed chunk crossing');
+ const {x,z,dx,dz}=selected;world.generateChunk(Math.floor(x/32),Math.floor(z/32),true);
+ assert.equal(world.getChunk(Math.floor((x+dx)/32),Math.floor((z+dz)/32)),null);
+ const basins=world.hydrology.basins,column=basins.seedColumn(x,z);assert.ok(column);
+ basins.updateSources();let node=column.nodes.find(n=>n.backgroundInlets?.some(v=>v[0]===dx&&v[1]===dz));
+ assert.ok(node);assert.ok(node.sourceRate>0);
+ const saved=JSON.parse(JSON.stringify(world.hydrology.snapshot()));world.hydrology.restore(saved);world.disposeChunks();world.generateChunk(Math.floor(x/32),Math.floor(z/32),true);
+ basins.updateSources();node=basins.columns.get(x+','+z).nodes.find(n=>n.backgroundInlets?.some(v=>v[0]===dx&&v[1]===dz));assert.ok(node?.sourceRate>0);
+ assert.equal(world.getChunk(Math.floor((x+dx)/32),Math.floor((z+dz)/32)),null);
+ const before=world.chunkIndex.size;
+ // A bridge above the hydraulic opening leaves its inlet intact.
+ const nx=x+dx,nz=z+dz,cx=Math.floor(nx/32)*32,cz=Math.floor(nz/32)*32;
+ world.dataStore.set(cx,cz,nx-cx,Math.ceil(node.sourceHead)+3,nz-cz,16);
+ basins.updateSources();assert.ok(node.backgroundInlets.some(v=>v[0]===dx&&v[1]===dz));
+ // A saved wall closes every voxel in the opening, even without loading it.
+ for(let y=Math.floor(node.bottom+.5);y<=Math.ceil(node.sourceHead+.5);y++)world.dataStore.set(cx,cz,nx-cx,y,nz-cz,16);
+ basins.updateSources();assert.equal(node.backgroundInlets.some(v=>v[0]===dx&&v[1]===dz),false);
+ assert.equal(world.chunkIndex.size,before);world.disposeChunks();
+});
+test('HydrologyEngine restores remote lava buffers, terrain and balanced volumes together',()=>{
+ const world=new World();world.params.seed=2397;world.terrainVersion=6;world.chunkSize.height=80;world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};world.hybridProtectedSet=new Set(['1,1']);
+ world.regions=validateRegionProfile({...makeRegionProfile('custom',2397,[{id:'volcanic',weight:100}]),hydrologyVersion:1,processVersion:2});
+ const r=world.hydrology.regionalLava;r.add(10,10,5.5,2);r.terrain.observe(10,10,5.5,5,20.5,20.5,61,false);
+ r.sources.set('100,100',{remaining:100,pending:30,lastTime:1234.5});
+ const state=JSON.parse(JSON.stringify(world.hydrology.snapshot()));world.hydrology.restore(state);
+ assert.equal(r.total(),32);assert.ok(Math.abs(r.balanceError())<1e-9);assert.equal(r.terrain.rows.size,1);
+ assert.deepEqual(world.hydrology.snapshot().regionalLavaSources,state.regionalLavaSources);
+ assert.deepEqual(world.hydrology.snapshot().regionalLavaTerrain,state.regionalLavaTerrain);
+});

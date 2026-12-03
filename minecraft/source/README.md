@@ -1,3 +1,13 @@
+# Minecraft.js 11.9.9.15.6.4 — Continuidad remota en validación
+
+613 pruebas y Vite satisfactorios. Detalles, límites y pendientes: [NOVEDADES_v15.6.4.md](NOVEDADES_v15.6.4.md).
+
+El suministro natural de agua puede verificarse desde chunks anteriores no cargados. La lava continúa por geometría observada y guardada, con reservas finitas y emisión remota persistente; los pasos desconocidos quedan cerrados. No se considera completada la simulación global.
+
+Las exportaciones usan formato 26, con lectura de formatos 1–25. La distribución alojada y main permanecen sin actualizar. Utiliza una copia experimental de otra partida para probar; no se modifica ninguna partida automáticamente.
+
+## Checkpoint anterior
+
 # Minecraft.js 11.9.9.15.6.3 — Procesos regionales en validación
 
 Estado de desarrollo y bloqueos: [NOVEDADES_v15.6.3.md](NOVEDADES_v15.6.3.md). Primer checkpoint: [NOVEDADES_v15.6.2.md](NOVEDADES_v15.6.2.md).

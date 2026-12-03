@@ -76,7 +76,7 @@ export function protectedRegionalBounds(snapshot,visible=[]){
  for(const m of snapshot.exploration?.markers||[])add(m.x,m.z);
  for(const k of snapshot.exploration?.visitedPois||[]){const [,x,z]=k.split(':');chunk(x+','+z);}
  const h=snapshot.world.hydrology||{};
- for(const rows of [h.cells,h.flows,h.suppressed,h.pressure,h.pressureInlets,h.pressureDrains,h.environment?.water,h.environment?.snow,h.environment?.soil,h.environment?.ash,h.environment?.aquifer,h.regionalLava,h.basins?.columns,h.basins?.displaced,h.basins?.continuity,h.basins?.riverFrontier,h.basins?.cooling])for(const r of rows||[]){add(r[0],r[1]);}
+ for(const rows of [h.cells,h.flows,h.suppressed,h.pressure,h.pressureInlets,h.pressureDrains,h.environment?.water,h.environment?.snow,h.environment?.soil,h.environment?.ash,h.environment?.aquifer,h.regionalLava,h.regionalLavaTerrain,h.regionalLavaSources,h.basins?.columns,h.basins?.displaced,h.basins?.continuity,h.basins?.riverFrontier,h.basins?.cooling])for(const r of rows||[]){add(r[0],r[1]);}
  for(const r of h.pressureDrains||[])add(r[2],r[3]);
  if(h.basins?.focus)add(...h.basins.focus);
  if(!Number.isFinite(minX))add(32,32);

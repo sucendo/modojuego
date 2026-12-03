@@ -184,6 +184,8 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
           `Hitches ≥100 ms      ${hitches}`,
           `Worst frame          ${worstMs.toFixed(0)} ms`,
           `Lava cells / sources  ${world.hydrology?.regionalLava.cells.size??0} / ${world.hydrology?.regionalLava.sources.size??0}`,
+          `Lava near / remote   ${world.hydrology?.regionalLava.lastNearCells??0} / ${world.hydrology?.regionalLava.lastRemoteCells??0}`,
+          `Lava terrain cache   ${world.hydrology?.regionalLava.terrain.rows.size??0} / 16384`,
           `Aquifers / ash       ${world.hydrology?.environment.aquifer.size??0} / ${world.hydrology?.environment.ash.size??0}`,
           `Basin balance error  ${(world.hydrology?.basins.balanceError()??0).toExponential(2)}`,
           `Water mesh queue     ${world.hydrology?.basins.meshQueue.size??0}`,
