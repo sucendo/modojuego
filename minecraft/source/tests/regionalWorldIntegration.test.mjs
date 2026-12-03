@@ -117,3 +117,16 @@ test('real World excavation drains an old volcanic reservoir and persists immedi
  assert.ok(chunk.children.some(m=>m.userData.regionalLava));assert.ok(Math.abs(r.balanceError())<1e-8);
  world.disposeChunks();
 });
+
+test('real generated active magma chamber stays hot even if an old save marked it cold',()=>{
+ const world=new World();world.params.seed=2397;world.drawDistance=0;world.asyncLoading=false;world.chunkSize.height=80;world.terrainVersion=6;
+ world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};world.hybridProtectedSet=new Set(['1,1']);
+ world.regions=validateRegionProfile({...makeRegionProfile('custom',2397,[{id:'volcanic',weight:100}]),hydrologyVersion:1,processVersion:2});
+ let site;for(let x=0;x<5&&!site;x++)for(let z=0;z<5&&!site;z++){const s=volcanoSite(x*224,z*224,2397),v=regionalVolcanoAt(world.regions,2397,s.x,s.z);if(v?.state==='active')site=v;}
+ assert.ok(site);const cx=Math.floor(site.x/32),cz=Math.floor(site.z/32);world.generateChunk(cx,cz,true);
+ const chunk=world.getChunk(cx,cz),r=world.hydrology.regionalLava;const pos={x:site.x,y:35,z:site.z};r.supply=()=>{};r.seedChambers(pos);
+ const cell=[...r.cells.values()].find(c=>c.bottom<17&&r.hotChamber(c,r.column(c.x,c.z,true,c.bottom)));assert.ok(cell);
+ // Test a cold, partial cell in a previously generated natural chamber.
+ const original=cell.volume;cell.volume=.45;r.ledger.initial+=.45-original;cell.cool=30;r.urgent.add(cell.x+','+cell.z);
+ r.update(.5,pos,{day:1,timeMs:0});assert.ok(cell.cool<25);assert.ok(Math.abs(r.balanceError())<1e-8);world.disposeChunks();
+});

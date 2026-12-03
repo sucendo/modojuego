@@ -12,6 +12,8 @@ import {porousConductance,roofConductance,seepageRate} from './caveSeepage.js';
 import {stabilizeFalls,freeFallRoute,visualFallSignature} from './fallContinuity.js';
 
 export const ENVIRONMENT_LIMIT = 16384;
+// Preserve drained-cavity markers and snow history on long-lived worlds.
+export const WATER_HISTORY_LIMIT=65536,SNOW_HISTORY_LIMIT=65536;
 export const CAVITY_STEP = .25;
 const SIDES = [[1,0],[-1,0],[0,1],[0,-1]];
 const OPEN = new Set([0,9,21]);
@@ -132,10 +134,32 @@ export class ColumnWaterMap extends Map {
   clear(){super.clear();this.byColumn.clear();}
 }
 
+// Snow history remains complete in saves. The renderer only visits loaded
+// chunks via this spatial index, not every explored column in the world.
+export class EnvironmentalCoverMap extends Map {
+ constructor(){super();this.byChunk=new Map();}
+ chunkKey(x,z){return key(Math.floor(x/32),Math.floor(z/32));}
+ set(k,v){
+  if(!this.has(k)){const id=this.chunkKey(v.x,v.z);if(!this.byChunk.has(id))this.byChunk.set(id,new Set());this.byChunk.get(id).add(k);}
+  return super.set(k,v);
+ }
+ delete(k){const v=this.get(k);if(!super.delete(k))return false;
+  const id=this.chunkKey(v.x,v.z),keys=this.byChunk.get(id);keys?.delete(k);if(!keys?.size)this.byChunk.delete(id);return true;}
+ clear(){super.clear();this.byChunk.clear();}
+ *loadedEntries(world){
+  if(!world.chunkIndex?.values||world.chunkSize?.width!==32){yield* this;return;}
+  for(const chunk of world.chunkIndex.values()){
+   if(!chunk.loaded)continue;
+   for(const k of this.byChunk.get(this.chunkKey(chunk.position.x,chunk.position.z))??[]){
+    const value=this.get(k);if(value)yield [k,value];
+   }
+  }
+ }
+}
 export class WaterEnvironment {
   constructor(world,onChange=()=>{}){this.world=world;this.onChange=onChange;this.clear();}
   clear(){
-    this.aquiferIterator=null;this.geothermalEvents=[];this.regionalLedger={recharged:0,geothermal:0,vaporized:0};this.aquifer=new Map();this.ash=new Map();this.snowPruneAfter=0;this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
+    this.aquiferIterator=null;this.geothermalEvents=[];this.regionalLedger={recharged:0,geothermal:0,vaporized:0};this.aquifer=new Map();this.ash=new EnvironmentalCoverMap();this.water=new ColumnWaterMap();this.snow=new EnvironmentalCoverMap();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
     this.soilPhysicalBudget=1;this.elapsed=0;this.seconds=0;this.cursor=0;this.scanCenter='';this.scan=[];this.revision=(this.revision??0)+1;
     this.epoch=-1;this.ledger={initial:0,inflow:0,drainage:0,displaced:0};
   }
@@ -199,7 +223,7 @@ export class WaterEnvironment {
       const table=Math.max(5,(w.params.terrain.waterOffset??4)+2)+
         1.7*Math.sin((x+(w.params.seed%157))/43)+1.2*Math.cos(z/51);
       c.natural=!w.hydrology?.regionalWater?.enabled(x,z)&&!chunk.magmaticInitialColumns?.has((z-chunk.position.z)*width+x-chunk.position.x)&&!edited&&c.bottom<20?Math.min(.65,Math.max(0,table-c.bottom)):0;
-      if(!this.water.has(k)&&this.water.size<ENVIRONMENT_LIMIT){
+      if(!this.water.has(k)&&this.water.size<WATER_HISTORY_LIMIT){
         // Shallow, deterministic natural streams in EXISTING hollow caves.
         // They never carve away a player's blocks or flood whole caverns.
         const v=c.natural;
@@ -418,17 +442,8 @@ export class WaterEnvironment {
     if(next.depth<=1e-9){
       if(record){this.snow.delete(k);this.snowRevision++;this.onChange();}return;
     }
-    if(!record&&this.snow.size>=ENVIRONMENT_LIMIT){
-      if(this.seconds<(this.snowPruneAfter??0))return;
-      this.snowPruneAfter=this.seconds+8;
-      let retired=0;
-      for(const [id,cover] of this.snow){
-        if(Math.max(Math.abs(cover.x-x),Math.abs(cover.z-z))<=64)continue;
-        this.snow.delete(id);if(++retired>=256)break;
-      }
-      if(retired){this.snowRevision++;this.onChange();}
-      if(this.snow.size>=ENVIRONMENT_LIMIT)return;
-    }
+    // Do not silently erase remote snow/ice just because the player explores.
+    if(!record&&this.snow.size>=SNOW_HISTORY_LIMIT)return;
     this.snow.set(k,{x,z,y,...next});
     if(!record||Math.floor(next.depth/.004)!==Math.floor(record.depth/.004)||Math.floor(next.ice/.004)!==Math.floor((record.ice||0)/.004))this.snowRevision++;
     if(!record||next.depth!==record.depth||next.ice!==(record.ice||0)||next.cold!==(record.cold||0))this.onChange();

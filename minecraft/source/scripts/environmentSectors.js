@@ -106,7 +106,7 @@ export class EnvironmentSectors{
  snowPlan(model){
   const loaded=chunkLookup(this.world);
   const next=new Map(),supports=new Map(),groups=new Map(),dirty=this.dirtySnow;this.dirtySnow=new Set();
-  for(const [k,c] of model.snow){
+  for(const [k,c] of model.snow.loadedEntries?.(this.world)??model.snow){
    const chunk=loaded(c.x,c.z);if(!chunk)continue;
    const oldSupport=this.snowSupports.get(k);
    const support=oldSupport?.chunk===chunk&&oldSupport.y===c.y&&!this.edited.has(k)?oldSupport:
@@ -127,7 +127,7 @@ export class EnvironmentSectors{
   // Ash uses the same bounded sector queue as snow, but has its own mesh
   // and saved depth. A snow cover hides the ash beneath it.
   const ashGroups=new Map(),ashNext=new Map();
-  for(const [k,c] of model.ash??[]){
+  for(const [k,c] of model.ash?.loadedEntries?.(this.world)??model.ash??[]){
    if(c.depth<=.001||next.get(k)?.depth>.001&&next.get(k).y===c.y)continue;
    const chunk=loaded(c.x,c.z);if(!chunk)continue;
    const id=this.world.getBlockId(c.x,c.y,c.z),above=this.world.getBlockId(c.x,c.y+1,c.z);
