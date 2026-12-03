@@ -37,7 +37,7 @@ const textures = {
   stoneBricks: loadTexture('textures/stone_bricks.png'),
   glass: loadTexture('textures/glass.png'),
   craftingTable: loadTexture('textures/crafting_table.png'),
-  basalt: loadTexture('textures/basalt.png'),
+  basalt: loadTexture('textures/basalt_v15611.svg'),
   snowLeaves: loadTexture('textures/snow_leaves.png'),
   deepslate: loadTexture('textures/deepslate.png'),
 };

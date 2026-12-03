@@ -62,7 +62,7 @@ export class EnvironmentVisuals {
       transparent:true,opacity:.48,depthWrite:false,side:THREE.DoubleSide}),'river',true,true,true);
     this.waterMaterial.forceSinglePass=true;
     this.waterMaterial.polygonOffset=true;this.waterMaterial.polygonOffsetFactor=-1;this.waterMaterial.polygonOffsetUnits=-1;
-    this.lavaMaterial=applyWaterMotion(new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true,emissive:0x9c2200,emissiveIntensity:.55,transparent:true,opacity:.94,depthWrite:false,side:THREE.DoubleSide}),'lava',true,true,false);
+    this.lavaMaterial=applyWaterMotion(new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true,emissive:0x9c2200,emissiveIntensity:.55,transparent:true,opacity:1,depthWrite:true,side:THREE.DoubleSide}),'lava',true,true,false);
     this.lavaMaterial.forceSinglePass=true;
     this.snowMaterial=new THREE.MeshLambertMaterial({color:0xf2f5fa,side:THREE.DoubleSide});
     this.iceMaterial=new THREE.MeshLambertMaterial({color:0xa6cddd,side:THREE.DoubleSide});

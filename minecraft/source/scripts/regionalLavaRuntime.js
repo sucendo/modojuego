@@ -520,6 +520,7 @@ export class RegionalLavaRuntime{
     // Old save rows and explicit legacy cooling values remain readable.
     const t0=Math.abs(coolingIndex(oldT)-c.cool)>1e-6?Math.max(0,MAGMA_T-c.cool*20):oldT;
     const local=weather.localWeatherAt?.(c.x,c.z,Math.floor(c.bottom))??weather;
+    if(!col.remote&&oldT>900&&this.steam.length<128&&(water||(local.rain||0)>.55&&col.ground<=c.bottom+.01)&&!this.steam.some(e=>e.x===c.x&&e.z===c.z))this.steam.push({x:c.x,y:c.bottom+Math.min(c.volume,col.cap),z:c.z,life:2,strength:.1});
     c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0,wet:!!water,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
     c.cool=coolingIndex(c.temperature);changed||=c.cool!==before;
     if(thermalBand(oldT)!==thermalBand(c.temperature)||before<25&&c.cool>=25)this.mark(c.x,c.z);
@@ -557,15 +558,16 @@ export class RegionalLavaRuntime{
   for(const id of this.dirty){
    const [cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);if(!chunk?.loaded){this.dirty.delete(id);continue;}
    if(budget--<=0)break;
-   const layers=[new Map()];for(const c of this.cells.values())if(Math.floor(c.x/32)===cx&&Math.floor(c.z/32)===cz){
+   const layers=[new Map()],hotTop=new Map();for(const c of this.cells.values())if(Math.floor(c.x/32)===cx&&Math.floor(c.z/32)===cz){
     const idx=(c.z-chunk.position.z)*32+c.x-chunk.position.x;
     const col=this.column(c.x,c.z,true,c.bottom);
     if(col&&col.floorId){
+      if(lavaTemperature(c)>SOLIDUS&&c.volume>.001)hotTop.set(idx,Math.max(hotTop.get(idx)??-Infinity,c.bottom+Math.min(c.volume,col.cap)));
       let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}
       layer.set(idx,{bottom:c.bottom,top:c.bottom+Math.min(c.volume,col.cap),kind:'lava',crust:c.cool>=25&&c.volume<1,thermalBand:thermalBand(lavaTemperature(c)),fallTop:c.fallTop,riseTop:c.riseTop});
     }
    }
-   for(const skin of this.skins.values())if(Math.floor(skin.x/32)===cx&&Math.floor(skin.z/32)===cz){const idx=(skin.z-chunk.position.z)*32+skin.x-chunk.position.x;let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}layer.set(idx,{bottom:skin.bottom,top:skin.bottom+skin.volume,kind:'lava',crust:true});}
+   for(const skin of this.skins.values())if(Math.floor(skin.x/32)===cx&&Math.floor(skin.z/32)===cz){const idx=(skin.z-chunk.position.z)*32+skin.x-chunk.position.x;let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}layer.set(idx,{bottom:skin.bottom,top:skin.bottom+skin.volume,kind:'lava',crust:true,hotSkin:Math.abs((hotTop.get(idx)??-Infinity)-skin.bottom)<.18});}
    chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);
   }
   this.lastUpdateMs=performance.now()-started;this.maxUpdateMs=Math.max(this.maxUpdateMs||0,this.lastUpdateMs);

@@ -68,9 +68,12 @@ export function regionalLavaGeometry(cells,width,blockAt,waterAt,neighbors=cells
   const verticalTop=Math.max(cell.fallTop??-Infinity,cell.riseTop??-Infinity);
   if(Number.isFinite(verticalTop)&&verticalTop>cell.top+.01){
    for(const v of exposedLiquidIntervals(cell.top,verticalTop,[],at)){
-    const a=x-.28,b=x+.28;
-    quad([a,v.bottom,z],[a,v.top,z],[b,v.top,z],[b,v.bottom,z]);
-    quad([x,v.bottom,z-.28],[x,v.top,z-.28],[x,v.top,z+.28],[x,v.bottom,z+.28]);
+    const a=x-.45,b=x+.45,c=z-.45,d=z+.45;
+    // Dense square curtain instead of two intersecting flat sheets.
+    quad([a,v.bottom,c],[a,v.top,c],[b,v.top,c],[b,v.bottom,c]);
+    quad([b,v.bottom,c],[b,v.top,c],[b,v.top,d],[b,v.bottom,d]);
+    quad([b,v.bottom,d],[b,v.top,d],[a,v.top,d],[a,v.bottom,d]);
+    quad([a,v.bottom,d],[a,v.top,d],[a,v.top,c],[a,v.bottom,c]);
    }
   }
   for(const s of spans(x,z)){

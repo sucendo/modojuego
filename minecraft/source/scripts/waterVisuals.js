@@ -1,3 +1,4 @@
+import {applyLegacyLavaLook} from './lavaVisuals.js';
 // v11.1: rendering only. No new blocks, physics, save fields or world generation.
 // One shared clock drives every visible liquid surface, irrespective of chunk count.
 const waterClock={value:0};
@@ -110,8 +111,7 @@ export function applyWaterMotion(material,kind,withFalls=false,withTransition=fa
        ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.71,.88,.96),waterWaves*(.038+.17*fresnel+.13*sparkle));\n'+
        ' diffuseColor.a*=1.0-waterWaves*.095*(1.0-fresnel);\n')+
       '}');
-    if(lava)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\\n float crust=1.0-smoothstep(0.13,0.65,diffuseColor.r);\\n float fissure=pow(1.0-abs(sin(waterWorldPosition.x*7.0+sin(waterWorldPosition.z*4.3)*2.1)*sin(waterWorldPosition.z*8.0)),18.0);\\n totalEmissiveRadiance*=1.0-crust*0.94;\\n totalEmissiveRadiance+=vec3(.32,.055,.003)*fissure*crust;');
+    if(lava)applyLegacyLavaLook(shader);
     if(withFalls&&!lava)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n totalEmissiveRadiance+=vec3(.055,.105,.13)*min(1.0,waterfallMix);');
   };

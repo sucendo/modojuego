@@ -21,6 +21,7 @@ import { TERRAIN_V11, hydrologyColumn } from './hydrology.js';
 import { TERRAIN_V112, hydrologyColumnV112, freezeColumn, ICE_THICKNESS } from './hydrologyV112.js';
 import { TERRAIN_HYBRID_V112, hybridHydrologyColumn, makeHybridContext } from './hybridHydrology.js';
 import { waterDepthColor, waterOpacity, applyWaterMotion, waterfallHalfWidth } from './waterVisuals.js';
+import {applyRegionalLavaLook,lavaVisualBand} from './lavaVisuals.js';
 import {fallBow,impactEmitter} from './waterImpact.js';
 import { voxelWaterColumn, exposedVoxelSide, sourceWaterBlocked, isDownstreamWaterfallEdge, mergeCoplanarWaterSurfaces } from './waterVoxelsV1134.js';
 import { hydraulicBedAfterEdit } from './hydraulicColumnV1147.js';
@@ -503,13 +504,13 @@ export class WorldChunk extends THREE.Group {
     if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaLayers?.some(m=>m.size)&&!this.dynamicRegionalLavaColumns?.size)return;
     for(const cells of [this.regionalLavaRuntimeOwned?new Map():this.regionalLavaColumns??new Map(),...(this.dynamicRegionalLavaLayers??[this.dynamicRegionalLavaColumns??new Map()])]){
     const size=this.size.width,inside=(x,z)=>x>=0&&z>=0&&x<size&&z<size;
-    for(const band of [-1,0,1,2,3]){
-    const crust=band===-1;
-    const selected=new Map([...cells].filter(([,c])=>c.crust?crust:!crust&&(c.thermalBand??3)===band));if(!selected.size)continue;
+    for(const band of [-2,-1,0,1,2,3]){
+    const crust=band<0;
+    const selected=new Map([...cells].filter(([,c])=>lavaVisualBand(c)===band));if(!selected.size)continue;
     const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null,cells);
     if(!positions.length)continue;
     const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
-    const material=new THREE.MeshLambertMaterial({color:crust?0x494447:[0x683729,0xa13d17,0xe95112,0xff8a21][band],emissive:crust?0x000000:0xc43500,emissiveIntensity:crust?0:[.08,.23,.5,.85][band],transparent:true,opacity:this.fade,side:THREE.DoubleSide});material.forceSinglePass=true;
+    const material=applyRegionalLavaLook(new THREE.MeshLambertMaterial({color:crust?0x494447:[0x683729,0xa13d17,0xe95112,0xff8a21][band],emissive:0x000000,transparent:true,opacity:this.fade,side:THREE.DoubleSide,depthWrite:true}),band);material.forceSinglePass=true;
     const mesh=new THREE.Mesh(geometry,material);mesh.layers.set(1);mesh.userData.waterSurface=true;mesh.userData.regionalLava=true;mesh.userData.originalOpacity=1;this.add(mesh);
     }
   }
@@ -851,7 +852,7 @@ export class WorldChunk extends THREE.Group {
         const n=group.motion[v].normal;if(n)normals.setXYZ(v,...n);
       }
       const surfaceMat=applyWaterMotion(new THREE.MeshLambertMaterial({
-        color:0xffffff,vertexColors:true,transparent:true,opacity:waterOpacity(kind,this.type),
+        color:0xffffff,vertexColors:true,transparent:true,opacity:kind==='lava'?1:waterOpacity(kind,this.type),
         emissive:kind==='lava'?0x9c2200:0x000000,emissiveIntensity:kind==='lava'?.55:0,
         side:THREE.DoubleSide,depthWrite:false
       }),kind,this.terrainVersion===TERRAIN_V112||this.terrainVersion===TERRAIN_HYBRID_V112,true,true);

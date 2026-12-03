@@ -24,6 +24,8 @@ import { setupWorldMapUI } from './worldMapUI.js';
 import { setupPerformanceUI } from './performanceUI.js';
 import { DistantTerrain } from './distantTerrain.js';
 import { updateWaterAnimation } from './waterVisuals.js';
+import {updateLavaAnimation} from './lavaVisuals.js';
+import {LavaLighting} from './lavaLighting.js';
 import { EnvironmentVisuals, UnderwaterVision } from './environmentVisuals.js';
 import {WaterImpactVisuals} from './waterImpactVisuals.js';
 import {playerTouchesLava} from './lavaContact.js';
@@ -60,6 +62,7 @@ scene.add(distantTerrain);
 const player = new Player(scene, world);
 const physics = new Physics(scene);
 const torchLighting = new TorchLighting(scene,world);
+const lavaLighting=new LavaLighting(scene,world);
 const animals = new Animals(scene,world);
 player.animals=animals;
 // The save manager generates the active world once after restoring its seed.
@@ -191,6 +194,8 @@ function animate() {
   lighting.update(saves.dayNight,player.position,world.type,currentTime,false,weather);
   fogAtmosphere.update(weather,player.position,dt,false,atmosphere.precipitation.underRoof);
   updateWaterAnimation(currentTime,performancePanel.quality,document.hidden);
+  updateLavaAnimation(currentTime,performancePanel.quality);
+  lavaLighting.update(player.position,currentTime,performancePanel.quality);
   diagnostics.end('lightingAndFog',phase);phase=diagnostics.begin();
   distantTerrain.update(player.position,dt,weather);diagnostics.end('distantTerrain',phase);phase=diagnostics.begin();
   torchLighting.update(player.position,currentTime);diagnostics.end('torches',phase);phase=diagnostics.begin();
