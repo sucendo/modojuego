@@ -1226,11 +1226,21 @@ test('format 27 remains readable without changing a previous save',()=>{
  const before=JSON.stringify(raw);assert.ok(saves.decode(raw));assert.equal(JSON.stringify(raw),before);
 });
 
-test('format 29 reads format 28 and persists connected magma source marker',()=>{
- const {saves}=fixture();const raw=saves.createSnapshot();
- raw.version=28;raw.world.hydrology={version:2,cells:[],regionalLavaSources:[[100,100,100,30,1234.5]]};
- const old=saves.decode(raw);assert.equal(old.version,29);assert.deepEqual(old.world.hydrology.regionalLavaSources,raw.world.hydrology.regionalLavaSources);
+test('format 29 reads format 28 and persists connected magma source marker',async()=>{
+ local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
+ const raw=x.saves.createSnapshot();assert.equal(raw.version,29);
+ raw.version=28;raw.world.terrainVersion=6;raw.world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};
+ raw.world.regions=validateRegionProfile({...makeRegionProfile('custom',42,[{id:'volcanic',weight:100}]),hydrologyVersion:1,processVersion:3,watershedVersion:1});
+ raw.world.hydrology={version:2,cells:[],regionalLavaSources:[[100,100,100,30,1234.5]]};
+ const before=JSON.stringify(raw);
+ assert.deepEqual(x.saves.decode(raw).world.hydrology.regionalLavaSources,raw.world.hydrology.regionalLavaSources);
+ assert.equal(JSON.stringify(raw),before);
  raw.version=29;raw.world.hydrology.regionalLavaSources=[[100,100,100,30,1234.5,1]];
- assert.deepEqual(saves.decode(raw).world.hydrology.regionalLavaSources,raw.world.hydrology.regionalLavaSources);
- raw.world.hydrology.regionalLavaSources[0][5]=2;assert.throws(()=>saves.decode(raw));
+ const json=JSON.stringify(raw),original=x.saves.index.activeId;
+ assert.ok(await x.saves.run('importFile',{size:json.length,text:async()=>json,name:'magma-connected.json'}));
+ assert.notEqual(x.saves.index.activeId,original);
+ const imported=JSON.parse(await store.getItem(x.saves.slotKey(x.saves.index.activeId)));
+ assert.equal(imported.version,29);
+ assert.deepEqual(x.saves.decode(imported).world.hydrology.regionalLavaSources,raw.world.hydrology.regionalLavaSources);
+ raw.world.hydrology.regionalLavaSources[0][5]=2;assert.throws(()=>x.saves.decode(raw));
 });
