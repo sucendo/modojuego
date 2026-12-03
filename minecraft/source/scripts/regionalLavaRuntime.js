@@ -67,7 +67,7 @@ export class RegionalLavaRuntime{
   seedChambers(position){
     const w=this.world;
     for(const chunk of w.chunkIndex?.values()??[]){
-      if(!chunk.loaded||naturalProfileAt(w.regions,chunk.position.x+16,chunk.position.z+16)?.processVersion!==2||(!chunk.magmaticInitialColumns?.size&&!chunk.regionalLavaColumns?.size))continue;
+      if(!chunk.loaded||!(naturalProfileAt(w.regions,chunk.position.x+16,chunk.position.z+16)?.processVersion>=2)||(!chunk.magmaticInitialColumns?.size&&!chunk.regionalLavaColumns?.size))continue;
       if(Math.hypot(chunk.position.x+16-position.x,chunk.position.z+16-position.z)>96)continue;
       const id=key(Math.floor(chunk.position.x/32),Math.floor(chunk.position.z/32));
       if(this.seededChunks.has(id)){

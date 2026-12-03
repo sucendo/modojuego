@@ -75,7 +75,7 @@ export function setupMenu(player, saves) {
         const dialog=document.createElement('dialog');dialog.className='evolution-dialog';
         const heading=document.createElement('h3');heading.textContent='Evolución de '+world.name;
         const info=document.createElement('p');info.textContent=description;
-        const note=document.createElement('p');note.textContent=state.available?'Disponible: procesos naturales 15.6.4 (en validación). La actualización conserva el territorio conocido y crea una copia completa.':'Sistemas regionales instalados, todavía en validación. Puedes probar la regeneración integral en una copia.';
+        const note=document.createElement('p');note.textContent=state.available?'Disponible: procesos naturales 15.6.5 (en validación). La actualización conserva el territorio conocido y crea una copia completa.':'Sistemas regionales instalados, todavía en validación. Puedes probar la regeneración integral en una copia.';
         const controls=document.createElement('div');controls.className='world-actions';
         const choice=(text,callback)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.addEventListener('click',async()=>{b.disabled=true;try{await callback();}finally{dialog.close();dialog.remove();}});controls.append(b);};
         if(state.available)choice('Actualizar territorio nuevo',()=>run('evolveWorld',world.id));

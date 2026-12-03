@@ -116,7 +116,7 @@ function basinTopology(nodes){
 /** Finite volumes in real air spans. A lake is stored water, never a source.
  * All edge proposals debit one node and credit another. A filled opening can
  * transmit pressure above its roof; it never stores water inside the wall. */
-export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0,topology=null,profile=WATER_PROFILE}={}){
+export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0,topology=null,profile=WATER_PROFILE,sourceSupply=null,infiltrationSink=null}={}){
   evaporation*=profile.evaporation;infiltration*=profile.infiltration;
   const lava=profile.id==='lava';
   dt=Math.min(BASIN_STEP,Math.max(0,Number(dt)||0));
@@ -141,7 +141,8 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
   let supplied=0,evaporated=0,infiltrated=0,discharged=0,count=0,fullCount=0,hasLake=false;
   for(let i=0;i<n;i++){
     const c=cells[i];let v=Math.max(0,c.volume);
-    const supply=Math.min(Math.max(0,(c.sourceHead??c.bottom)-c.bottom-v),Math.max(0,c.sourceRate||0)*dt,Math.max(0,capacity(c)-v));
+    let supply=Math.min(Math.max(0,(c.sourceHead??c.bottom)-c.bottom-v),Math.max(0,c.sourceRate||0)*dt,Math.max(0,capacity(c)-v));
+    if(supply>0&&sourceSupply){const funded=sourceSupply(c,supply);if(funded!==null&&funded!==undefined)supply=Number.isFinite(funded)?Math.max(0,Math.min(supply,funded)):0;}
     v+=supply;supplied+=supply;volumes[i]=v;heads[i]=c.bottom+v;
     c.flowX=0;c.flowZ=0;c.fallRate=0;c.fallEdges=[0,0,0,0];c.incomingFalls=null;c.outgoingFalls=null;
     if(lava)c.thermalThroughput=0;
@@ -209,7 +210,9 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
   for(let i=0;i<n;i++){
     const c=cells[i];let v=Math.max(0,volumes[i]+delta[i]);
     const dry=Math.min(v,(c.outdoor?1:CAVE_EVAPORATION_SCALE)*evaporation*dt*(c.outdoor||v<capacity(c)-.001?1:0));v-=dry;evaporated+=dry;
-    const soak=seepSources[i]?0:Math.min(v,(c.permeability||0)*infiltration*dt);v-=soak;infiltrated+=soak;
+    let soak=seepSources[i]?0:Math.min(v,(c.permeability||0)*infiltration*dt);
+    if(soak>0&&infiltrationSink){const admitted=infiltrationSink(c,soak);if(admitted!==null&&admitted!==undefined)soak=Number.isFinite(admitted)?Math.max(0,Math.min(soak,admitted)):0;}
+    v-=soak;infiltrated+=soak;
     c.volume=v;c.flowX*=.5;c.flowZ*=.5;
     if(lava)c.thermalPeak=Math.max(c.thermalPeak||0,c.thermalThroughput);
   }
@@ -239,7 +242,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
  * chunk unloads; unknown and parked boundaries stay closed. */
 export class BasinHydrology {
   constructor(engine){this.engine=engine;this.world=engine.world;this.clear();}
-  clear(){this.boundaryTerrain=null;this.remoteNatural=new Map();this.remoteRequests=new Map();this.remoteSamples=null;this.remoteSampleBudget=4;this.regionalRunoffPeriod=null;this.regionalRunoffCache=new Map();this.cooling=new Map();this.coolingElapsed=0;this.coolingCursor=0;this.reattachSources=new Map();this.columns=new Map();this.nodes=new Map();this.restored=new Map();this.displaced=new Map();this.dirty=new Set();this.flowDirty=new Set();this.accumulator=0;this.visualElapsed=0;this.meshQueue=new Set();this.active=null;this.topology=null;this.activeChunks=new Set();this.activation=[];this.riverFrontier=new Map();this.riverReady=new Set();this.riverTraced=new Set();this.riverAdopted=0;this.prewarm=[];this.prewarmIds=new Set();this.heading=null;this.frameSeconds=1/60;this.prewarmLast=0;this.prewarmTotal=0;this.focus=null;this.savedNodes=0;this.environmentIndex=null;this.ledger={initial:0,supplied:0,evaporated:0,infiltrated:0,discharged:0,exchangeIn:0,exchangeOut:0,solidified:0};}
+  clear(){this.springActive=null;this.springIterator=null;this.boundaryTerrain=null;this.remoteNatural=new Map();this.remoteRequests=new Map();this.remoteSamples=null;this.remoteSampleBudget=4;this.regionalRunoffPeriod=null;this.regionalRunoffCache=new Map();this.cooling=new Map();this.coolingElapsed=0;this.coolingCursor=0;this.reattachSources=new Map();this.columns=new Map();this.nodes=new Map();this.restored=new Map();this.displaced=new Map();this.dirty=new Set();this.flowDirty=new Set();this.accumulator=0;this.visualElapsed=0;this.meshQueue=new Set();this.active=null;this.topology=null;this.activeChunks=new Set();this.activation=[];this.riverFrontier=new Map();this.riverReady=new Set();this.riverTraced=new Set();this.riverAdopted=0;this.prewarm=[];this.prewarmIds=new Set();this.heading=null;this.frameSeconds=1/60;this.prewarmLast=0;this.prewarmTotal=0;this.focus=null;this.savedNodes=0;this.environmentIndex=null;this.ledger={initial:0,supplied:0,evaporated:0,infiltrated:0,discharged:0,exchangeIn:0,exchangeOut:0,solidified:0};}
   supported(){return typeof this.world?.getBlockId==='function'&&Number.isInteger(this.world.chunkSize?.height);}
   ownsColumn(x,z){return this.columns.has(ck(x,z))||this.restored.has(ck(x,z));}
   total(){let v=0;for(const c of this.nodes.values())v+=c.volume;for(const c of this.restored.values())for(const n of c)v+=n.volume;for(const n of this.displaced.values())v+=n;return v;}
@@ -597,6 +600,10 @@ export class BasinHydrology {
       }
       const cached=c.backgroundInlets||[];
       c.springHead=null;c.backgroundInlets=[];
+      if(this.engine.regionalWater?.enabled(column.x,column.z)){
+        const original=column.chunk?.naturalWaterColumns?.[column.index],lake=original?.kind==='lake'&&original.stable?voxelWaterColumn(original,column.chunk.naturalWaterGround?.[column.index]):null;
+        if(lake&&c.bottom<=lake.bottom+.001&&c.roof>lake.bottom+.001)c.springHead=lake.top+2;
+      }
       if(river&&c.bottom<=river.water.bottom+.001&&c.roof>river.water.bottom+.001){
         const {original,water}=river;
         if(original.source)c.springHead=water.top+1;
@@ -616,6 +623,7 @@ export class BasinHydrology {
   }
   regionalSourceMultiplier(x,z){
     const w=this.world,clock=this.engine.regionalClock;
+    if(this.engine.regionalWater?.enabled(x,z))return 1;
     if(!regionalProcessEnabled(w?.regions,x,z)||!clock||w.hybridProtectedSet?.has(ck(Math.floor(x/32),Math.floor(z/32))))return 1;
     const key=ck(Math.floor(x/32),Math.floor(z/32));
     const period=clock.day*144+Math.floor(clock.timeMs/8333.333);
@@ -736,7 +744,22 @@ export class BasinHydrology {
       const active=this.active;
       this.updateSources();
       if(part)this.diagnostics.end('basinTopologySources',part);part=this.diagnostics?.begin();
-      const result=stepBasinWater(active,BASIN_STEP,{evaporation:.00008,infiltration:1,topology:this.topology,profile:liquidProfile(this.world?.type)});
+      const result=stepBasinWater(active,BASIN_STEP,{evaporation:.00008,infiltration:1,topology:this.topology,profile:liquidProfile(this.world?.type),sourceSupply:(c,q)=>this.engine.regionalWater?.withdraw(c.x,c.z,q),infiltrationSink:(c,q)=>this.engine.regionalWater?.returnGround(c.x,c.z,q)});
+      const regional=this.engine.regionalWater;
+      if(regional&&this.world.regions?.watershedVersion===1){
+        if(this.springActive!==active){this.springActive=active;this.springIterator=active.values();}
+        let inspected=0,work=0;
+        while(inspected++<Math.min(128,active.size)&&work<16){
+          let entry=this.springIterator.next();if(entry.done){this.springIterator=active.values();entry=this.springIterator.next();}if(entry.done)break;
+          const c=entry.value;if(c.outdoor||c.volume>=capacity(c)||!regional.enabled(c.x,c.z))continue;
+          const column=this.columns.get(ck(c.x,c.z));if(!column?.chunk)continue;work++;
+          const conductance=roofConductance(c.roof,column.top+.5,y=>this.world.getBlockId(c.x,y,c.z));
+          if(conductance<=0)continue;
+          const wanted=Math.min(capacity(c)-c.volume,conductance*Math.sqrt(regional.groundwater(c.x,c.z))*BASIN_STEP);
+          const q=regional.withdraw(c.x,c.z,wanted,true)||0;c.volume+=q;this.ledger.exchangeIn+=q;
+        }
+        regional.lastSpringWork=work;
+      }
       if(part)this.diagnostics.end('basinSolve',part);part=this.diagnostics?.begin();
       for(const k of ['supplied','evaporated','infiltrated','discharged'])this.ledger[k]+=result[k];
       for(const c of active.values()){

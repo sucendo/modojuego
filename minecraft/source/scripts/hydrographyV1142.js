@@ -1,3 +1,4 @@
+import {drainageFor} from './regionalDrainage.js';
 // v11.4.2: deterministic tributary systems, level basin water, vertical
 // waterfalls, and connected, gently graded banks. Compiled before first draw.
 // No player movement or rendering pass changes the natural water volume.
@@ -282,6 +283,7 @@ export function hydrographyColumnV1142(simplex,params,type,wx,wz,seed=params.see
   // The legacy relief callback is only used for the old hydraulic geometry.
   const base=regional?regionalReliefHeight(simplex,params,type,wx,wz,rawBase,regional,V10_HEIGHT):rawBase;
   if(regional)relief=null;
+  if(regional?.watershedVersion===1)return drainageFor(simplex,params,type,regional).sample(wx,wz,base,seed,type);
   const dry={height:base,waterY:null,kind:null,bank:false,ice:false,stable:true,source:false};
   if(type==='lava'||Math.hypot(wx-32,wz-32)<43)return dry;
   const net=networkFor(simplex,params,type,regional);

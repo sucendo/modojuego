@@ -82,3 +82,19 @@ test('HydrologyEngine restores remote lava buffers, terrain and balanced volumes
  assert.deepEqual(world.hydrology.snapshot().regionalLavaSources,state.regionalLavaSources);
  assert.deepEqual(world.hydrology.snapshot().regionalLavaTerrain,state.regionalLavaTerrain);
 });
+test('new watershed generation builds real connected river/lake meshes and preserves v1 behind evolution bounds',async()=>{
+ const world=new World();world.params.seed=42;world.drawDistance=0;world.asyncLoading=false;world.chunkSize.height=80;world.terrainVersion=6;
+ world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};world.hybridProtectedSet=new Set(['1,1']);
+ const prior=validateRegionProfile({...makeRegionProfile('custom',42,[{id:'temperate',weight:100}]),hydrologyVersion:1,processVersion:2});
+ world.regions=prior;world.generateChunk(12,14,true);const old=world.getChunk(12,14),ids=old.voxels.ids.slice(),water=JSON.stringify(old.waterColumns);world.disposeChunks();
+ world.regions=validateRegionProfile({...prior,watershedVersion:1,processVersion:3,evolutionBounds:[300,300,600,600],previousProfile:prior});world.generateChunk(12,14,true);
+ assert.deepEqual(world.getChunk(12,14).voxels.ids,ids);assert.equal(JSON.stringify(world.getChunk(12,14).waterColumns),water);world.disposeChunks();
+ world.regions=validateRegionProfile({...prior,watershedVersion:1,processVersion:3});
+ const net=world.hydrology.regionalWater.net();let wet;
+ for(let gx=10;gx<30&&!wet;gx++)for(let gz=10;gz<30&&!wet;gz++){const n=net.node(gx,gz);if(net.sample(n.x,n.z,n.height).waterY!==null)wet=n;}
+ assert.ok(wet);const cx=Math.floor(wet.x/32),cz=Math.floor(wet.z/32),before=performance.now();world.generateChunk(cx,cz,true);
+ const chunk=world.getChunk(cx,cz);assert.ok(chunk.loaded);assert.ok(chunk.waterColumns.some(c=>c?.kind==='river'||c?.kind==='lake'));assert.ok(chunk.children.some(m=>m.userData.waterSurface));
+ assert.ok(performance.now()-before<5000,'headless terrain generation should remain bounded');
+ const r=world.hydrology.regionalWater;r.ensure(400,450);for(let i=0;i<5;i++)r.update(1,{x:400,z:450},{day:1,timeMs:400000+i*1000});assert.ok(Math.abs(r.balanceError())<1e-8);
+ const snapshot=JSON.parse(JSON.stringify(world.hydrology.snapshot()));world.hydrology.restore(snapshot);assert.deepEqual(world.hydrology.regionalWater.snapshot(),snapshot.regionalWater);world.disposeChunks();
+});

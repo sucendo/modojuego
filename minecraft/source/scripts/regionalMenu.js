@@ -37,7 +37,7 @@ export function setupRegionalMenu(saves,run,type,seed){
    else row.append(el('span',r.weight+'%'));
    list.append(row);
   }
-  panel.append(list,el('small','Fase 15.6.4 en validación: ríos regionales, acuíferos locales, cámaras líquidas y coladas finitas. Evoluciona cada partida voluntariamente desde su lista de mundos.'));
+  panel.append(list,el('small','Fase 15.6.5 en validación: drenaje compartido, cuencas y acuíferos con balances finitos, cámaras líquidas y coladas finitas. Evoluciona cada partida voluntariamente desde su lista de mundos.'));
   expand.disabled=total!==100;
  };
  reliefButton.addEventListener('click',async()=>{
@@ -56,11 +56,11 @@ export function setupRegionalMenu(saves,run,type,seed){
   if(saves.busy||!confirm('¿Activar el vulcanismo solo fuera del territorio conocido? Se guardará una copia de seguridad completa.'))return;
   if(await run('enableRegionalVolcanoes')){refresh();alert('Vulcanismo activado en territorio nuevo.');}else alert('No se pudo activar el vulcanismo. Comprueba el guardado.');
  });
- const profile=()=>mode.value==='all'&&type.value!=='regional'?null:validateRegionProfile({...makeRegionProfile(mode.value,Number(seed.value)||0,[...selected].map(([id,weight])=>({id,weight}))),hydrologyVersion:1,processVersion:2});
+ const profile=()=>mode.value==='all'&&type.value!=='regional'?null:validateRegionProfile({...makeRegionProfile(mode.value,Number(seed.value)||0,[...selected].map(([id,weight])=>({id,weight}))),hydrologyVersion:1,processVersion:3,watershedVersion:1});
  mode.addEventListener('change',refresh);type.addEventListener('change',refresh);seed.addEventListener('change',refresh);
  expand.addEventListener('click',async()=>{
   if(saves.busy||!confirm('¿Ampliar el mundo activo únicamente fuera del territorio protegido? Se guardará una copia de seguridad completa. La distribución no podrá cambiarse después.'))return;
-  try{const p=profile();if(p)delete p.hydrologyVersion;if(await run('expandRegionalWorld',p)){refresh();alert('Regiones configuradas. La partida anterior se conserva como copia de seguridad.');}else alert('No se pudo aplicar la configuración. Comprueba el guardado.');}catch{alert('La suma de porcentajes debe ser 100 %.');}
+  try{const p=profile();if(p){delete p.hydrologyVersion;delete p.processVersion;delete p.watershedVersion;}if(await run('expandRegionalWorld',p)){refresh();alert('Regiones configuradas. La partida anterior se conserva como copia de seguridad.');}else alert('No se pudo aplicar la configuración. Comprueba el guardado.');}catch{alert('La suma de porcentajes debe ser 100 %.');}
  });
  return {refresh,profile,reset(){mode.value='all';selected.clear();for(const r of SAMULAND_REGIONS)selected.set(r.id,r.weight);refresh();}};
 }

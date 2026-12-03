@@ -296,7 +296,7 @@ export class WorldChunk extends THREE.Group {
       const regionalCaves=this.regions?.cavesVersion===1&&regionalRock?regionalCaveColumn(simplex,this.params,wx,wz,height,this.regions,regionalRock,{water:!!water,bank:!!hydro?.bank,mix,type:this.type}):null;
       const vent=this.regions?.hydrologyVersion===1&&region?.id==='volcanic'&&!water&&!hydro?.bank&&mix===1?regionalVolcanoAt(this.regions,this.params.seed,wx,wz):null;
       for(let y=0;y<=height;y++){
-        if(this.regions?.processVersion===2&&magmaVoid(vent,wx,wz,y,height))continue;
+        if(this.regions?.processVersion>=2&&magmaVoid(vent,wx,wz,y,height))continue;
         if(magmaIntrusion(vent,wx,wz,y,height)){this.setBlockId(x,y,z,61);continue;}
         // Cavities are suppressed near original territory: no sudden vertical
         // cave mouths or tunnels reaching into already preserved foundations.
@@ -324,7 +324,7 @@ export class WorldChunk extends THREE.Group {
         }
         this.setBlockId(x,y,z,id);
       }
-      if(this.regions?.processVersion===2&&vent){
+      if(this.regions?.processVersion>=2&&vent){
         let floor=null,roof=null;
         for(let y=5;y<Math.min(height-2,18);y++){
           if(magmaVoid(vent,wx,wz,y,height)&&this.getBlockId(x,y,z)===0){floor??=y-.5;roof=y+.5;}else if(floor!==null)break;
