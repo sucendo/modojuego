@@ -1,4 +1,5 @@
 import {evolveSoil} from './soilEvolution.js';
+import {aquiferRecharge,aquiferRelease} from './regionalHydrology.js';
 import {moistureSupported,defaultMoisture,moistureTint,soilTransition} from './soilMoisture.js';
 // Local cavity water and snow. No renderer dependency; all rates use game
 // seconds. Solid geometry is authoritative, including player-built seals.
@@ -132,7 +133,7 @@ export class ColumnWaterMap extends Map {
 export class WaterEnvironment {
   constructor(world,onChange=()=>{}){this.world=world;this.onChange=onChange;this.clear();}
   clear(){
-    this.snowPruneAfter=0;this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
+    this.aquifer=new Map();this.ash=new Map();this.snowPruneAfter=0;this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
     this.soilPhysicalBudget=1;this.elapsed=0;this.seconds=0;this.cursor=0;this.scanCenter='';this.scan=[];this.revision=(this.revision??0)+1;
     this.epoch=-1;this.ledger={initial:0,inflow:0,drainage:0,displaced:0};
   }
@@ -247,7 +248,9 @@ export class WaterEnvironment {
         const snowWeather=at?at(x,z,snowHeight):weather;
         const soilWeather=at&&c.top!==snowHeight?at(x,z,c.top):snowWeather;
         this.updateSnow(c,snowWeather,dtSnow);
-        this.updateSoil(c,soilWeather,dtSnow,Math.max(0,oldDepth-(this.snow.get(key(x,z))?.depth||0)));
+        const melt=Math.max(0,oldDepth-(this.snow.get(key(x,z))?.depth||0));
+        this.updateRegionalSurface(c,soilWeather,dtSnow,melt);
+        this.updateSoil(c,soilWeather,dtSnow,this.regionalEnabled(x,z)?melt*.75:melt);
         c.snowTime=this.seconds;
       }
     }
@@ -277,7 +280,13 @@ export class WaterEnvironment {
       // Recharge stops at the shallow natural channel level. The matching
       // deep-aquifer drain balances it at rest; no unlimited cave sources.
       const target=c.natural||0;
-      const recharge=Math.min(Math.max(0,target-v),(c.drain??0)*target*dt);
+      let recharge=Math.min(Math.max(0,target-v),(c.drain??0)*target*dt);
+      if(this.regionalEnabled(c.x,c.z)){
+        const id=key(c.x,c.z),stored=this.aquifer.get(id)||0,col=this.columns.get(id);
+        const roof=stored>0&&col?.top>=0?roofConductance(c.roof,col.top+.5,y=>this.world.getBlockId(c.x,y,c.z)):0;
+        recharge=aquiferRelease(stored,c.roof-c.bottom-v,roof,dt);
+        if(recharge){const rest=stored-recharge;if(rest>1e-9)this.aquifer.set(id,rest);else this.aquifer.delete(id);}
+      }
       v+=recharge;inflow+=recharge;
       let incoming=0;
       const requests=[];
@@ -392,6 +401,23 @@ export class WaterEnvironment {
     if(!record||Math.floor(next.depth/.004)!==Math.floor(record.depth/.004)||Math.floor(next.ice/.004)!==Math.floor((record.ice||0)/.004))this.snowRevision++;
     if(!record||next.depth!==record.depth||next.ice!==(record.ice||0)||next.cold!==(record.cold||0))this.onChange();
   }
+  regionalEnabled(x,z){return this.world.regions?.hydrologyVersion===1&&!this.world.hybridProtectedSet?.has(key(Math.floor(x/32),Math.floor(z/32)));}
+  updateRegionalSurface(c,weather,dt,melt){
+    if(!this.regionalEnabled(c.x,c.z)||dt<=0||c.top<0)return;
+    const w=this.world,k=key(c.x,c.z),id=w.getBlockId(c.x,c.top,c.z);
+    const exposed=w.getBlockId(c.x,c.top+1,c.z)===0;
+    if(!exposed)return;
+    const old=this.aquifer.get(k)||0;
+    if((old||this.aquifer.size<ENVIRONMENT_LIMIT)&&!surfaceWater(w,c.x,c.z)){
+      const next=aquiferRecharge(old,{rain:weather.rain||0,melt,conductance:permeability(id),dt});
+      if(next.admitted){this.aquifer.set(k,next.volume);this.onChange();}
+    }
+    const prior=this.ash.get(k),depth=prior?.y===c.top?prior.depth:0;
+    const next=clamp(depth+Math.min(8,dt)*((weather.ash||0)*.0015-(weather.rain||0)*.003),0,.18);
+    if(next>.001&&(prior||this.ash.size<ENVIRONMENT_LIMIT)){
+      this.ash.set(k,{x:c.x,z:c.z,y:c.top,depth:next});if(next!==depth)this.onChange();
+    }else if(prior){this.ash.delete(k);this.onChange();}
+  }
   updateSoil(c,weather,dt,melt=0){
     const {x,z,chunk}=c,y=c.top,k=key(x,z),w=this.world,id=w.getBlockId(x,y,z),old=this.soil.get(k);
     const tint=(level,value)=>chunk?.setSoilTint?.(x-chunk.position.x,level,z-chunk.position.z,value);
@@ -418,11 +444,15 @@ export class WaterEnvironment {
     this.soil.set(k,{x,z,y,id:finalId,...next});
     // The chunk helper compares the actual instance value before uploading.
     // Also reapply on rebuilt/reloaded meshes and freshly revealed surfaces.
-    tint(y,covered?1:moistureTint(finalId,next.moisture));
+    const ash=this.ash.get(k);tint(y,covered?1:moistureTint(finalId,next.moisture)*(ash?.y===y?1-.45*Math.min(1,ash.depth/.08):1));
     if(!old||old.y!==y||old.id!==finalId||next.moisture!==old.moisture||next.growth!==old.growth||next.dry!==old.dry)this.onChange();
   }
   clearSurface(x,y,z,tool='broom'){
-    const k=key(x,z),record=this.snow.get(k);
+    const k=key(x,z),record=this.snow.get(k),ash=this.ash.get(k);
+    if(tool==='broom'&&ash?.y===y&&this.world.getBlockId(x,y,z)&&this.world.getBlockId(x,y+1,z)===0){
+      ash.depth=Math.max(0,ash.depth-.06);if(ash.depth<=.001)this.ash.delete(k);
+      this.onChange();return true;
+    }
     if(!record||record.y!==y||!this.world.getBlockId(x,y,z)||this.world.getBlockId(x,y+1,z)!==0)return false;
     if(tool==='broom'){
       const loose=record.depth-(record.ice||0);if(loose<=.001)return false;
@@ -433,10 +463,14 @@ export class WaterEnvironment {
     this.snowRevision++;this.onChange();return true;
   }
   snapshot(){return {water:[...this.water].filter(([k])=>{const [x,z]=k.split(',').map(Number);return !this.world.hydrology?.basins?.ownsColumn(x,z);}).map(([k,v])=>[...k.split(',').map(Number),v]),
+    ...(this.aquifer.size?{aquifer:[...this.aquifer].map(([k,v])=>[...k.split(',').map(Number),v])}:{}),
+    ...(this.ash.size?{ash:[...this.ash.values()].map(c=>[c.x,c.z,c.y,c.depth])}:{}),
     ...(this.soil.size?{soil:[...this.soil.values()].map(c=>[c.x,c.z,c.y,c.moisture,c.growth,c.dry])}:{}),
     snow:[...this.snow.values()].map(c=>[c.x,c.z,c.y,c.depth,...(c.ice||c.cold?[c.ice||0,c.cold||0]:[])])};}
   restore(raw){
     if(!raw)return;
+    for(const [x,z,v] of raw.aquifer??[])this.aquifer.set(key(x,z),v);
+    for(const [x,z,y,depth] of raw.ash??[])this.ash.set(key(x,z),{x,z,y,depth});
     for(const [x,z,bottom,v] of raw.water??[])this.water.set(`${x},${z},${bottom}`,v);
     for(const [x,z,y,depth,ice=0,cold=0] of raw.snow??[])this.snow.set(key(x,z),{x,z,y,depth,ice,cold});
     for(const [x,z,y,moisture,growth,dry] of raw.soil??[])this.soil.set(key(x,z),{x,z,y,moisture,growth,dry});

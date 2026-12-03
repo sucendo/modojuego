@@ -37,7 +37,7 @@ export function setupRegionalMenu(saves,run,type,seed){
    else row.append(el('span',r.weight+'%'));
    list.append(row);
   }
-  panel.append(list,el('small','Fase 15.6: en mundos nuevos, los ríos siguen el relieve regional y su densidad, afluentes y anchura dependen de la región. Las partidas antiguas conservan su red hidráulica.'));
+  panel.append(list,el('small','Fase 15.6.1: mundos nuevos con ríos regionales, caudal variable en cuencas simuladas, recarga de cuevas y actividad volcánica con coladas locales. Las partidas antiguas conservan su red.'));
   expand.disabled=total!==100;
  };
  reliefButton.addEventListener('click',async()=>{

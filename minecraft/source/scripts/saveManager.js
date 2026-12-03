@@ -1,3 +1,4 @@
+import {validateRegionalLava} from './regionalLavaRuntime.js';
 import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES, BASIN_COLUMNS, BASIN_NODES, RIVER_FRONTIER_LIMIT } from './basinHydrology.js';
 import { resources } from './blocks.js';
 import { migrateFogPreferences } from './fogAtmosphere.js';
@@ -119,6 +120,11 @@ function validateHydrology(raw) {
       });
     };
     environment={water:validateRecords(source.water,false),snow:validateRecords(source.snow,true)};
+    if(source.ash!==undefined){if(!Array.isArray(source.ash)||source.ash.length>16384)invalidFile();environment.ash=validateRecords(source.ash,true);if(environment.ash.some(r=>r.length!==4))invalidFile();}
+    if(source.aquifer!==undefined){
+      if(!Array.isArray(source.aquifer)||source.aquifer.length>16384)invalidFile();const seen=new Set();
+      environment.aquifer=source.aquifer.map(r=>{if(!Array.isArray(r)||r.length!==3||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!validNumber(r[2],0,2))invalidFile();const k=r.slice(0,2).join(',');if(seen.has(k))invalidFile();seen.add(k);return [...r];});
+    }
     if(source.soil!==undefined){
       if(!Array.isArray(source.soil)||source.soil.length>16384)invalidFile();
       const seen=new Set();environment.soil=source.soil.map(c=>{
@@ -203,7 +209,7 @@ function validateHydrology(raw) {
   // artificial flooding. Drop just those transient cells when opening an
   // older save; its player edits, terrain and exploration are preserved.
   return raw.version===1?{version:2,cells:[]}:
-    {version:2,cells,...(basins?{basins}:{}),...(environment?{environment}:{}),...(raw.flows===undefined?{}:{flows:checkedFlows}),
+    {version:2,cells,...(raw.regionalLava===undefined?{}:{regionalLava:validateRegionalLava(raw.regionalLava,invalidFile)}),...(basins?{basins}:{}),...(environment?{environment}:{}),...(raw.flows===undefined?{}:{flows:checkedFlows}),
       ...(raw.suppressed===undefined?{}:{suppressed:checkedSuppressed}),
       ...(raw.pressure===undefined?{}:{pressure:checkedPressure}),
       ...(raw.pressureInlets===undefined?{}:{pressureInlets:checkedInlets}),

@@ -8,6 +8,7 @@ import {roofConductance,seepageRate,CAVE_EVAPORATION_SCALE} from './caveSeepage.
 import {liquidProfile,WATER_PROFILE} from './liquidProfiles.js';
 import {lavaOcclusionId} from './lavaContact.js';
 import {coolLava,lavaCrustStage,solidificationY} from './lavaCooling.js';
+import {regionalRunoff} from './regionalHydrology.js';
 import {materialPermeability} from './terrainMaterials.js';
 import {memoizePass,columnWaterRecords} from './hydrologyPerformance.js';
 
@@ -236,7 +237,7 @@ export function stepBasinWater(nodes,dt=BASIN_STEP,{evaporation=0,infiltration=0
  * chunk unloads; unknown and parked boundaries stay closed. */
 export class BasinHydrology {
   constructor(engine){this.engine=engine;this.world=engine.world;this.clear();}
-  clear(){this.cooling=new Map();this.coolingElapsed=0;this.coolingCursor=0;this.reattachSources=new Map();this.columns=new Map();this.nodes=new Map();this.restored=new Map();this.displaced=new Map();this.dirty=new Set();this.flowDirty=new Set();this.accumulator=0;this.visualElapsed=0;this.meshQueue=new Set();this.active=null;this.topology=null;this.activeChunks=new Set();this.activation=[];this.riverFrontier=new Map();this.riverReady=new Set();this.riverTraced=new Set();this.riverAdopted=0;this.prewarm=[];this.prewarmIds=new Set();this.heading=null;this.frameSeconds=1/60;this.prewarmLast=0;this.prewarmTotal=0;this.focus=null;this.savedNodes=0;this.environmentIndex=null;this.ledger={initial:0,supplied:0,evaporated:0,infiltrated:0,discharged:0,exchangeIn:0,exchangeOut:0,solidified:0};}
+  clear(){this.regionalRunoffPeriod=null;this.regionalRunoffCache=new Map();this.cooling=new Map();this.coolingElapsed=0;this.coolingCursor=0;this.reattachSources=new Map();this.columns=new Map();this.nodes=new Map();this.restored=new Map();this.displaced=new Map();this.dirty=new Set();this.flowDirty=new Set();this.accumulator=0;this.visualElapsed=0;this.meshQueue=new Set();this.active=null;this.topology=null;this.activeChunks=new Set();this.activation=[];this.riverFrontier=new Map();this.riverReady=new Set();this.riverTraced=new Set();this.riverAdopted=0;this.prewarm=[];this.prewarmIds=new Set();this.heading=null;this.frameSeconds=1/60;this.prewarmLast=0;this.prewarmTotal=0;this.focus=null;this.savedNodes=0;this.environmentIndex=null;this.ledger={initial:0,supplied:0,evaporated:0,infiltrated:0,discharged:0,exchangeIn:0,exchangeOut:0,solidified:0};}
   supported(){return typeof this.world?.getBlockId==='function'&&Number.isInteger(this.world.chunkSize?.height);}
   ownsColumn(x,z){return this.columns.has(ck(x,z))||this.restored.has(ck(x,z));}
   total(){let v=0;for(const c of this.nodes.values())v+=c.volume;for(const c of this.restored.values())for(const n of c)v+=n.volume;for(const n of this.displaced.values())v+=n;return v;}
@@ -525,7 +526,7 @@ export class BasinHydrology {
   }
   applyKnownSource(c){
     c.sourceRate=0;c.sourceHead=0;
-    const sourceRate=liquidProfile(this.world?.type).sourceRate;
+    const sourceRate=liquidProfile(this.world?.type).sourceRate*(this.isLava?1:this.regionalSourceMultiplier(c.x,c.z));
     if(Number.isFinite(c.springHead)&&c.springHead>c.bottom+.001){
       c.sourceRate=sourceRate;c.sourceHead=c.springHead;return;
     }
@@ -572,6 +573,15 @@ export class BasinHydrology {
       }
       this.applyKnownSource(c);
     }
+  }
+  regionalSourceMultiplier(x,z){
+    const w=this.world,clock=this.engine.regionalClock;
+    if(w?.regions?.hydrologyVersion!==1||!clock||w.hybridProtectedSet?.has(ck(Math.floor(x/32),Math.floor(z/32))))return 1;
+    const key=ck(Math.floor(x/32),Math.floor(z/32));
+    const period=clock.day*144+Math.floor(clock.timeMs/8333.333);
+    if(this.regionalRunoffPeriod!==period){this.regionalRunoffPeriod=period;this.regionalRunoffCache=new Map();}
+    if(!this.regionalRunoffCache.has(key))this.regionalRunoffCache.set(key,regionalRunoff(w.regions,w.params.seed,Math.floor(x/32)*32+16,Math.floor(z/32)*32+16,clock));
+    return this.regionalRunoffCache.get(key);
   }
   updateSources(){
     const supported=this.supported();

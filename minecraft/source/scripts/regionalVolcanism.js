@@ -23,6 +23,18 @@ export function regionalLavaPool(simplex,params,x,z,surface,profile,{water=false
  if(top-bottom<.2||top-bottom>5)return null;
  return {bottom,top,kind:'lava'};
 }
+// Deterministic cycle keyed to the saved game clock, not the wall clock.
+// A dormant volcano has a longer repose; extinct volcanoes never erupt.
+export function eruptionPhase(site,clock){
+ if(site.state==='extinct')return {stage:'extinct',pressure:0,output:0};
+ const period=site.state==='active'?8:28;
+ const day=Math.max(1,clock?.day??1)-1+(clock?.timeMs??0)/1200000;
+ const t=((day/period+site.activity*3)%1+1)%1;
+ if(t<.56)return {stage:'repose',pressure:t/.56*.55,output:0};
+ if(t<.79)return {stage:'pressure',pressure:.55+(t-.56)/.23*.45,output:0};
+ if(t<.91)return {stage:'eruption',pressure:1-(t-.79)/.12,output:Math.sin(Math.PI*(t-.79)/.12)};
+ return {stage:'cooling',pressure:0,output:0};
+}
 export function volcanicWeather(profile,seed,x,z,height,clock){
  const site=regionalVolcanoAt(profile,seed,x,z);
  if(!site)return null;
@@ -31,7 +43,18 @@ export function volcanicWeather(profile,seed,x,z,height,clock){
  const heat=(site.state==='active'?30:12)*weight+Math.max(0,12-height)*.6*weight;
  const phase=(clock.day??1)+(clock.timeMs??0)/1200000+site.activity*7;
  const ash=site.state==='active'?weight*smooth((Math.sin(phase*Math.PI*.7)-.05)/.7)*.8:0;
- return {heat,ash,state:site.state};
+ if(profile.hydrologyVersion!==1)return {heat,ash,state:site.state};
+ const cycle=eruptionPhase(site,clock);
+ return {heat:heat+weight*(cycle.output*25+cycle.pressure*5),ash:Math.max(ash*.35,weight*cycle.output),state:site.state,stage:cycle.stage,pressure:cycle.pressure};
+}
+// Coherent solidified magma intrusion beneath a new vent; no void is opened
+// through protected territory, water, or the crater's existing floor.
+export function magmaIntrusion(site,x,z,y,surface){
+ if(!site||site.state==='extinct'||y<4||y>surface-3)return false;
+ const d=Math.hypot(x-site.x,z-site.z),r=site.radius*.17;
+ const chamber=((d/r)**2+((y-12)/6)**2)<1;
+ const chimney=d<2.8+1.6*Math.sin(y*.19)&&y>=12;
+ return chamber||chimney;
 }
 export function regionalLavaGeometry(cells,width,blockAt,waterAt){
  const positions=[];

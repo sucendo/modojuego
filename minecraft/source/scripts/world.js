@@ -304,8 +304,8 @@ export class World extends THREE.Group {
     chunk.soilLookup=(wx,wz)=>{
       const model=this.hydrology?.environment,k=wx+','+wz,r=model?.soil.get(k);
       if(!r)return null;
-      const id=chunk.getBlockId(wx-chunk.position.x,r.y,wz-chunk.position.z);
-      return {y:r.y,tint:(model.snow.get(k)?.depth||0)>.004?1:moistureTint(id,r.moisture)};
+      const id=chunk.getBlockId(wx-chunk.position.x,r.y,wz-chunk.position.z),ash=model.ash?.get(k);
+      return {y:r.y,tint:(model.snow.get(k)?.depth||0)>.004?1:moistureTint(id,r.moisture)*(ash?.y===r.y?1-.45*Math.min(1,ash.depth/.08):1)};
     };
     chunk.liquidBlockLookup=(wx,y,wz)=>this.getBlockId(wx,y,wz);
     chunk.cavityLiquidLookup=(wx,wz)=>{

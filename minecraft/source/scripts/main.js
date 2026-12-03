@@ -159,6 +159,7 @@ function animate() {
     diagnostics.end('animals',phase);phase=diagnostics.begin();
     world.update(player);
     diagnostics.end('worldUpdate',phase);phase=diagnostics.begin();
+    if(world.hydrology)world.hydrology.regionalClock=saves.dayNight;
     world.hydrology?.update(dt,player.position);
     diagnostics.end('hydrology',phase);
 
@@ -176,6 +177,7 @@ function animate() {
   phase=diagnostics.begin();const weather=atmosphere.update(saves.dayNight,player.position,dt,player.controls.isLocked&&!document.hidden,currentTime);
   diagnostics.end('atmosphere',phase);phase=diagnostics.begin();
   world.hydrology?.environment.update(dt,player.position,weather,player.controls.isLocked&&!document.hidden);
+  if(player.controls.isLocked&&!document.hidden)world.hydrology?.regionalLava.update(dt,player.position,saves.dayNight,weather);
   diagnostics.end('environmentSimulation',phase);phase=diagnostics.begin();
   lighting.update(saves.dayNight,player.position,world.type,currentTime,false,weather);
   fogAtmosphere.update(weather,player.position,dt,false,atmosphere.precipitation.underRoof);

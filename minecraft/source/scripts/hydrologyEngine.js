@@ -1,4 +1,5 @@
 import { BasinHydrology } from './basinHydrology.js';
+import {RegionalLavaRuntime} from './regionalLavaRuntime.js';
 import { needsWaterMeshRefresh } from './waterGeometry.js';
 import { voxelWaterColumn, sourceWaterBlocked, isWaterBlockingBlock } from './waterVoxelsV1134.js';
 import { hydraulicCeiling } from './hydraulicColumnV1147.js';
@@ -127,12 +128,13 @@ export class HydrologyEngine {
     this.onChange = () => {};
     this.environment = new WaterEnvironment(world,()=>this.onChange());
     this.basins = new BasinHydrology(this);
+    this.regionalLava=new RegionalLavaRuntime(this);this.regionalClock=null;
     this.ledger = { initial: 0, springs: 0, boundaryIn: 0, boundaryOut: 0, evaporation: 0 };
   }
 
   clear() {
     this.environment.clear();
-    this.basins.clear();
+    this.basins.clear();this.regionalLava.clear();this.regionalClock=null;
     this.cells.clear();this.changedChunks.clear();this.accumulator = 0;
     this.flowCells.clear();
     this.suppressedNatural.clear();
@@ -872,6 +874,7 @@ export class HydrologyEngine {
     if(this.world?.type==='lava')return {version:HYDROLOGY_SCHEMA,cells:[],environment,basins:this.basins.snapshot()};
     if (this.world?.hybrid?.hydrographyVersion >= 1)
       return { version: HYDROLOGY_SCHEMA, cells: [], environment,
+        ...(this.regionalLava.cells.size?{regionalLava:this.regionalLava.snapshot()}:{}),
         ...(this.basins.columns.size||this.basins.restored.size?{basins:this.basins.snapshot()}:{}),
         suppressed: [...this.suppressedNatural].slice(0, HYDROLOGY_LIMIT)
           .map(k => k.split(',').map(Number)),
@@ -893,6 +896,7 @@ export class HydrologyEngine {
     if (!snapshot || !Array.isArray(snapshot.cells)) return;
     this.environment.restore(snapshot.environment);
     this.basins.restore(snapshot.basins);
+    if(this.regionalLava.enabled())this.regionalLava.restore(snapshot.regionalLava);
     if (this.world?.hybrid?.hydrographyVersion >= 1) {
       // Old conservative cells were transient and could contain the water
       // depletion bug. Player structures and natural rivers are not reset.
