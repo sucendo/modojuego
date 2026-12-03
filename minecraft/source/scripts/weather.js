@@ -10,7 +10,19 @@ const CLIMATES = Object.freeze({
   jungle:  [['clear',19],['cloudy',22],['rain',35],['storm',24]],
   desert:  [['clear',65],['cloudy',18],['dust',17]],
   snow:    [['clear',22],['cloudy',28],['snow',44],['storm',6]],
-  lava:    [['clear',20],['cloudy',31],['ash',49]]
+  lava:    [['clear',20],['cloudy',31],['ash',49]],
+  polar: [['clear',31],['cloudy',27],['snow',38],['storm',4]],
+  cold: [['clear',25],['cloudy',27],['snow',38],['storm',10]],
+  coldWet: [['clear',18],['cloudy',25],['snow',42],['storm',15]],
+  arid: [['clear',65],['cloudy',16],['rain',8],['dust',11]],
+  temperateWet: [['clear',25],['cloudy',27],['rain',35],['storm',13]],
+  temperate: [['clear',42],['cloudy',28],['rain',23],['storm',7]],
+  continentalDry: [['clear',52],['cloudy',24],['rain',15],['storm',4],['dust',5]],
+  mediterranean: [['clear',57],['cloudy',20],['rain',17],['storm',6]],
+  hotArid: [['clear',72],['cloudy',12],['rain',3],['dust',13]],
+  tropicalDry: [['clear',45],['cloudy',22],['rain',24],['storm',9]],
+  tropicalWet: [['clear',15],['cloudy',23],['rain',40],['storm',22]],
+  variable: [['clear',42],['cloudy',28],['rain',23],['storm',7]]
 });
 const clamp = x => Math.max(0,Math.min(1,x));
 const smooth = t => { t=clamp(t);return t*t*(3-2*t); };

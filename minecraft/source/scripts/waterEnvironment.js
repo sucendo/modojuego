@@ -243,8 +243,11 @@ export class WaterEnvironment {
       const c=this.readColumn(x,z);
       if(c){
         const dtSnow=Math.max(0,this.seconds-(c.snowTime??this.seconds)),oldDepth=this.snow.get(key(x,z))?.depth||0;
-        this.updateSnow(c,weather,dtSnow);
-        this.updateSoil(c,weather,dtSnow,Math.max(0,oldDepth-(this.snow.get(key(x,z))?.depth||0)));
+        const snowHeight=c.snowTop??c.top,at=weather.localWeatherAt;
+        const snowWeather=at?at(x,z,snowHeight):weather;
+        const soilWeather=at&&c.top!==snowHeight?at(x,z,c.top):snowWeather;
+        this.updateSnow(c,snowWeather,dtSnow);
+        this.updateSoil(c,soilWeather,dtSnow,Math.max(0,oldDepth-(this.snow.get(key(x,z))?.depth||0)));
         c.snowTime=this.seconds;
       }
     }
@@ -403,7 +406,7 @@ export class WaterEnvironment {
     if(id===2)for(const [dx,dz] of SIDES)for(const dy of [-1,0,1])if([1,14].includes(w.getBlockId(x+dx,y+dy,z+dz)))neighbor=true;
     const next=evolveSoil({...source,moisture:Math.min(1,source.moisture+melt)},weather,dt,{type:w.type,height:y,covered,wet,neighbor,id});
     let finalId=id;
-    const target=soilTransition(id,next,{covered,wet,rain:weather.rain||0,jungle:w.type==='jungle'});
+    const target=soilTransition(id,next,{covered,wet,rain:weather.rain||0,jungle:weather.biome?weather.biome==='Jungle':w.type==='jungle'});
     // Mud and dirt differ in permeability: use real physical invalidation,
     // but admit at most one such conversion per existing .25 s scan.
     const physical=id===54||target===54;

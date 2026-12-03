@@ -45,6 +45,15 @@ export function protectedRegionalBounds(snapshot,visible=[]){
  if(!Number.isFinite(minX))add(32,32);
  return [Math.floor(minX/32)*32-128,Math.floor(minZ/32)*32-128,Math.floor(maxX/32)*32+159,Math.floor(maxZ/32)*32+159];
 }
+const smooth01=v=>{v=Math.max(0,Math.min(1,v));return v*v*(3-2*v);};
+const REGIONAL_PERIOD=8192;
+function regionalPosition(profile,seed,x,z){
+ const b=profile.protectedBounds,rows=profile.regions;
+ let start=0;if(b){const i=rows.findIndex(r=>r.id==='temperate');if(i>=0)start=i;}
+ const origin=b?b[3]+97:0;
+ const warp=190*Math.sin(x/260+seed*.013)+100*Math.sin(x/93+seed*.037);
+ return {start,p:((z-origin+warp)%REGIONAL_PERIOD+REGIONAL_PERIOD)%REGIONAL_PERIOD};
+}
 export function regionAt(profile,seed,x,z){
  if(!profile)return null;
  const b=profile.protectedBounds;
@@ -55,16 +64,31 @@ export function regionAt(profile,seed,x,z){
  // Broad curved provinces, repeatable in both directions. Target fractions
  // apply to a full period, not the explored map. The southern expansion
  // starts with temperate when present. No mutable RNG or global cache.
- const rows=profile.regions;
- let start=0;
- if(b){const i=rows.findIndex(r=>r.id==='temperate');if(i>=0)start=i;}
- const period=8192,origin=b?b[3]+97:0;
- const warp=190*Math.sin(x/260+seed*.013)+100*Math.sin(x/93+seed*.037);
- const position=z-origin+warp;
- let p=((position%period)+period)%period/period*100;
- // Dither only within a narrow transition band (48 blocks).
- p=(p+(hash(seed,x,z)-.5)*96/period*100+100)%100;
+ const rows=profile.regions,{start,p:position}=regionalPosition(profile,seed,x,z);
+ const period=REGIONAL_PERIOD;
+ let p=(position/period*100+(hash(seed,x,z)-.5)*96/period*100+100)%100;
  for(let j=0;j<rows.length;j++){const r=rows[(j+start)%rows.length];if(p<r.weight)return catalog.get(r.id);p-=r.weight;}
  return catalog.get(rows[start].id);
 }
 export function regionalBiome(profile,seed,x,z,legacy){return regionAt(profile,seed,x,z)?.biome??legacy;}
+
+// Smooth compact kernel across the same province boundaries as regionAt.
+// Tiny provinces and the periodic wrap retain normalized climate weights.
+export function regionalClimateWeights(profile,seed,x,z){
+ if(!profile)return [{region:null,weight:1}];
+ const b=profile.protectedBounds;
+ const distance=b?Math.max(b[0]-x,0,x-b[2],b[1]-z,0,z-b[3]):96;
+ if(distance<=0)return [{region:null,weight:1}];
+ const regional=smooth01(distance/96),rows=profile.regions,{start,p}=regionalPosition(profile,seed,x,z),half=48;
+ const weights=[];if(regional<1)weights.push({region:null,weight:1-regional});
+ const cdf=d=>smooth01((d+half)/(2*half));
+ let left=0;
+ for(let j=0;j<rows.length;j++){
+  const r=rows[(j+start)%rows.length],right=left+r.weight/100*REGIONAL_PERIOD;
+  let w=0;
+  for(const shift of [-REGIONAL_PERIOD,0,REGIONAL_PERIOD])w+=cdf(right+shift-p)-cdf(left+shift-p);
+  if(w>1e-10)weights.push({region:catalog.get(r.id),weight:w*regional});
+  left=right;
+ }
+ return weights;
+}

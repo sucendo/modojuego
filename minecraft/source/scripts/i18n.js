@@ -1,5 +1,6 @@
 const MESSAGES = {
   es: {
+    regionalHumidity:"Humedad",climate_polar:"Polar",climate_cold:"Frío",climate_coldWet:"Frío húmedo",climate_arid:"Árido",climate_temperateWet:"Templado húmedo",climate_temperate:"Templado",climate_continentalDry:"Continental seco",climate_mediterranean:"Mediterráneo",climate_hotArid:"Cálido árido",climate_tropicalDry:"Tropical seco",climate_tropicalWet:"Tropical húmedo",climate_variable:"Volcánico templado",
     captureTitle:"Diagnóstico de rendimiento",captureHelp:"Captura local, sin enviar datos. Inicia y vuelve a jugar; el menú pausa la captura.",captureStart:"Iniciar captura",captureStop:"Detener captura",captureExport:"Exportar diagnóstico JSON",captureDuration:"Duración",captureRunning:"Capturando",captureReady:"Informe listo",captureIdle:"Sin captura",
     touchFullscreen:'Pantalla completa',touchJump:'Saltar',touchAction:'Acción',touchUse:'Usar / colocar',touchTool:'Pico',touchInventory:'Inventario',touchMenu:'Menú',touchMove:'Mover personaje',touchLook:'Arrastra para mirar',
     menuQuickActions: 'Partida y herramientas',
@@ -203,6 +204,7 @@ const MESSAGES = {
     craftRequiresTable:'La cuadrícula 3×3 requiere una mesa de trabajo; úsala con clic derecho.',
   },
   en: {
+    regionalHumidity:"Humidity",climate_polar:"Polar",climate_cold:"Cold",climate_coldWet:"Cold humid",climate_arid:"Arid",climate_temperateWet:"Temperate humid",climate_temperate:"Temperate",climate_continentalDry:"Dry continental",climate_mediterranean:"Mediterranean",climate_hotArid:"Hot arid",climate_tropicalDry:"Tropical dry",climate_tropicalWet:"Tropical humid",climate_variable:"Temperate volcanic",
     captureTitle:"Performance diagnostics",captureHelp:"Local capture, no uploads. Start and return to gameplay; menus pause capture.",captureStart:"Start capture",captureStop:"Stop capture",captureExport:"Export diagnostic JSON",captureDuration:"Duration",captureRunning:"Recording",captureReady:"Report ready",captureIdle:"No capture",
     touchFullscreen:'Fullscreen',touchJump:'Jump',touchAction:'Action',touchUse:'Use / place',touchTool:'Pickaxe',touchInventory:'Inventory',touchMenu:'Menu',touchMove:'Move player',touchLook:'Drag to look',
     menuQuickActions: 'Game and tools',
@@ -393,6 +395,7 @@ const MESSAGES = {
     craftRequiresTable:'3×3 crafting requires a workbench; right click an existing one.',
   },
   fr: {
+    regionalHumidity:"Humidité",climate_polar:"Polaire",climate_cold:"Froid",climate_coldWet:"Froid humide",climate_arid:"Aride",climate_temperateWet:"Tempéré humide",climate_temperate:"Tempéré",climate_continentalDry:"Continental sec",climate_mediterranean:"Méditerranéen",climate_hotArid:"Chaud aride",climate_tropicalDry:"Tropical sec",climate_tropicalWet:"Tropical humide",climate_variable:"Volcanique tempéré",
     captureTitle:"Diagnostic de performances",captureHelp:"Capture locale, sans envoi. Lancez puis reprenez le jeu ; le menu met la capture en pause.",captureStart:"Démarrer la capture",captureStop:"Arrêter la capture",captureExport:"Exporter le diagnostic JSON",captureDuration:"Durée",captureRunning:"Capture en cours",captureReady:"Rapport prêt",captureIdle:"Aucune capture",
     touchFullscreen:'Plein écran',touchJump:'Sauter',touchAction:'Action',touchUse:'Utiliser / poser',touchTool:'Pioche',touchInventory:'Inventaire',touchMenu:'Menu',touchMove:'Déplacer le personnage',touchLook:'Glisser pour regarder',
     menuQuickActions: 'Partie et outils',

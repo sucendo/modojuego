@@ -1,4 +1,6 @@
 import {REGION_PRESETS,SAMULAND_REGIONS,makeRegionProfile} from './worldRegions.js';
+import {REGIONAL_CLIMATES} from './regionalClimate.js';
+import {t} from './i18n.js';
 export function setupRegionalMenu(saves,run,type,seed){
  const mode=document.getElementById('regional-mode'),panel=document.getElementById('regional-config'),legacy=document.getElementById('legacy-preset-field'),expand=document.getElementById('expand-regional-world');
  const selected=new Map(SAMULAND_REGIONS.map(r=>[r.id,r.weight]));
@@ -19,12 +21,12 @@ export function setupRegionalMenu(saves,run,type,seed){
    const chips=el('div','','regional-chips');for(const p of REGION_PRESETS){const b=el('button',p.label,'small-button');b.type='button';b.setAttribute('aria-pressed',String(selected.has(p.id)));b.addEventListener('click',()=>{if(selected.has(p.id))selected.delete(p.id);else selected.set(p.id,10);refresh();});chips.append(b);}panel.append(chips);
   }
   const list=el('div','','regional-rows');
-  for(const r of rows){const p=REGION_PRESETS.find(p=>p.id===r.id),row=el('div','','regional-row'),details=el('div');details.append(el('strong',p.label),el('small',p.climate+' · '+p.relief+' · '+p.geology));row.append(details);
+  for(const r of rows){const p=REGION_PRESETS.find(p=>p.id===r.id),row=el('div','','regional-row'),details=el('div');details.append(el('strong',p.label),el('small',t('climate_'+p.climate)+' · '+REGIONAL_CLIMATES[p.climate].base+' °C base · '+t('regionalHumidity')+' '+Math.round(REGIONAL_CLIMATES[p.climate].humidity*100)+' % · '+p.relief+' · '+p.geology));row.append(details);
    if(custom){const input=el('input');input.type='number';input.min='1';input.max='100';input.step='1';input.value=String(r.weight);input.setAttribute('aria-label',p.label+' %');input.addEventListener('change',()=>{selected.set(r.id,Math.max(1,Math.min(100,Math.round(Number(input.value)||1))));refresh();});row.append(input,el('span','%'));}
    else row.append(el('span',r.weight+'%'));
    list.append(row);
   }
-  panel.append(list,el('small','Fase 15: distribución y superficies regionales. Clima local, relieve, geología e hidrografía se desarrollarán por fases.'));
+  panel.append(list,el('small','Fase 15.1: clima, temperatura, humedad y precipitación local. Relieve, geología e hidrografía regional pendientes.'));
   expand.disabled=total!==100;
  };
  const profile=()=>mode.value==='all'&&type.value!=='regional'?null:makeRegionProfile(mode.value,Number(seed.value)||0,[...selected].map(([id,weight])=>({id,weight})));

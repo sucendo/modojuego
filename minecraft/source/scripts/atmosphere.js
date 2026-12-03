@@ -1,5 +1,6 @@
 import { surfaceTemperature } from './snowEvolution.js';
 import { sampleWeather } from './weather.js';
+import {createClimateSampler} from './regionalClimate.js';
 import { CloudLayer } from './cloudLayer.js';
 import { Precipitation } from './precipitation.js';
 import { t, onLanguageChange } from './i18n.js';
@@ -15,8 +16,11 @@ export class Atmosphere {
   }
   update(clock,position,dt,active,now){
     this.height=position.y;
-    if(now-this.lastUpdate>170){
-      this.weather=sampleWeather(this.world.params.seed,this.world.type,clock);
+    const signature=[this.world.params.seed,this.world.type,this.world.weatherEnabled,this.world.terrainEpoch,clock.day].join(',');
+    if(now-this.lastUpdate>170||signature!==this.climateSignature||this.climateProfile!==this.world.regions||clock.timeMs<this.climateTime){
+      this.climateSignature=signature;this.climateProfile=this.world.regions;this.climateTime=clock.timeMs;
+      this.localWeatherAt=this.world.regions?createClimateSampler(this.world,clock):null;
+      this.weather=this.localWeatherAt?this.localWeatherAt(position.x,position.z,position.y):sampleWeather(this.world.params.seed,this.world.type,clock);
       this.lastUpdate=now;
       this.hour=clock.hour ?? (clock.timeMs/1200000*24);
       this.refreshHud();
@@ -24,16 +28,18 @@ export class Atmosphere {
     const weather=this.world.weatherEnabled?this.weather:{...this.weather,rain:0,snow:0,dust:0,ash:0,storm:0,cloudCover:.35,lightning:0};
     this.clouds.update(clock,position,this.world,weather,dt,active,now);
     this.precipitation.update(weather,position,dt,active,now,this.world.weatherEnabled);
-    return {...weather,hour:this.hour??8};
+    return {...weather,hour:this.hour??8,localWeatherAt:this.localWeatherAt};
   }
   refreshHud(){
     if(!this.hud)return;
-    const weather=this.world.weatherEnabled?this.weather:{kind:'clear'};
+    const weather=this.world.weatherEnabled?this.weather:{...this.weather,kind:'clear',rain:0,snow:0};
     const icons={clear:'☀',cloudy:'☁',rain:'🌧',storm:'⛈',snow:'❄',dust:'🌫',ash:'🌋'};
     const label=t(`weather_${weather.kind}`);
     const skyIcon=weather.kind==='clear' && (this.hour>=19||this.hour<6)?'☾':icons[weather.kind];
     const degrees=Math.round(surfaceTemperature(this.world.type,{...weather,hour:this.hour??8},this.height??12));
-    const signature=`${skyIcon} ${label} · ${degrees} °C`;
+    const humidity=Number.isFinite(weather.humidity)?` · ${t('regionalHumidity')} ${Math.round(weather.humidity*100)} %`:'';
+    const region=weather.climate?` · ${t('climate_'+weather.climate)}`:'';
+    const signature=`${skyIcon} ${label} · ${degrees} °C${humidity}${region}`;
     if(this.lastHud!==signature){this.hud.textContent=signature;this.hud.title=t('weatherForecastHelp');this.lastHud=signature;}
   }
 }
