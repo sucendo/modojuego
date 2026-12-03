@@ -91,7 +91,7 @@ function createNetwork(simplex,params,type,regional=null){
     if(end==='basin'){
       const around=DIRS.map(([dx,dz])=>at(last.x+dx*STEP,last.z+dz*STEP));
       const relief=around.reduce((sum,h)=>sum+h-last.h,0)/around.length;
-      const radius=clamp((6.5+relief*.85)*(route.regime?.lakeScale??1),4.5,13);
+      const radius=clamp((6.5+relief*.85)*(route.regime?.lakeScale??1),route.regime?4.5:6.5,13);
       route.segments.push({a:last,b:last,route,index:path.length-1,
         // Last stream voxel and basin use exactly the SAME water elevation.
         // The old basin +0.5 sometimes made the river apparently climb 1m.
