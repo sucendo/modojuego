@@ -134,10 +134,32 @@ export class ColumnWaterMap extends Map {
   clear(){super.clear();this.byColumn.clear();}
 }
 
+// Snow history remains complete in saves. The renderer only visits loaded
+// chunks via this spatial index, not every explored column in the world.
+export class EnvironmentalCoverMap extends Map {
+ constructor(){super();this.byChunk=new Map();}
+ chunkKey(x,z){return key(Math.floor(x/32),Math.floor(z/32));}
+ set(k,v){
+  if(!this.has(k)){const id=this.chunkKey(v.x,v.z);if(!this.byChunk.has(id))this.byChunk.set(id,new Set());this.byChunk.get(id).add(k);}
+  return super.set(k,v);
+ }
+ delete(k){const v=this.get(k);if(!super.delete(k))return false;
+  const id=this.chunkKey(v.x,v.z),keys=this.byChunk.get(id);keys?.delete(k);if(!keys?.size)this.byChunk.delete(id);return true;}
+ clear(){super.clear();this.byChunk.clear();}
+ *loadedEntries(world){
+  if(!world.chunkIndex?.values||world.chunkSize?.width!==32){yield* this;return;}
+  for(const chunk of world.chunkIndex.values()){
+   if(!chunk.loaded)continue;
+   for(const k of this.byChunk.get(this.chunkKey(chunk.position.x,chunk.position.z))??[]){
+    const value=this.get(k);if(value)yield [k,value];
+   }
+  }
+ }
+}
 export class WaterEnvironment {
   constructor(world,onChange=()=>{}){this.world=world;this.onChange=onChange;this.clear();}
   clear(){
-    this.aquiferIterator=null;this.geothermalEvents=[];this.regionalLedger={recharged:0,geothermal:0,vaporized:0};this.aquifer=new Map();this.ash=new Map();this.snowPruneAfter=0;this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
+    this.aquiferIterator=null;this.geothermalEvents=[];this.regionalLedger={recharged:0,geothermal:0,vaporized:0};this.aquifer=new Map();this.ash=new EnvironmentalCoverMap();this.water=new ColumnWaterMap();this.snow=new EnvironmentalCoverMap();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
     this.soilPhysicalBudget=1;this.elapsed=0;this.seconds=0;this.cursor=0;this.scanCenter='';this.scan=[];this.revision=(this.revision??0)+1;
     this.epoch=-1;this.ledger={initial:0,inflow:0,drainage:0,displaced:0};
   }

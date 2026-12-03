@@ -251,7 +251,8 @@ export class Player {
     if(!this.mineMode&&hit&&[33,34].includes(slab)&&canonicalBlock(hit.id)===slab&&((hit.id<47&&hit.normal.y===1)||(hit.id>=47&&hit.normal.y===-1)))this.placeCoords=new THREE.Vector3(hit.x,hit.y,hit.z);
     this.selectedCoords = this.mineMode ? this.mineCoords : this.placeCoords;
     this.selectionHelper.visible = !!this.selectedCoords;
-    if (this.selectedCoords) this.selectionHelper.position.copy(this.selectedCoords);
+    this.selectionHelper.scale.set(1,1,1);
+    if(this.selectedCoords){this.selectionHelper.position.copy(this.selectedCoords);if(this.mineMode&&hit?.crust){const crust=world.hydrology?.regionalLava?.crustAt?.(hit.x,hit.y,hit.z);if(crust){this.selectionHelper.scale.y=crust.halfY*2;this.selectionHelper.position.y+=crust.offsetY;}}}
   }
 
   /**
