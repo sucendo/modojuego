@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -38,6 +39,27 @@ jobs:
           npm test
           npm run build
 
+
+      - name: Synchronize compiled Minecraft with main
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./minecraft/source/package.json').version.replace('-patch.', '.')")
+          grep -F "v$version" minecraft/source/dist/index.html
+          # Only stage files actually produced by Vite; keep other games,
+          # source files and previous hashed assets untouched.
+          cp -a minecraft/source/dist/. minecraft/
+          mapfile -d '' -t files < <(find minecraft/source/dist -type f -printf 'minecraft/%P\0')
+          git add -f -- "${files[@]}"
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Sync compiled Minecraft.js v$version [skip ci]"
+            # Never overwrite concurrent edits. A newer push will build again.
+            git push origin HEAD:refs/heads/main
+          fi
+          cmp minecraft/source/dist/index.html minecraft/index.html
+          echo "Synchronized Minecraft.js v$version"
 
       - name: Prepare verified static site
         run: |
