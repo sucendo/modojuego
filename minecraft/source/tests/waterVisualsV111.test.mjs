@@ -75,5 +75,5 @@ test('lava crust stages darken its surface and shader emission without changing 
  assert.ok(cold[0]<hot[0]*.2);assert.ok(waterDepthColor('lava','lava',1,2)[0]<waterDepthColor('lava','lava',1,1)[0]);
  assert.deepEqual(waterDepthColor('river','classic',1,3),waterDepthColor('river','classic',1));
  const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>\n#include <emissivemap_fragment>'};
- applyWaterMotion({},'lava').onBeforeCompile(shader);assert.match(shader.fragmentShader,/fissure/);assert.match(shader.fragmentShader,/totalEmissiveRadiance\*=/);
+ applyWaterMotion({},'lava').onBeforeCompile(shader);assert.match(shader.fragmentShader,/float crack=/);assert.match(shader.fragmentShader,/totalEmissiveRadiance=lavaAppearance.rgb\*lavaAppearance.a/);
 });

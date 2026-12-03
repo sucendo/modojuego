@@ -8,9 +8,10 @@ export class LavaLighting{
   if(quality==='low'){for(const l of this.lights)l.visible=false;this.next=0;return;}
   if(now<this.next)return;this.next=now+750;
   const w=this.world,limit=quality==='medium'?1:2,nearest=[];
+  if(w.type!=='lava'&&!w.regions?.regions?.some(r=>r.id==='volcanic')){for(const l of this.lights)l.visible=false;return;}
   const consider=(x,y,z,band)=>{
    if(band<2)return;
-   const d=(x-position.x)**2+(y-position.y)**2+(z-position.z)**2;if(d>100)return;
+   const d=(x-position.x)**2+(y-position.y)**2+(z-position.z)**2;if(d>100||nearest.length>=32&&d>=nearest[nearest.length-1].d)return;
    // Maintain a bounded list even in a huge lake.
    nearest.push({x,y,z,d,band});nearest.sort((a,b)=>a.d-b.d);if(nearest.length>32)nearest.pop();
   };

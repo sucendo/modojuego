@@ -510,7 +510,7 @@ export class WorldChunk extends THREE.Group {
     const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null,cells);
     if(!positions.length)continue;
     const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
-    const material=applyRegionalLavaLook(new THREE.MeshLambertMaterial({color:crust?0x494447:[0x683729,0xa13d17,0xe95112,0xff8a21][band],emissive:0x000000,transparent:true,opacity:this.fade,side:THREE.DoubleSide,depthWrite:true}),band);material.forceSinglePass=true;
+    const material=applyRegionalLavaLook(new THREE.MeshLambertMaterial({color:crust?0x494447:[0x683729,0xa13d17,0xe95112,0xff8a21][band],emissive:crust?0x000000:0xc43500,emissiveIntensity:crust?0:[.08,.23,.5,.85][band],transparent:true,opacity:this.fade,side:THREE.DoubleSide,depthWrite:true}),band);material.forceSinglePass=true;
     const mesh=new THREE.Mesh(geometry,material);mesh.layers.set(1);mesh.userData.waterSurface=true;mesh.userData.regionalLava=true;mesh.userData.originalOpacity=1;this.add(mesh);
     }
   }

@@ -32,7 +32,7 @@
   vec3 liquid=mix(hot*.62,bright,molten);
   float stone=clamp((1.0-heat)*.95*(1.0-wide),0.,1.);
   liquid=mix(liquid,darkRock,stone);
-  float flicker=.90+.10*sin(lavaTime*.85+q.x*.47+q.y*.63)*lavaQuality;
+  float flicker=1.0; if(lavaQuality>0.0)flicker=.90+.10*sin(lavaTime*.85+q.x*.47+q.y*.63)*lavaQuality;
   vec3 skin=mix(darkRock*.72,darkRock*1.35,1.0-crack);
   skin=mix(skin,vec3(.85,.11,.004),crack*underHeat*.85);
   float glow=mix((.10+heat*.85)*(.22+.78*molten),crack*underHeat*.58,crust);
@@ -63,5 +63,5 @@
  // Legacy all-lava world keeps its own cooling solver and depth tint. Use
  // its existing vertex-color red channel as an approximate visual heat cue.
  export function applyLegacyLavaLook(shader){
-  insertPattern(shader,'waterWorldPosition','lavaPattern(waterWorldPosition,lavaSurfaceUp,smoothstep(.09,.62,diffuseColor.r),1.0-smoothstep(.075,.13,diffuseColor.r),0.0)');
+  insertPattern(shader,'waterWorldPosition','lavaPattern(waterWorldPosition,lavaSurfaceUp,smoothstep(.16,.65,diffuseColor.r),1.0-smoothstep(.16,.22,diffuseColor.r),0.0)');
  }
