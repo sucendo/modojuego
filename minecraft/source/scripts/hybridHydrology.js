@@ -116,12 +116,15 @@ export function hybridHydrologyColumn(simplex,params,type,wx,wz,context) {
   const reliefWeight=reliefMix*reliefMix*(3-2*reliefMix);
   const relief=generator===hydrographyColumnV1142&&context.regionalProfile?.reliefVersion===1&&reliefWeight>0
     ?(x,z,base)=>Math.round(base+(regionalReliefHeight(simplex,params,type,x,z,base,context.regionalProfile,V10_HEIGHT)-base)*reliefWeight):null;
+  // Regional hydrology is a new-world generator, never retroactive.
+  const regional=generator===hydrographyColumnV1142&&context.regionalProfile?.hydrologyVersion===1
+    ?context.regionalProfile:null;
   if(mix>=1)return {...generator(simplex,params,type,wx,wz,params.seed,
-    (x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT),undefined,relief),mix};
+    (x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT),undefined,relief,regional),mix};
   const old=originalColumn(simplex,params,type,wx,wz,context);
   if(mix===0)return {...old,kind:old.kind??null,bank:old.bank??false,ice:false,mix};
   const advanced=(x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT);
-  const next=generator(simplex,params,type,wx,wz,params.seed,advanced,undefined,relief);
+  const next=generator(simplex,params,type,wx,wz,params.seed,advanced,undefined,relief,regional);
   // Only introduce a new river when the terrain has already made room for it.
   // Existing v11 rivers are kept continuous across the old/new boundary.
   const keepOldWater=[TERRAIN_V11,TERRAIN_V112].includes(context.hybrid.sourceVersion)&&old.waterY!==null;

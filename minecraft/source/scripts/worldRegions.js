@@ -40,7 +40,8 @@ export function validateRegionProfile(raw,invalid=bad){
   if(raw.volcanoVersion!==1||!Array.isArray(b)||b.length!==4||!b.every(v=>Number.isSafeInteger(v)&&Math.abs(v)<=1000200)||b[0]>b[2]||b[1]>b[3])return invalid();
   volcanoProtectedBounds=[...b];
  }
- return {version:1,mode:raw.mode,regions,protectedBounds,...(raw.reliefVersion===1?{reliefVersion:1,reliefProtectedBounds}:{}),...(raw.geologyVersion===1?{geologyVersion:1,geologyProtectedBounds}:{}),...(raw.cavesVersion===1?{cavesVersion:1,cavesProtectedBounds}:{}),...(raw.volcanoVersion===1?{volcanoVersion:1,volcanoProtectedBounds}:{})};
+ if(raw.hydrologyVersion!==undefined&&(raw.hydrologyVersion!==1||raw.reliefVersion!==1||protectedBounds!==null||reliefProtectedBounds!==null))return invalid();
+ return {version:1,mode:raw.mode,regions,protectedBounds,...(raw.hydrologyVersion===1?{hydrologyVersion:1}:{}),...(raw.reliefVersion===1?{reliefVersion:1,reliefProtectedBounds}:{}),...(raw.geologyVersion===1?{geologyVersion:1,geologyProtectedBounds}:{}),...(raw.cavesVersion===1?{cavesVersion:1,cavesProtectedBounds}:{}),...(raw.volcanoVersion===1?{volcanoVersion:1,volcanoProtectedBounds}:{})};
 }
 export function makeRegionProfile(mode,seed,selected=SAMULAND_REGIONS){
  let regions;
