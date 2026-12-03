@@ -269,25 +269,28 @@ function nearest(wx,wz,segments,net){
   return winner;
 }
 
-export function hydrographyColumnV1142(simplex,params,type,wx,wz,seed=params.seed,surface=null,originalHeight=undefined){
+export function hydrographyColumnV1142(simplex,params,type,wx,wz,seed=params.seed,surface=null,originalHeight=undefined,relief=null){
   const base=Number.isFinite(originalHeight)?originalHeight:
     surface?surface(wx,wz):advancedSurfaceHeight(simplex,params,type,wx,wz,V10_HEIGHT);
   const dry={height:base,waterY:null,kind:null,bank:false,ice:false,stable:true,source:false};
   if(type==='lava'||Math.hypot(wx-32,wz-32)<43)return dry;
   const net=networkFor(simplex,params,type);
   const nearestRiver=nearest(wx,wz,net.near(wx,wz),net);
-  if(!nearestRiver)return dry;
+  if(!nearestRiver)return relief?{...dry,height:relief(wx,wz,base)}:dry;
   const {segment,distance,width,t}=nearestRiver;
   const lake=segment.kind==='lake';
   const top=lake?segment.top:
     Math.round(segment.a.h+(segment.b.h-segment.a.h)*t-1)+.5;
   const bed=Math.max(1,Math.round(top-1.5));
   const inner=distance<=width;
+  // Retain every wet column and the first six blocks of its banks. The
+  // original network, source heads and downstream elevations never change.
+  const dryHeight=h=>relief?clamp(Math.round(h+(relief(wx,wz,base)-base)*smooth((distance-width-6)/(BANK_MAX-6))),1,V10_HEIGHT-9):h;
   const bankWidth=clamp(10+Math.max(0,base-bed)*.65,10,BANK_MAX);
-  if(!inner&&distance>width+bankWidth)return dry;
+  if(!inner&&distance>width+bankWidth)return relief?{...dry,height:dryHeight(base)}:dry;
   const carve=inner?bed:Math.round(bed+(base-bed)*smooth((distance-width)/bankWidth));
   const height=Math.max(1,Math.min(base,carve));
-  if(!inner)return {...dry,height,bank:true};
+  if(!inner)return {...dry,height:dryHeight(height),bank:true};
   const localTop=Math.min(top,height+1.5);
   if(localTop<=height+.8)return {...dry,height,bank:true};
   const kind=lake?'lake':'river',waterY=localTop-.25;

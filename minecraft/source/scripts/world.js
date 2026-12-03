@@ -294,11 +294,12 @@ export class World extends THREE.Group {
         ? sourceGenerator(this.hybrid,x,z,this.hybridLegacySet,this.hybridV1Set,this.hybridV2Set):TERRAIN_HYBRID_V112)
       : generatorForChunk(this.terrainVersion,this.hybridProtectedSet,x,z);
     const nearby = generator===TERRAIN_HYBRID_V112
-      ? makeHybridContext(this.hybridProtectedSet,this.hybridLegacySet,this.hybrid,x,z)
+      ? makeHybridContext(this.hybridProtectedSet,this.hybridLegacySet,this.hybrid,x,z,this.regions)
       : generator === TERRAIN_HYBRID
         ? protectionNearby(upgraded?this.hybridLegacySet:this.hybridProtectedSet,x,z):null;
     const chunk = new WorldChunk(this.chunkSize, this.params, this.dataStore, this.type, this.landmarksEnabled, generator, nearby);
     chunk.regions=generator===TERRAIN_HYBRID_V112&&!this.hybridProtectedSet.has(`${x},${z}`)?this.regions:null;
+    chunk.regionalProfileLookup=()=>this.regions;
     chunk.waterTransitions=this.waterTransitions;
     chunk.soilLookup=(wx,wz)=>{
       const model=this.hydrology?.environment,k=wx+','+wz,r=model?.soil.get(k);

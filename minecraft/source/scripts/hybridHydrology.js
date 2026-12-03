@@ -2,6 +2,7 @@
 // Only unvisited chunks use the new generator; a 96-block transition joins
 // their original, versioned landscape without rewriting protected chunks.
 import { advancedSurfaceHeight, V10_HEIGHT } from './terrainV10.js';
+import {regionalReliefHeight} from './regionalRelief.js';
 import { TERRAIN_HYBRID, HYBRID_BLEND_BLOCKS, chunkKey, legacySurfaceHeight, hybridSurfaceHeight,
   protectionNearby, transitionWeight } from './hybridTerrain.js';
 import { TERRAIN_V11, hydrologyColumn } from './hydrology.js';
@@ -77,7 +78,7 @@ export function sourceGenerator(hybrid,cx,cz,oldLegacySet=new Set(),v1Set=null,v
   return oldLegacySet.has(key)?1:TERRAIN_HYBRID;
 }
 
-export function makeHybridContext(protectedSet,legacySet,hybrid,cx,cz) {
+export function makeHybridContext(protectedSet,legacySet,hybrid,cx,cz,regionalProfile=null) {
   const v1=hybrid.hydrographyVersion>=2&&
     hybrid.hydrographyV1Chunks?.includes(chunkKey(cx,cz));
   const v2=!v1&&hybrid.hydrographyVersion===3&&
@@ -88,7 +89,7 @@ export function makeHybridContext(protectedSet,legacySet,hybrid,cx,cz) {
     v2?{...hybrid,hydrographyVersion:2}:hybrid,
     protectedNear:protectionNearby(activeProtected,cx,cz),
     legacyNear:hybrid.sourceVersion===TERRAIN_HYBRID?protectionNearby(legacySet,cx,cz):null,
-    protectedSet:activeProtected,legacySet};
+    protectedSet:activeProtected,legacySet,regionalProfile};
 }
 
 function originalColumn(simplex,params,type,wx,wz,context) {
@@ -109,12 +110,14 @@ export function hybridHydrologyColumn(simplex,params,type,wx,wz,context) {
     context.hybrid.hydrographyVersion===2?hydrographyColumnV1141:
     context.hybrid.hydrographyVersion===1?hydrographyColumnV1140:hydrologyColumnV1134;
   const mix=transitionWeight(wx,wz,context.protectedNear);
+  const relief=generator===hydrographyColumnV1142&&context.regionalProfile?.reliefVersion===1
+    ?(x,z,base)=>regionalReliefHeight(simplex,params,type,x,z,base,context.regionalProfile,V10_HEIGHT):null;
   if(mix>=1)return {...generator(simplex,params,type,wx,wz,params.seed,
-    (x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT)),mix};
+    (x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT),undefined,relief),mix};
   const old=originalColumn(simplex,params,type,wx,wz,context);
   if(mix===0)return {...old,kind:old.kind??null,bank:old.bank??false,ice:false,mix};
   const advanced=(x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT);
-  const next=generator(simplex,params,type,wx,wz,params.seed,advanced);
+  const next=generator(simplex,params,type,wx,wz,params.seed,advanced,undefined,relief);
   // Only introduce a new river when the terrain has already made room for it.
   // Existing v11 rivers are kept continuous across the old/new boundary.
   const keepOldWater=[TERRAIN_V11,TERRAIN_V112].includes(context.hybrid.sourceVersion)&&old.waterY!==null;

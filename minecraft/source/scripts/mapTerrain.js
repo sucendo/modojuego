@@ -17,10 +17,11 @@ export class MapTerrain{
     this.seed=this.world.params.seed;
     this.cachedVersion=this.world.terrainVersion;
     this.cachedHybrid=this.world.hybrid;
+    this.cachedRegions=this.world.regions;
     this.nearbyCache=new Map();
   }
   sample(x,z){
-    if(this.seed!==this.world.params.seed || this.cachedVersion!==this.world.terrainVersion || this.cachedHybrid!==this.world.hybrid)this.refresh();
+    if(this.seed!==this.world.params.seed || this.cachedVersion!==this.world.terrainVersion || this.cachedHybrid!==this.world.hybrid || this.cachedRegions!==this.world.regions)this.refresh();
     const p=this.world.params;
     let n=.5*this.simplex.noise(x/p.biomes.scale,z/p.biomes.scale)+.5;
     n+=p.biomes.variation.amplitude*this.simplex.noise(x/p.biomes.variation.scale,z/p.biomes.variation.scale);
@@ -36,7 +37,7 @@ export class MapTerrain{
     if(gen===TERRAIN_HYBRID_V112&&!this.world.hybridProtectedSet.has(key))biome=regionalBiome(this.world.regions,p.seed,x,z,biome);
     if((gen===TERRAIN_HYBRID||gen===TERRAIN_HYBRID_V112)&&!this.nearbyCache.has(key))
       this.nearbyCache.set(key,gen===TERRAIN_HYBRID_V112
-        ?makeHybridContext(this.world.hybridProtectedSet,this.world.hybridLegacySet,this.world.hybrid,cx,cz)
+        ?makeHybridContext(this.world.hybridProtectedSet,this.world.hybridLegacySet,this.world.hybrid,cx,cz,this.world.regions)
         :protectionNearby(upgraded?this.world.hybridLegacySet:this.world.hybridProtectedSet,cx,cz));
     let height=gen===TERRAIN_HYBRID
       ? hybridSurfaceHeight(this.simplex,p,this.world.type,x,z,this.nearbyCache.get(key))

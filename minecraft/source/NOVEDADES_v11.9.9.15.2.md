@@ -1,0 +1,3 @@
+# 11.9.9.15.2 — Orografía regional
+
+Nueve formas de relieve con alturas deterministas, valles y transiciones suaves; conos y cráteres sin lava activa. Altura de mundo 80 bloques sin cambios. Se conserva la red fluvial original, incluidas todas las columnas mojadas y sus fuentes: solo se adapta tierra seca, con transición junto a los cauces. Mapa, horizonte y generación física usan el mismo contexto. Nuevos mundos y nuevas ampliaciones activan relieve; los perfiles regionales anteriores requieren activación explícita, con copia completa y rectángulo protegido adicional. Guardado v21, lectura de v1–20. Geología, cuevas específicas y nueva red hidrológica pendientes.

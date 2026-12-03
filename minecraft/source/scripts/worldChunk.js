@@ -533,7 +533,7 @@ export class WorldChunk extends THREE.Group {
         ? (context.protectedSet.has(`${Math.floor(wx/size)},${Math.floor(wz/size)}`)
           ? null:hybridHydrologyColumn(simplex,this.params,this.type,wx,wz,
             makeHybridContext(context.protectedSet,context.legacySet,context.hybrid,
-              Math.floor(wx/size),Math.floor(wz/size))))
+              Math.floor(wx/size),Math.floor(wz/size),this.regionalProfileLookup?.()??context.regionalProfile)))
         : hydrologyColumnV112(simplex,this.params,this.type,wx,wz,this.params.seed,heightAt);
       if(!hydro)return null;
       if(hydro.waterY===null&&this.type!=='lava'&&hydro.height<this.params.terrain.waterOffset)
