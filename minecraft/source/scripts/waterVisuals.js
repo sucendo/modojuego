@@ -115,7 +115,7 @@ export function applyWaterMotion(material,kind,withFalls=false,withTransition=fa
     if(withFalls&&!lava)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n totalEmissiveRadiance+=vec3(.055,.105,.13)*min(1.0,waterfallMix);');
   };
-  material.customProgramCacheKey=()=>`minecraft-water-v11952-${kind==='lava'?'lava':'liquid'}-${withFalls?'falls':'flat'}-${withTransition?'transition':'fixed'}-${withFlow?'current':'still'}`;
+  material.customProgramCacheKey=()=>`minecraft-water-v15612-${kind==='lava'?'lava':'liquid'}-${withFalls?'falls':'flat'}-${withTransition?'transition':'fixed'}-${withFlow?'current':'still'}`;
   return material;
 }
 

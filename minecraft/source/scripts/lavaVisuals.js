@@ -13,29 +13,37 @@
  uniform float lavaQuality;
  varying float lavaSurfaceUp;
  vec4 lavaPattern(vec3 p,float up,float heat,float crust,float underHeat){
-  float t=lavaTime*lavaQuality*mix(.09,.68,heat)*(1.0-crust);
+  // Pixel art stays locked to world space, not to the moving camera.
+  // Time only advects the molten pattern. The skin never slides.
+  float t=lavaTime*lavaQuality*mix(.065,.58,heat)*(1.0-crust);
   vec2 q=mix(vec2(p.x+p.z*.73,p.y),p.xz,up);
-  // A fixed two-wave warp avoids tiled block boundaries.
-  vec2 w=q*2.7+vec2(sin(q.y*1.9+t*.6),cos(q.x*1.5-t*.45))*.48;
-  w+=vec2(t*.23,t*mix(1.3,-.13,up));
-  float a=sin(w.x+sin(w.y*.93)*.78);
-  float b=sin(w.y*1.12+sin(w.x*.61)*.81);
-  float seam=min(abs(a),abs(b));
-  float crack=1.0-smoothstep(.035,.18,seam);
-  float wide=1.0-smoothstep(.15,.55,seam);
-  float ripple=.5+.5*sin(w.x*.71+w.y*1.34);
-  float plate=.5+.5*sin(w.x*2.1-w.y*.9);
-  vec3 darkRock=mix(vec3(.021,.017,.021),vec3(.075,.064,.067),plate);
-  vec3 hot=mix(vec3(.32,.019,.002),vec3(1.,.34,.018),heat);
-  vec3 bright=mix(vec3(.65,.042,.003),vec3(1.,.85,.30),heat);
-  float molten=mix(wide,.58+.42*ripple,heat*heat);
-  vec3 liquid=mix(hot*.62,bright,molten);
-  float stone=clamp((1.0-heat)*.95*(1.0-wide),0.,1.);
+  q=(floor(q*32.0)+.5)/32.0;
+  vec2 v=q*vec2(2.4,mix(1.05,2.4,up));
+  v+=vec2(t*.28,t*mix(1.35,-.18,up));
+  // Uneven, branching, elongated veins instead of a regular lattice.
+  vec2 w=v+vec2(sin(v.y*1.13+sin(v.x*.63)*.9),cos(v.x*.83+sin(v.y*.71)*1.1))*.83;
+  float a=sin(w.x+sin(w.y*1.15)*1.05);
+  float b=sin(w.y*.81+sin(w.x*.89)*1.32);
+  float seam=min(abs(a),abs(b+.27*sin(w.x*2.7+w.y*.83)));
+  float crack=1.0-smoothstep(.045,.15,seam);
+  float wide=1.0-smoothstep(.12,.58,seam);
+  float ripple=.5+.5*sin(w.x*.81+w.y*1.4+sin(w.y*.94));
+  float grain=fract(sin(dot(floor(q*32.0),vec2(12.9898,78.233)))*43758.5453);
+  float plate=.5+.5*sin(w.x*2.15-w.y*.9+sin(w.y*1.7));
+  float rockTone=clamp(plate*.68+grain*.32,0.,1.);
+  vec3 darkRock=mix(vec3(.012,.012,.016),vec3(.09,.077,.081),rockTone);
+  vec3 hot=mix(vec3(.21,.006,.001),vec3(1.,.23,.008),heat);
+  vec3 bright=mix(vec3(.70,.035,.001),vec3(1.,.92,.49),heat);
+  float molten=mix(wide,.32+.68*ripple,heat*heat);
+  vec3 liquid=mix(hot*.74,bright,molten);
+  float stone=clamp((1.0-heat)*1.25*(1.0-wide),0.,1.);
   liquid=mix(liquid,darkRock,stone);
-  float flicker=1.0; if(lavaQuality>0.0)flicker=.90+.10*sin(lavaTime*.85+q.x*.47+q.y*.63)*lavaQuality;
-  vec3 skin=mix(darkRock*.72,darkRock*1.35,1.0-crack);
-  skin=mix(skin,vec3(.85,.11,.004),crack*underHeat*.85);
-  float glow=mix((.10+heat*.85)*(.22+.78*molten),crack*underHeat*.58,crust);
+  float flicker=1.0; if(lavaQuality>0.0)flicker=.92+.08*sin(lavaTime*.85+q.x*.47+q.y*.63)*lavaQuality;
+  // Dark fractured plates with a narrow red/orange interior and bright core.
+  vec3 skin=mix(darkRock*.50,darkRock*1.30,1.0-wide);
+  skin=mix(skin,vec3(.55,.025,.001),wide*underHeat*.65);
+  skin=mix(skin,vec3(1.,.31,.012),crack*underHeat*.95);
+  float glow=mix((.08+heat*.86)*(.18+.82*molten)*(1.0-stone*.9),crack*underHeat*.72,crust);
   return vec4(mix(liquid,skin,crust),glow*flicker);
  }`;
  function insertPattern(shader,position,expression){
@@ -57,7 +65,7 @@
    shader.uniforms.lavaHeat={value:settings.heat};shader.uniforms.lavaCrust={value:settings.crust};shader.uniforms.lavaUnderHeat={value:settings.underHeat};
    insertPattern(shader,'lavaWorldPosition','lavaPattern(lavaWorldPosition,lavaSurfaceUp,lavaHeat,lavaCrust,lavaUnderHeat)');
   };
-  material.customProgramCacheKey=()=> 'minecraft-regional-lava-v15611';
+  material.customProgramCacheKey=()=> 'minecraft-regional-lava-v15612';
   return material;
  }
  // Legacy all-lava world keeps its own cooling solver and depth tint. Use

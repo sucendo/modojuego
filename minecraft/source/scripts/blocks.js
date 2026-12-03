@@ -37,7 +37,8 @@ const textures = {
   stoneBricks: loadTexture('textures/stone_bricks.png'),
   glass: loadTexture('textures/glass.png'),
   craftingTable: loadTexture('textures/crafting_table.png'),
-  basalt: loadTexture('textures/basalt_v15611.svg'),
+  basalt: loadTexture('textures/basalt_side_v15612.svg'),
+  basaltTop: loadTexture('textures/basalt_top_v15612.svg'),
   snowLeaves: loadTexture('textures/snow_leaves.png'),
   deepslate: loadTexture('textures/deepslate.png'),
 };
@@ -162,7 +163,10 @@ export const blocks = {
   stoneBricks: { id: 16, name: 'stoneBricks', material: new THREE.MeshLambertMaterial({ map: textures.stoneBricks }) },
   glass: { id: 17, name: 'glass', material: new THREE.MeshLambertMaterial({ map: textures.glass, transparent: true, opacity: 0.90, depthWrite: false, side: THREE.DoubleSide }) },
   craftingTable: { id: 18, name: 'craftingTable', material: new THREE.MeshLambertMaterial({map:textures.craftingTable}) },
-  basalt: { id: 19, name: 'basalt', material: new THREE.MeshLambertMaterial({map:textures.basalt}) },
+  basalt: { id: 19, name: 'basalt', material: [
+    new THREE.MeshLambertMaterial({map:textures.basalt}), new THREE.MeshLambertMaterial({map:textures.basalt}),
+    new THREE.MeshLambertMaterial({map:textures.basaltTop}), new THREE.MeshLambertMaterial({map:textures.basaltTop}),
+    new THREE.MeshLambertMaterial({map:textures.basalt}), new THREE.MeshLambertMaterial({map:textures.basalt})] },
   snowLeaves: { id: 20, name: 'snowLeaves', material: new THREE.MeshLambertMaterial({map:textures.snowLeaves,alphaTest:.25,side:THREE.DoubleSide}) },
   torch: { id: 21, name: 'torch', geometry: furnitureGeometry.torch, material: torchMaterial, partial: true, solid: false },
   bookshelf: { id: 22, name: 'bookshelf', geometry: furnitureGeometry.bookshelf, material: furnitureMaterial, partial: true },
@@ -205,7 +209,7 @@ for(const [name,id,texture] of [['goldOre',29,'gold_ore_v2.svg'],['emeraldOre',3
  }
  blocks[name]=block;
 }
-for(const [name,id,texture] of [["mud",54,"mud.svg"],["clay",55,"clay.svg"],["gravel",56,"gravel.svg"],["granite",57,"granite.svg"],["limestone",58,"limestone.svg"],["sandstone",59,"sandstone.svg"],["obsidian",60,"obsidian.svg"],["magmaRock",61,"magma_rock.svg"],["copperOre",62,"copper_ore.svg"]]){
+for(const [name,id,texture] of [["mud",54,"mud.svg"],["clay",55,"clay.svg"],["gravel",56,"gravel.svg"],["granite",57,"granite.svg"],["limestone",58,"limestone.svg"],["sandstone",59,"sandstone.svg"],["obsidian",60,"obsidian_v15612.svg"],["magmaRock",61,"magma_rock_v15612.svg"],["copperOre",62,"copper_ore.svg"]]){
  const faced=hasNaturalFaceAtlas(id);
  const material=new THREE.MeshLambertMaterial({map:loadTexture('textures/'+(faced?texture.replace('.svg','_faces.svg'):texture))});
  const block={id,name,material};

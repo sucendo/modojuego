@@ -7,9 +7,9 @@ export const ITEM_CATALOG = Object.freeze([
     [10,'snow.png'],[11,'jungle_tree_top.png'],[12,'jungle_leaves.png'],
     [13,'cactus_side.png'],[14,'grass.png'],[15,'planks.png'],
     [16,'stone_bricks.png'],[17,'glass.png'],[18,'crafting_table.png'],
-    [19,'basalt_v15611.svg'],[20,'snow_leaves.png'],
+    [19,'basalt_side_v15612.svg'],[20,'snow_leaves.png'],
     [21,'torch.png'],[22,'bookshelf.png'],[23,'bed.png'],[24,'table.png'],
-    [25,'chest.png'],[26,'furnace.png'],[27,'deepslate.png'],[28,'glass.png'],[29,'gold_ore_v2.svg'],[30,'emerald_ore.svg'],[31,'diamond_ore_v2.svg'],[32,'roof_tiles.svg'],[33,'stone_slab.svg'],[34,'wood_slab.svg'],[35,'stone_stairs.svg'],[39,'wood_stairs.svg'],[43,'roof_ramp.svg'],[49,'roof_ridge.svg'],[51,'gold_block_v2.svg'],[52,'emerald_block.svg'],[53,'diamond_block_v2.svg'],[54,'mud.svg'],[55,'clay.svg'],[56,'gravel.svg'],[57,'granite.svg'],[58,'limestone.svg'],[59,'sandstone.svg'],[60,'obsidian.svg'],[61,'magma_rock.svg'],[62,'copper_ore.svg']
+    [25,'chest.png'],[26,'furnace.png'],[27,'deepslate.png'],[28,'glass.png'],[29,'gold_ore_v2.svg'],[30,'emerald_ore.svg'],[31,'diamond_ore_v2.svg'],[32,'roof_tiles.svg'],[33,'stone_slab.svg'],[34,'wood_slab.svg'],[35,'stone_stairs.svg'],[39,'wood_stairs.svg'],[43,'roof_ramp.svg'],[49,'roof_ridge.svg'],[51,'gold_block_v2.svg'],[52,'emerald_block.svg'],[53,'diamond_block_v2.svg'],[54,'mud.svg'],[55,'clay.svg'],[56,'gravel.svg'],[57,'granite.svg'],[58,'limestone.svg'],[59,'sandstone.svg'],[60,'obsidian_v15612.svg'],[61,'magma_rock_v15612.svg'],[62,'copper_ore.svg']
   ].map(([id,icon]) => ({id, blockId:id, icon, maxStack:64, nameKey:`block${id}`})),
   ...[['raw_gold','raw_gold.svg','itemRawGold'],['gold_ingot','gold_ingot.svg','itemGoldIngot'],['emerald','emerald.svg','itemEmerald'],['diamond','diamond.svg','itemDiamond']].map(([id,icon,nameKey])=>({id,icon,nameKey,maxStack:64})),
   {id:'stick',icon:'stick.png',maxStack:64,nameKey:'itemStick'},
