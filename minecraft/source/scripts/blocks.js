@@ -37,8 +37,7 @@ const textures = {
   stoneBricks: loadTexture('textures/stone_bricks.png'),
   glass: loadTexture('textures/glass.png'),
   craftingTable: loadTexture('textures/crafting_table.png'),
-  basalt: loadTexture('textures/basalt_side_v15612.svg'),
-  basaltTop: loadTexture('textures/basalt_top_v15612.svg'),
+  basalt: loadTexture('textures/basalt_faces_v15612.svg'),
   snowLeaves: loadTexture('textures/snow_leaves.png'),
   deepslate: loadTexture('textures/deepslate.png'),
 };
@@ -163,10 +162,7 @@ export const blocks = {
   stoneBricks: { id: 16, name: 'stoneBricks', material: new THREE.MeshLambertMaterial({ map: textures.stoneBricks }) },
   glass: { id: 17, name: 'glass', material: new THREE.MeshLambertMaterial({ map: textures.glass, transparent: true, opacity: 0.90, depthWrite: false, side: THREE.DoubleSide }) },
   craftingTable: { id: 18, name: 'craftingTable', material: new THREE.MeshLambertMaterial({map:textures.craftingTable}) },
-  basalt: { id: 19, name: 'basalt', material: [
-    new THREE.MeshLambertMaterial({map:textures.basalt}), new THREE.MeshLambertMaterial({map:textures.basalt}),
-    new THREE.MeshLambertMaterial({map:textures.basaltTop}), new THREE.MeshLambertMaterial({map:textures.basaltTop}),
-    new THREE.MeshLambertMaterial({map:textures.basalt}), new THREE.MeshLambertMaterial({map:textures.basalt})] },
+  basalt: { id: 19, name: 'basalt', material: new THREE.MeshLambertMaterial({map:textures.basalt}) },
   snowLeaves: { id: 20, name: 'snowLeaves', material: new THREE.MeshLambertMaterial({map:textures.snowLeaves,alphaTest:.25,side:THREE.DoubleSide}) },
   torch: { id: 21, name: 'torch', geometry: furnitureGeometry.torch, material: torchMaterial, partial: true, solid: false },
   bookshelf: { id: 22, name: 'bookshelf', geometry: furnitureGeometry.bookshelf, material: furnitureMaterial, partial: true },
@@ -195,6 +191,14 @@ export const blocks = {
   },
 };
 
+// Distinct horizontal and vertical faces with a single material/draw call.
+{
+ const geometry=new THREE.BoxGeometry(1,1,1),uv=geometry.getAttribute('uv');
+ for(let face=0;face<6;face++)for(let vertex=face*4;vertex<face*4+4;vertex++){
+  uv.setXY(vertex,...naturalFaceUV(face,uv.getX(vertex),uv.getY(vertex)));
+ }
+ blocks.basalt.geometry=geometry;
+}
 for(const [name,id,texture] of [['goldOre',29,'gold_ore_v2.svg'],['emeraldOre',30,'emerald_ore.svg'],['diamondOre',31,'diamond_ore_v2.svg'],['roofTiles',32,'roof_tiles.svg'],['goldBlock',51,'gold_block_v2.svg'],['emeraldBlock',52,'emerald_block.svg'],['diamondBlock',53,'diamond_block_v2.svg']]){
  const block={id,name,material:new THREE.MeshLambertMaterial({map:loadTexture('textures/'+texture)})};
  if(id===29||id===31){
