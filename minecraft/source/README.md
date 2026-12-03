@@ -1,6 +1,6 @@
-# Minecraft.js 11.9.9.15.6.5 — Cuencas y acuíferos en validación
+# Minecraft.js 11.9.9.15.6.6 — Lava reactiva a excavaciones
 
-625 pruebas y Vite satisfactorios. Alcance y pendientes: [NOVEDADES_v15.6.5.md](NOVEDADES_v15.6.5.md); comprobaciones: [VALIDACION_v15.6.5.md](VALIDACION_v15.6.5.md).
+637 pruebas y Vite satisfactorios. Alcance y pendientes: [NOVEDADES_v15.6.6.md](NOVEDADES_v15.6.6.md); comprobaciones: [VALIDACION_v15.6.6.md](VALIDACION_v15.6.6.md).
 
 La nueva red compartida y sus balances finitos se activan al crear un mundo regional o al evolucionar voluntariamente una partida. Para probar, elige otra partida y crea su copia experimental desde «Evolucionar sistemas». La opción conservadora mantiene el perfil anterior dentro del territorio protegido. Cargar/importar no cambia el generador automáticamente.
 
