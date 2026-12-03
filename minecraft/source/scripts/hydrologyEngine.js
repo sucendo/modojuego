@@ -436,7 +436,7 @@ export class HydrologyEngine {
   }
 
   onBlockEdit(x, y, z) {
-    this.regionalLava?.terrain.invalidate(x,z);
+    this.regionalLava?.onBlockEdit(x,y,z);
     if(!this.basins.ownsColumn(x,z))this.environment.invalidate(x,z);
     const world = this.world;
     if (!world) return;
