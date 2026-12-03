@@ -185,7 +185,7 @@ export function setupPerformanceUI({renderer,world,sun,atmosphere,distantTerrain
           `Worst frame          ${worstMs.toFixed(0)} ms`,
           `Lava cells / sources  ${world.hydrology?.regionalLava.cells.size??0} / ${world.hydrology?.regionalLava.sources.size??0}`,
           `Aquifers / ash       ${world.hydrology?.environment.aquifer.size??0} / ${world.hydrology?.environment.ash.size??0}`,
-          `Water balance error  ${(world.hydrology?.basins.balanceError()??0).toExponential(2)}`,
+          `Basin balance error  ${(world.hydrology?.basins.balanceError()??0).toExponential(2)}`,
           `Water mesh queue     ${world.hydrology?.basins.meshQueue.size??0}`,
           `Render scale         ${Math.round(RENDER_SCALES[renderLoad.level]*100)}% · L${renderLoad.level}`,
           `${t('perfChunks')}         ${loaded.length} / ${(2*world.getRenderDistance()+1)**2}`,

@@ -59,7 +59,7 @@ export class WorldChunk extends THREE.Group {
     this.maxFilledY = 0;
     this.waterColumns = null;
     this.naturalWaterColumns = null;
-    this.regionalLavaColumns = null;this.dynamicRegionalLavaColumns=null;this.magmaticInitialColumns=null;
+    this.regionalLavaColumns = null;this.dynamicRegionalLavaColumns=null;this.magmaticInitialColumns=null;this.regionalLavaRuntimeOwned=false;this.dynamicRegionalLavaLayers=null;
     this.naturalWaterGround = null;
     this.hydrologyGround = null;
     this.size = size;
@@ -133,7 +133,7 @@ export class WorldChunk extends THREE.Group {
     this.maxFilledY = 0;
     this.waterColumns = null;
     this.naturalWaterColumns = null;
-    this.regionalLavaColumns = null;this.dynamicRegionalLavaColumns=null;this.magmaticInitialColumns=null;
+    this.regionalLavaColumns = null;this.dynamicRegionalLavaColumns=null;this.magmaticInitialColumns=null;this.regionalLavaRuntimeOwned=false;this.dynamicRegionalLavaLayers=null;
     this.naturalWaterGround = null;
     this.hydrologyGround = null;
     this.hydraulicCeilings = null;
@@ -248,7 +248,7 @@ export class WorldChunk extends THREE.Group {
       // liquid depth when generating visible shoreline faces.
       this.hydrologyGround=new Float32Array(this.size.width*this.size.width).fill(-.5);
     }
-    this.regionalLavaColumns=null;this.magmaticInitialColumns=null;
+    this.regionalLavaColumns=null;this.magmaticInitialColumns=null;this.regionalLavaRuntimeOwned=false;this.dynamicRegionalLavaLayers=null;
     const surface=(x,z)=>advancedSurfaceHeight(simplex,this.params,this.type,x,z,this.size.height);
     for(let x=0;x<this.size.width;x++)for(let z=0;z<this.size.width;z++){
       const wx=this.position.x+x,wz=this.position.z+z;
@@ -500,7 +500,7 @@ export class WorldChunk extends THREE.Group {
   }
   generateRegionalLava(){
     if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaColumns?.size)return;
-    for(const cells of [this.regionalLavaColumns??new Map(),this.dynamicRegionalLavaColumns??new Map()]){
+    for(const cells of [this.regionalLavaRuntimeOwned?new Map():this.regionalLavaColumns??new Map(),...(this.dynamicRegionalLavaLayers??[this.dynamicRegionalLavaColumns??new Map()])]){
     const size=this.size.width,inside=(x,z)=>x>=0&&z>=0&&x<size&&z<size;
     for(const crust of [false,true]){
     const selected=new Map([...cells].filter(([,c])=>!!c.crust===crust));if(!selected.size)continue;

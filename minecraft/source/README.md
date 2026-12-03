@@ -1,3 +1,13 @@
+# Minecraft.js 11.9.9.15.6.3 — Procesos regionales en validación
+
+Estado de desarrollo y bloqueos: [NOVEDADES_v15.6.3.md](NOVEDADES_v15.6.3.md). Primer checkpoint: [NOVEDADES_v15.6.2.md](NOVEDADES_v15.6.2.md).
+
+Para probar sin alterar una partida existente: menú de mundos → **Evolucionar sistemas** en la partida elegida → **Crear copia experimental integral**. Se crean una copia de seguridad completa y un mundo independiente; después se abre la copia desde la lista. **Actualizar territorio nuevo** conserva la generación anterior dentro del territorio conocido. **Restaurar copia anterior** intercambia la partida con su copia de seguridad y permite deshacer también la restauración.
+
+Cargar o importar una partida no activa actualizaciones del generador. Las exportaciones nuevas usan formato 25; esta versión lee formatos 1–24. La distribución alojada no se sustituye mientras queden verificaciones pendientes. No se desarrolla 15.7.
+
+## Historial anterior
+
 # Minecraft.js v11.4.7 — Puentes, túneles y equilibrio hidráulico
 
 - Las piezas colocadas por encima del agua dejan de elevar el fondo del río:

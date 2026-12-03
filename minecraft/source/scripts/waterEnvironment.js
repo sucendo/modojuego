@@ -1,5 +1,5 @@
 import {geothermalAt,geothermalDischarge} from './regionalGeothermal.js';
-import {regionalProcessEnabled} from './worldRegions.js';
+import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {evolveSoil} from './soilEvolution.js';
 import {aquiferRecharge,aquiferRelease} from './regionalHydrology.js';
 import {moistureSupported,defaultMoisture,moistureTint,soilTransition} from './soilMoisture.js';
@@ -15,7 +15,7 @@ export const ENVIRONMENT_LIMIT = 16384;
 export const CAVITY_STEP = .25;
 const SIDES = [[1,0],[-1,0],[0,1],[0,-1]];
 const OPEN = new Set([0,9,21]);
-const SNOW_SUPPORT = new Set([1,2,3,4,5,6,7,8,10,11,12,14,15,16,17,18,19,20,26,27,28,...Array.from({length:25},(_,i)=>i+29)]);
+const SNOW_SUPPORT = new Set([1,2,3,4,5,6,7,8,10,11,12,14,15,16,17,18,19,20,26,27,28,...Array.from({length:34},(_,i)=>i+29)]);
 const key = (x,z) => `${x},${z}`;
 const nodeKey = c => `${c.x},${c.z},${c.bottom}`;
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
@@ -135,7 +135,7 @@ export class ColumnWaterMap extends Map {
 export class WaterEnvironment {
   constructor(world,onChange=()=>{}){this.world=world;this.onChange=onChange;this.clear();}
   clear(){
-    this.geothermalEvents=[];this.regionalLedger={recharged:0,geothermal:0,vaporized:0};this.aquifer=new Map();this.ash=new Map();this.snowPruneAfter=0;this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
+    this.aquiferIterator=null;this.geothermalEvents=[];this.regionalLedger={recharged:0,geothermal:0,vaporized:0};this.aquifer=new Map();this.ash=new Map();this.snowPruneAfter=0;this.water=new ColumnWaterMap();this.snow=new Map();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
     this.soilPhysicalBudget=1;this.elapsed=0;this.seconds=0;this.cursor=0;this.scanCenter='';this.scan=[];this.revision=(this.revision??0)+1;
     this.epoch=-1;this.ledger={initial:0,inflow:0,drainage:0,displaced:0};
   }
@@ -241,7 +241,7 @@ export class WaterEnvironment {
     this.elapsed-=CAVITY_STEP;
     const trace=this.diagnostics?.begin();
     // Fixed work budget: no flood fill of the entire world on a frame.
-    this.soilPhysicalBudget=1;
+    this.soilPhysicalBudget=1;this.heatPhysicalBudget=1;
     for(let i=0;i<48&&this.scan.length;i++){
       const [x,z]=this.scan[this.cursor++%this.scan.length];
       const c=this.readColumn(x,z);
@@ -261,11 +261,14 @@ export class WaterEnvironment {
     const stepTrace=this.diagnostics?.begin();this.step(CAVITY_STEP);this.stepAquifers(CAVITY_STEP,position);if(stepTrace)this.diagnostics.end('cavityStep',stepTrace);
   }
   stepAquifers(dt,position){
-    const entries=[...this.aquifer],count=Math.min(64,entries.length);
-    this.aquiferCursor=(this.aquiferCursor||0)%Math.max(1,entries.length);
+    const count=Math.min(64,this.aquifer.size);
+    this.aquiferIterator??=this.aquifer.keys();
     for(let i=0;i<count;i++){
-      const [k]=entries[(this.aquiferCursor+i)%entries.length],c=this.columns.get(k);
-      if(!c||!c.chunk.loaded||!this.regionalEnabled(c.x,c.z)||Math.hypot(c.x-position.x,c.z-position.z)>96)continue;
+      let next=this.aquiferIterator.next();
+      if(next.done){this.aquiferIterator=this.aquifer.keys();next=this.aquiferIterator.next();}
+      if(next.done)break;
+      const k=next.value,c=this.columns.get(k);
+      if(!c||!c.chunk.loaded||!this.regionalEnabled(c.x,c.z)||naturalProfileAt(this.world.regions,c.x,c.z)?.processVersion!==2||Math.hypot(c.x-position.x,c.z-position.z)>96)continue;
       for(const [dx,dz] of [[1,0],[0,1]]){
         const id=key(c.x+dx,c.z+dz),other=this.columns.get(id);
         if(!other?.chunk.loaded||!this.regionalEnabled(other.x,other.z))continue;
@@ -278,7 +281,7 @@ export class WaterEnvironment {
         this.aquifer.set(k,a-q);this.aquifer.set(id,b+q);this.onChange();
       }
     }
-    this.aquiferCursor+=count;
+
   }
   step(dt){
     const nodes=new Map(),surfaceCache=new Map();
@@ -434,6 +437,14 @@ export class WaterEnvironment {
     const w=this.world,k=key(c.x,c.z),id=w.getBlockId(c.x,c.top,c.z);
     const exposed=w.getBlockId(c.x,c.top+1,c.z)===0;
     if(!exposed)return;
+    if(naturalProfileAt(w.regions,c.x,c.z)?.processVersion===2&&[6,7,11,12].includes(id)){
+      const cx=c.chunk.position.x,cz=c.chunk.position.z;
+      const playerEdit=w.dataStore?.contains?.(cx,cz,c.x-cx,c.top,c.z-cz);
+      c.heatExposure=!playerEdit&&(weather.volcanicHeat||0)>20&&(weather.ash||0)>.3?(c.heatExposure||0)+Math.min(8,dt):0;
+      if(c.heatExposure>=12&&this.heatPhysicalBudget>0){
+        if(w.removeBlock?.(c.x,c.top,c.z)){this.heatPhysicalBudget--;c.heatExposure=0;this.onChange();}
+      }
+    }
     const old=this.aquifer.get(k)||0;
     if((old||this.aquifer.size<ENVIRONMENT_LIMIT)&&!surfaceWater(w,c.x,c.z)){
       const next=aquiferRecharge(old,{rain:weather.rain||0,melt,conductance:permeability(id),dt});
@@ -449,7 +460,8 @@ export class WaterEnvironment {
       }
       if(admitted){this.aquifer.set(k,stored-admitted);this.regionalLedger.geothermal+=admitted;this.onChange();}
       // Fumaroles are volcanic gas; water jets require actual admitted water.
-      this.geothermalEvents.push({x:c.x,y:c.top+.6,z:c.z,life:2,strength:geothermal.heat,geyser:geothermal.geyser&&admitted>0});
+      const event={x:c.x,y:c.top+.6,z:c.z,life:8,strength:geothermal.heat,geyser:geothermal.geyser&&admitted>0},oldEvent=this.geothermalEvents.findIndex(e=>e.x===c.x&&e.z===c.z);
+      if(oldEvent>=0)this.geothermalEvents[oldEvent]=event;else this.geothermalEvents.push(event);
     }
     const prior=this.ash.get(k),depth=prior?.y===c.top?prior.depth:0;
     const supported=SNOW_SUPPORT.has(id)&&!surfaceWater(w,c.x,c.z);

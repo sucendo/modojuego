@@ -24,7 +24,7 @@ test('lava moves only down hydraulic head, never more than available or capacity
 test('lava records are bounded, unique and survive roundtrip',()=>{
  const runtime=new RegionalLavaRuntime({world:null});
  const rows=[[5,6,9.5,1.2,12]];runtime.restore(validateRegionalLava(rows));assert.deepEqual(runtime.snapshot(),rows);
- assert.throws(()=>validateRegionalLava([...rows,...rows]));assert.throws(()=>validateRegionalLava([[0,0,1.5,3,0]]));
+ assert.throws(()=>validateRegionalLava([...rows,...rows]));assert.throws(()=>validateRegionalLava([[0,0,1.5,6,0]]));
 });
 test('rain/melt recharge and underground withdrawal conserve admitted volume',()=>{
  let volume=0,admitted=0,released=0;

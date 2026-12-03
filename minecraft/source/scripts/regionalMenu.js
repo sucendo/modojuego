@@ -37,7 +37,7 @@ export function setupRegionalMenu(saves,run,type,seed){
    else row.append(el('span',r.weight+'%'));
    list.append(row);
   }
-  panel.append(list,el('small','Fase 15.6.1: mundos nuevos con ríos regionales, caudal variable en cuencas simuladas, recarga de cuevas y actividad volcánica con coladas locales. Las partidas antiguas conservan su red.'));
+  panel.append(list,el('small','Fase 15.6.3 en validación: ríos regionales, acuíferos locales, cámaras líquidas y coladas finitas. Evoluciona cada partida voluntariamente desde su lista de mundos.'));
   expand.disabled=total!==100;
  };
  reliefButton.addEventListener('click',async()=>{

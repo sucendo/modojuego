@@ -25,7 +25,7 @@ const PREVIOUS_KEY = 'minecraftjs_save_v1';
 const OLD_PARAMS_KEY = 'minecraft_params';
 const OLD_DATA_KEY = 'minecraft_data';
 const SAVE_FORMAT = 'minecraftjs-save';
-const SAVE_VERSION = 24;
+const SAVE_VERSION = 25;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_EDITED_BLOCKS = 400000;
 const BLOCK_KEY = /^(-?\d+),(-?\d+),(\d+),(\d+),(\d+)$/;
@@ -454,7 +454,7 @@ export class SaveManager {
 
   decode(raw) {
     if (!isObject(raw) || raw.format !== SAVE_FORMAT) invalidFile();
-    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
+    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
     if (!isObject(raw.world)) invalidFile();
     if (raw.world.landmarksEnabled !== undefined && typeof raw.world.landmarksEnabled !== 'boolean')invalidFile();
     const terrainVersion = raw.world.terrainVersion === undefined ? 1 : raw.world.terrainVersion;
@@ -1410,8 +1410,14 @@ export class IndexedSaveManager extends SaveManager {
       const index={...this.index,worlds:this.index.worlds.map(w=>w.id===id?{...w,terrainVersion:valid.world.terrainVersion}:w)};
       // Swap backup and target, so restoration is itself reversible.
       await this.store.commit([[this.slotKey(id),raw],[this.slotKey(backup.id),current],[INDEX_KEY,JSON.stringify(index)]]);
+      const previousIndex=this.index;
       this.index=index;this.sizes.set(id,raw.length*2);this.sizes.set(backup.id,current.length*2);
-      if(id===index.activeId)this.apply(valid);
+      if(id===index.activeId){
+        try{this.apply(valid);}catch(error){
+          await this.store.commit([[this.slotKey(id),current],[this.slotKey(backup.id),raw],[INDEX_KEY,JSON.stringify(previousIndex)]]);
+          this.index=previousIndex;this.sizes.set(id,current.length*2);this.sizes.set(backup.id,raw.length*2);this.apply(this.decode(JSON.parse(current)));throw error;
+        }
+      }
       this.notifyWorlds();this.showStatus('loaded');return true;
     }catch(error){console.error(error);this.showStatus(storageErrorKey(error,'saveError'),true);return false;}
   }

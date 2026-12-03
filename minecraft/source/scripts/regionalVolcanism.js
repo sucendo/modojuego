@@ -65,6 +65,13 @@ export function regionalLavaGeometry(cells,width,blockAt,waterAt){
  const spans=(x,z)=>{const c=x>=0&&z>=0&&x<width&&z<width?cells.get(z*width+x):null;return regionalLavaSpans(c,waterAt(x,z),y=>blockAt(x,y,z));};
  for(const [index,cell] of cells){
   const x=index%width,z=Math.floor(index/width),at=y=>lavaOcclusionId(blockAt(x,y,z));
+  if(Number.isFinite(cell.fallTop)&&cell.fallTop>cell.top+.01){
+   for(const v of exposedLiquidIntervals(cell.top,cell.fallTop,[],at)){
+    const a=x-.28,b=x+.28;
+    quad([a,v.bottom,z],[a,v.top,z],[b,v.top,z],[b,v.bottom,z]);
+    quad([x,v.bottom,z-.28],[x,v.top,z-.28],[x,v.top,z+.28],[x,v.bottom,z+.28]);
+   }
+  }
   for(const s of spans(x,z)){
    const a=x-.5,b=x+.5,c=z-.5,d=z+.5,h=s.top;
    if(Math.abs(h-cell.top)<.001&&exposedLiquidTop(h,at))quad([a,h,c],[a,h,d],[b,h,d],[b,h,c]);
