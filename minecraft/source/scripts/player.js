@@ -244,7 +244,7 @@ export class Player {
     // permits roofs/bridges over empty space, but not isolated floating cubes.
     const target = adjacentCell(hit);
     if (target && target.y >= 0 && target.y < world.chunkSize.height &&
-        world.getBlock(target.x,target.y,target.z)?.id === 0) {
+        world.getBlock(target.x,target.y,target.z)?.id === 0 && !world.hydrology?.regionalLava?.crustAt?.(target.x,target.y,target.z)) {
       this.placeCoords = new THREE.Vector3(target.x,target.y,target.z);
     }
     const slab=canonicalBlock(this.inventory.getSelected()?.id);
@@ -462,7 +462,15 @@ export class Player {
 
   breakAt(x,y,z) {
     const block=this.world.getBlock(x,y,z);
-    if (!block?.id) return false;
+    if(!block?.id){
+      const lava=this.world.hydrology?.regionalLava;
+      if(!lava?.crustAt?.(x,y,z))return false;
+      if(TOOL_PROFILES[this.equippedToolId]?.kind!=='pickaxe'){this.onFeedback('wrongTool',true);return false;}
+      const changed=lava.breakCrust(x,y,z);
+      if(changed)this.progress?.increment('blocksBroken');
+      // Thin fragments do not yield a whole cubic metre of material.
+      return changed;
+    }
     if (!canBreakStation(this.world,x,y,z,block.id,this.inventory)) {
       this.onFeedback('emptyStationFirst',true);return false;
     }
@@ -549,7 +557,7 @@ export class Player {
       if(!changed)this.onFeedback('inventoryFull',true);
     }else if(this.mineCoords){
       const {x,y,z}=this.mineCoords;
-      const iceRemoved=TOOL_PROFILES[this.equippedToolId]?.kind==='pickaxe'&&this.world.hydrology?.environment.clearSurface(x,y,z,'pickaxe');
+      const iceRemoved=!this.world.hydrology?.regionalLava?.crustAt?.(x,y,z)&&TOOL_PROFILES[this.equippedToolId]?.kind==='pickaxe'&&this.world.hydrology?.environment.clearSurface(x,y,z,'pickaxe');
       changed=iceRemoved||this.breakAt(x,y,z);
       // The saw can fell an accessible, vertical trunk (max 8 sections).
       if(changed && this.equippedToolId==='saw') {

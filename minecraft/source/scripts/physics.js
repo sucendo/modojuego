@@ -99,6 +99,10 @@ export class Physics {
       for (let y = minY; y <= maxY; y++) {
         for (let z = minZ; z <= maxZ; z++) {
           const blockId = world.getBlockId(x, y, z);
+          if(!blockId){
+            const crust=world.hydrology?.regionalLava?.crustAt?.(x,y,z);
+            if(crust){const block={x,y,z,id:crust.id,hitbox:crust,partial:true};candidates.push(block);if(this.helpers.visible)this.addCollisionHelper(block);}
+          }
           if (blockId && blockId !== blocks.empty.id && blockTypes.get(blockId)?.solid !== false) {
             const type=blockTypes.get(blockId),boxes=type?.hitboxes||[world.getBlockHitbox?.(x,y,z,blockId)||type?.hitbox];
             for(const hitbox of boxes){

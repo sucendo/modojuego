@@ -55,6 +55,10 @@ function clipRay(planes,o,d){
  const axis=Math.abs(normal.y)>=Math.max(Math.abs(normal.x),Math.abs(normal.z))?'y':Math.abs(normal.x)>Math.abs(normal.z)?'x':'z';
  return {distance:low,normal:{x:0,y:0,z:0,[axis]:Math.sign(normal[axis])}};
 }
+export function rayBox(b,origin,direction){
+ const o={x:origin.x-(b.offsetX||0),y:origin.y-(b.offsetY||0),z:origin.z-(b.offsetZ||0)};
+ return clipRay([[1,0,0,b.halfX],[-1,0,0,b.halfX],[0,1,0,b.halfY],[0,-1,0,b.halfY],[0,0,1,b.halfZ],[0,0,-1,b.halfZ]],o,direction);
+}
 export function rayShape(id,origin,direction){
  const s=SHAPES.get(id);if(!s)return null;
  if(s.kind==='roof'||s.kind==='ridge'){

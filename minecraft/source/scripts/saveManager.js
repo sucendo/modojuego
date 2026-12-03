@@ -108,7 +108,7 @@ function validateHydrology(raw) {
   if(raw.environment!==undefined){
     const source=raw.environment;
     if(!isObject(source)||!Array.isArray(source.water)||!Array.isArray(source.snow)||
-      source.water.length>16384||source.snow.length>16384)invalidFile();
+      source.water.length>65536||source.snow.length>65536)invalidFile();
     const validateRecords=(records,snow)=>{
       const seen=new Set();
       return records.map(c=>{

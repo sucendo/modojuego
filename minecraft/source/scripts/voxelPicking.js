@@ -1,4 +1,4 @@
-import {SHAPES,rayShape} from './constructionShapes.js';
+import {SHAPES,rayShape,rayBox} from './constructionShapes.js';
 // Traverse the world voxel grid instead of raycasting every InstancedMesh.
 // Blocks are centred at integer coordinates, so grid boundaries are at +/-0.5.
 export function pickVoxel(world, origin, direction, maxDistance = 7) {
@@ -19,6 +19,13 @@ export function pickVoxel(world, origin, direction, maxDistance = 7) {
       if(!SHAPES.has(id))return {x:cell[0],y:cell[1],z:cell[2],id,normal:face,distance};
       const hit=rayShape(id,{x:origin.x-cell[0],y:origin.y-cell[1],z:origin.z-cell[2]},{x:d[0],y:d[1],z:d[2]});
       if(hit&&hit.distance>=distance-1e-7&&hit.distance<=Math.min(...next,maxDistance)+1e-7)return {x:cell[0],y:cell[1],z:cell[2],id,...hit};
+    }
+    if(!id){
+      const crust=world.hydrology?.regionalLava?.crustAt?.(...cell);
+      if(crust){
+        const hit=rayBox(crust,{x:origin.x-cell[0],y:origin.y-cell[1],z:origin.z-cell[2]},{x:d[0],y:d[1],z:d[2]});
+        if(hit&&hit.distance>=distance-1e-7&&hit.distance<=Math.min(...next,maxDistance)+1e-7)return {x:cell[0],y:cell[1],z:cell[2],id:crust.id,crust:true,...hit};
+      }
     }
     const axis = next[0] <= next[1] && next[0] <= next[2] ? 0 : next[1] <= next[2] ? 1 : 2;
     if (!Number.isFinite(next[axis]) || next[axis] > maxDistance) break;

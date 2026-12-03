@@ -35,6 +35,26 @@ export class RegionalLavaRuntime{
  snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool,...(Number.isFinite(c.fallTop)?[c.fallTop]:[])]);}
  restore(rows){for(const [x,z,bottom,volume,cool,fallTop] of rows??[]){this.cells.set(key(x,z)+','+bottom,{x,z,bottom,volume,cool,...(Number.isFinite(fallTop)?{fallTop,fallUntil:1.5}:{})});this.ledger.initial+=volume;this.mark(x,z);}}
  mark(x,z){this.dirty.add(key(Math.floor(x/32),Math.floor(z/32)));}
+ // Cold fractions are genuine solid surfaces for selection and collision,
+ // but remain in the existing save rows to preserve their exact thickness.
+ crustAt(x,y,z){
+  const c=this.cells.get(key(x,z)+','+(y-.5));
+  if(!c||c.cool<25||c.volume>=1||c.volume<=0||!this.loaded(x,z)||this.world.getBlockId(x,y,z)!==0||!this.world.getBlockId(x,y-1,z))return null;
+  return {id:19,volume:c.volume,halfX:.5,halfY:c.volume/2,halfZ:.5,offsetY:-.5+c.volume/2,offsetX:0,offsetZ:0};
+ }
+ breakCrust(x,y,z){
+  const crust=this.crustAt(x,y,z);if(!crust)return false;
+  this.cells.delete(key(x,z)+','+(y-.5));
+  this.ledger.solidified+=crust.volume;this.mark(x,z);
+  this.onBlockEdit(x,y,z);this.engine.onChange();
+  return true;
+ }
+ hotChamber(c,col){
+  if(c.bottom>=17||!col||col.water)return false;
+  const w=this.world,site=regionalVolcanoAt(w.regions,w.params.seed,c.x,c.z);
+  if(!site||site.state==='extinct'||!(naturalProfileAt(w.regions,c.x,c.z)?.processVersion>=2))return false;
+  return magmaVoid(site,c.x,c.z,Math.floor(c.bottom+.5),col.ground);
+ }
  column(x,z,allowWet=false,preferredBottom=null){
   const w=this.world,cx=Math.floor(x/32),cz=Math.floor(z/32);
   if(!this.allowed(x,z))return null;
@@ -358,7 +378,10 @@ export class RegionalLavaRuntime{
    this.urgent.delete(key(c.x,c.z));
    if(Number.isFinite(c.fallTop)&&c.fallUntil!==undefined&&c.fallUntil<this.simulationSeconds){delete c.fallTop;this.mark(c.x,c.z);changed=true;}
    if(Number.isFinite(c.riseTop)&&c.riseUntil<this.simulationSeconds){delete c.riseTop;this.mark(c.x,c.z);changed=true;}
-   if(c.cool>=25&&c.volume<1)continue;
+   if(c.cool>=25&&c.volume<1){
+    const col=this.column(c.x,c.z,true,c.bottom);
+    if(this.hotChamber(c,col)){c.cool=0;this.mark(c.x,c.z);changed=true;}else continue;
+   }
    if(this.settleDown(c)){changed=true;continue;}
    const col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom||!col.floorId)continue;
    // A reduced capacity limits the actual wetted height. Excess volume stays
@@ -390,8 +413,7 @@ export class RegionalLavaRuntime{
    if(moved>.01)c.cool=0;
    else if(c.volume>0){
     // The hot, naturally generated chamber is not an outdoor cooling pool.
-    const site=c.bottom<17&&!water?regionalVolcanoAt(w.regions,w.params.seed,c.x,c.z):null;
-    const hot=site&&naturalProfileAt(w.regions,c.x,c.z)?.processVersion>=3&&magmaVoid(site,c.x,c.z,Math.floor(c.bottom+.5),col.ground);
+    const hot=!water&&this.hotChamber(c,col);
     const before=c.cool;c.cool=hot?Math.max(0,c.cool-step):clamp(c.cool+step*(water?5:1+(weather.rain||0)),0,60);changed||=c.cool!==before;
     if(before<25&&c.cool>=25)this.mark(c.x,c.z);
     if(!col.remote&&c.cool>=25&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
