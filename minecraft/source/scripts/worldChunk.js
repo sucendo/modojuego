@@ -10,7 +10,7 @@ import {moistureSupported} from './soilMoisture.js';
 import {setInstanceTint,copyInstanceTint,growInstanceTint} from './soilInstanceTint.js';
 import { makeFadeMaterial, disposeFadeMaterial, clampFade } from './chunkFade.js';
 import { biomeForType, terrainHeight } from './worldTypes.js';
-import {regionAt} from './worldRegions.js';
+import {regionAt,naturalProfileAt} from './worldRegions.js';
 import {regionalGeologyColumn,regionalUndergroundBlock} from './regionalGeology.js';
 import {regionalCaveColumn,regionalCaveAt} from './regionalCaves.js';
 import {regionalLavaPool,regionalLavaGeometry,regionalVolcanoAt,magmaIntrusion,magmaVoid} from './regionalVolcanism.js';
@@ -294,9 +294,10 @@ export class WorldChunk extends THREE.Group {
       const profile=geologyColumn(simplex,wx,wz);
       const regionalRock=this.regions?.geologyVersion===1?regionalGeologyColumn(simplex,this.params,wx,wz,this.regions,{water:!!water,bank:!!hydro?.bank,mix,type:this.type}):null;
       const regionalCaves=this.regions?.cavesVersion===1&&regionalRock?regionalCaveColumn(simplex,this.params,wx,wz,height,this.regions,regionalRock,{water:!!water,bank:!!hydro?.bank,mix,type:this.type}):null;
-      const vent=this.regions?.hydrologyVersion===1&&region?.id==='volcanic'&&!water&&!hydro?.bank&&mix===1?regionalVolcanoAt(this.regions,this.params.seed,wx,wz):null;
+      const natural=naturalProfileAt(this.regions,wx,wz);
+      const vent=natural?.hydrologyVersion===1&&region?.id==='volcanic'&&!water&&!hydro?.bank&&mix===1?regionalVolcanoAt(this.regions,this.params.seed,wx,wz):null;
       for(let y=0;y<=height;y++){
-        if(this.regions?.processVersion>=2&&magmaVoid(vent,wx,wz,y,height))continue;
+        if(natural?.processVersion>=2&&magmaVoid(vent,wx,wz,y,height))continue;
         if(magmaIntrusion(vent,wx,wz,y,height)){this.setBlockId(x,y,z,61);continue;}
         // Cavities are suppressed near original territory: no sudden vertical
         // cave mouths or tunnels reaching into already preserved foundations.
@@ -324,7 +325,7 @@ export class WorldChunk extends THREE.Group {
         }
         this.setBlockId(x,y,z,id);
       }
-      if(this.regions?.processVersion>=2&&vent){
+      if(natural?.processVersion>=2&&vent){
         let floor=null,roof=null;
         for(let y=5;y<Math.min(height-2,18);y++){
           if(magmaVoid(vent,wx,wz,y,height)&&this.getBlockId(x,y,z)===0){floor??=y-.5;roof=y+.5;}else if(floor!==null)break;

@@ -18,3 +18,12 @@ export function magmaDischarge({volume,capacity,activity,head,requiredHead,free,
  if(lift<=requiredHead||!(eruptionIntegral>0))return 0;
  return Math.max(0,Math.min(volume,free,Math.max(0,elapsed)*.65,eruptionIntegral*.65,(lift-requiredHead)*.035*Math.max(0,elapsed)));
 }
+
+// Bounded external input from deep geological melting (gameplay rates).
+export function deepMagmaRefill(site,remaining,pending,elapsed){
+ const rate=site.state==='active'?.025:site.state==='dormant'?.003:0;
+ return Math.max(0,Math.min(DEEP_MAGMA_RESERVE-remaining-pending,rate*Math.max(0,elapsed)));
+}
+export function craterFeedQuota(site,elapsed,eruptionIntegral){
+ return site.state==='extinct'?0:(site.state==='active'?.008:0)*Math.max(0,elapsed)+.35*Math.max(0,eruptionIntegral);
+}

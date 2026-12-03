@@ -6,7 +6,7 @@ import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
 import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness} from './lavaThermal.js';
-import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge} from './magmaPressure.js';
+import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota} from './magmaPressure.js';
 export const REGIONAL_LAVA_LIMIT=4096, LAVA_DEPTH=5;
 const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
 const coords=k=>k.split(',').map(Number);
@@ -28,7 +28,7 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0};}
+ clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
  total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const skin of this.skins.values())volume+=skin.volume;for(const s of this.sources.values())volume+=(s.pending||0)+(s.connected?s.remaining:0);return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
@@ -313,6 +313,8 @@ export class RegionalLavaRuntime{
    if(now===null)return;
    const from=Number.isFinite(source.lastTime)?source.lastTime:Math.max(0,now-dt);
    const elapsed=Math.max(0,now-from);source.lastTime=Math.max(from,now);
+   const generated=deepMagmaRefill(site,source.remaining,source.pending||0,elapsed);
+   source.remaining+=generated;this.ledger.supplied+=generated;this.ledger.deepGenerated+=generated;
    if(!port){source.pressure=0;source.blocked=true;if(elapsed)this.engine.onChange();return;}
    const k=key(port.x,port.z)+','+port.bottom;
    let cell=this.cells.get(k);
@@ -345,6 +347,70 @@ export class RegionalLavaRuntime{
    }
    if(elapsed||admitted||source.outflow)this.engine.onChange();
   }
+  // Legacy volcanoes keep their exact terrain. Reuse an existing generated
+  // crater pool, never open new holes or remove a player voxel.
+  legacyCraterOutlet(site){
+   const w=this.world,id=key(Math.round(site.x),Math.round(site.z));
+   const check=(x,z)=>{
+    const chunk=this.loaded(x,z);if(!chunk||!this.allowed(x,z)||Math.hypot(x-site.x,z-site.z)>site.radius*.14)return null;
+    const i=(z-chunk.position.z)*32+x-chunk.position.x;
+    const original=chunk.regionalLavaColumns?.get(i);
+    if(!original||!Number.isFinite(chunk.naturalWaterGround?.[i])||!w.dataStore?.get)return null;
+    const bottom=chunk.hydrologyGround?.[i];if(!Number.isFinite(bottom)||bottom<original.bottom-.01||bottom>original.top+1)return null;
+    const y=Math.floor(bottom+.5);
+    if(![19,60,61,3].includes(w.getBlockId(x,y-1,z)))return null;
+    for(let yy=y;yy<w.chunkSize.height;yy++){
+     if(w.getBlockId(x,yy,z)!==0||w.dataStore.get(chunk.position.x,chunk.position.z,x-chunk.position.x,yy,z-chunk.position.z)>0)return null;
+    }
+    const floorEdit=w.dataStore.get(chunk.position.x,chunk.position.z,x-chunk.position.x,y-1,z-chunk.position.z);
+    if(floorEdit!==undefined&&![19,60,61].includes(floorEdit))return null;
+    if(!chunk.regionalLavaRuntimeOwned){
+     const chunkId=key(Math.floor(x/32),Math.floor(z/32));
+     if(!this.seedChunk(chunk,chunkId))return null;
+    }
+    const col=this.column(x,z,false,bottom);if(!col||col.remote||!col.floorId)return null;
+    return {...col,x,z};
+   };
+   const saved=this.legacyOutlets.get(id);
+   if(saved){const col=check(...saved);if(col)return col;this.legacyOutlets.delete(id);}
+   const x0=Math.round(site.x),z0=Math.round(site.z),choices=[],radius=Math.min(16,Math.ceil(site.radius*.14));
+   for(let cz=Math.floor((z0-radius)/32);cz<=Math.floor((z0+radius)/32);cz++)
+   for(let cx=Math.floor((x0-radius)/32);cx<=Math.floor((x0+radius)/32);cx++){
+    const chunk=w.getChunk?.(cx,cz);if(!chunk?.loaded)continue;
+    for(const i of chunk.regionalLavaColumns?.keys()??[]){
+     const x=chunk.position.x+i%32,z=chunk.position.z+Math.floor(i/32),d=Math.hypot(x-site.x,z-site.z);
+     if(d<=radius)choices.push({x,z,d});
+    }
+   }
+   choices.sort((a,b)=>a.d-b.d||a.x-b.x||a.z-b.z);
+   for(const c of choices.slice(0,64)){const col=check(c.x,c.z);if(col){this.legacyOutlets.set(id,[c.x,c.z]);return col;}}
+   return null;
+  }
+  legacyCraterSupply(id,site,source,position,now,dt){
+   if(site.state==='extinct')return;
+   const col=this.legacyCraterOutlet(site);
+   if(!source){
+    if(!col||this.sources.size>=1024||site.state!=='active')return;
+    source={remaining:DEEP_MAGMA_RESERVE,pending:0,lastTime:now===null?null:Math.max(0,now-dt)};
+    this.sources.set(id,source);
+   }
+   if(now===null)return;
+   const from=Number.isFinite(source.lastTime)?source.lastTime:Math.max(0,now-dt);
+   const elapsed=Math.max(0,now-from);source.lastTime=Math.max(from,now);
+   const generated=deepMagmaRefill(site,source.remaining,source.pending||0,elapsed);
+   source.remaining+=generated;this.ledger.deepGenerated+=generated;
+   const produced=Math.min(source.remaining,craterFeedQuota(site,elapsed,eruptionOutputBetween(site,from,now)));
+   source.remaining-=produced;source.pending=(source.pending||0)+produced;this.ledger.supplied+=produced;
+   source.blocked=!col;source.outflow=0;
+   if(col&&source.pending>0){
+    const existing=this.cells.get(key(col.x,col.z)+','+col.bottom);
+    const delivered=this.add(col.x,col.z,col.bottom,Math.min(source.pending,.35*Math.max(dt,Math.min(elapsed,2))),col.cap);
+    source.pending-=delivered;source.outflow=delivered;
+    const cell=this.cells.get(key(col.x,col.z)+','+col.bottom);
+    if(cell&&existing&&delivered>0){cell.temperature=Math.min(MAGMA_T,Math.max(lavaTemperature(cell),SOLIDUS+30)+80*Math.min(2,elapsed));cell.cool=coolingIndex(cell.temperature);this.mark(cell.x,cell.z);}
+   }
+   if(elapsed||source.outflow)this.engine.onChange();
+  }
   supply(position,clock,dt){
   const w=this.world,seed=w.params.seed,profile=w.regions,candidates=new Map();
   for(const id of this.sources.keys()){const [x,z]=coords(id);const raw=volcanoSite(x,z,seed);candidates.set(id,raw);}
@@ -367,6 +433,7 @@ export class RegionalLavaRuntime{
    if(regionalProcessEnabled(profile,site.x,site.z)&&(selected?.processVersion>=3||this.sources.get(id)?.connected)){
     this.connectedSupply(id,site,this.sources.get(id),position,clock,now,dt);continue;
    }
+   if(!regionalProcessEnabled(profile,site.x,site.z)){this.legacyCraterSupply(id,site,this.sources.get(id),position,now,dt);continue;}
    const angle=site.activity*2*Math.PI,x=Math.round(site.x+Math.cos(angle)*site.radius*.36),z=Math.round(site.z+Math.sin(angle)*site.radius*.36);
    if(!regionalProcessEnabled(profile,x,z)||!regionalVolcanoAt(profile,seed,x,z))continue;
    const col=this.column(x,z);let source=this.sources.get(id);
@@ -376,8 +443,10 @@ export class RegionalLavaRuntime{
    }
    if(now!==null){
     const from=Number.isFinite(source.lastTime)?source.lastTime:Math.max(0,now-dt);
-    const produced=Math.min(source.remaining,.65*eruptionOutputBetween(site,from,now));
-    source.remaining-=produced;source.pending=(source.pending||0)+produced;source.lastTime=now;
+    const elapsed=Math.max(0,now-from),generated=deepMagmaRefill(site,source.remaining,source.pending||0,elapsed);
+     source.remaining+=generated;this.ledger.deepGenerated+=generated;
+     const produced=Math.min(source.remaining,.65*eruptionOutputBetween(site,from,now));
+    source.remaining-=produced;source.pending=(source.pending||0)+produced;source.lastTime=Math.max(from,now);
     this.ledger.supplied+=produced;
     // Calendar advancement is persistent, even during repose or a blocked vent.
     this.engine.onChange();
