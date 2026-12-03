@@ -878,6 +878,7 @@ export class HydrologyEngine {
     const lavaState={
         ...(this.regionalLava.cells.size?{regionalLava:this.regionalLava.snapshot()}:{}),
         regionalLavaActivation:[...this.regionalLava.activation],regionalLavaTerrain:this.regionalLava.terrain.snapshot(),regionalLavaSeeds:[...this.regionalLava.seededChunks],regionalLavaSources:[...this.regionalLava.sources].map(([k,v])=>[...k.split(',').map(Number),v.remaining,v.pending||0,v.lastTime??null,...(v.connected?[1]:[])]),
+        ...(this.regionalLava.skins.size?{regionalLavaSkins:this.regionalLava.skinSnapshot()}:{}),
     };
     if (this.world?.hybrid?.hydrographyVersion >= 1)
       return { version: HYDROLOGY_SCHEMA, cells: [], environment,
@@ -907,6 +908,7 @@ export class HydrologyEngine {
     this.regionalWater.restore(snapshot.regionalWater);
     if(this.regionalLava.enabled()){
       this.regionalLava.restore(snapshot.regionalLava);
+      this.regionalLava.restoreSkins(snapshot.regionalLavaSkins);
       this.regionalLava.seededChunks=new Set(snapshot.regionalLavaSeeds||[]);
       this.regionalLava.activation=new Set(snapshot.regionalLavaActivation||[]);
       this.regionalLava.terrain.restore(snapshot.regionalLavaTerrain);

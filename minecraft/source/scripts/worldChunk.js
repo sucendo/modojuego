@@ -502,12 +502,13 @@ export class WorldChunk extends THREE.Group {
     if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaLayers?.some(m=>m.size)&&!this.dynamicRegionalLavaColumns?.size)return;
     for(const cells of [this.regionalLavaRuntimeOwned?new Map():this.regionalLavaColumns??new Map(),...(this.dynamicRegionalLavaLayers??[this.dynamicRegionalLavaColumns??new Map()])]){
     const size=this.size.width,inside=(x,z)=>x>=0&&z>=0&&x<size&&z<size;
-    for(const crust of [false,true]){
-    const selected=new Map([...cells].filter(([,c])=>!!c.crust===crust));if(!selected.size)continue;
+    for(const band of [-1,0,1,2,3]){
+    const crust=band===-1;
+    const selected=new Map([...cells].filter(([,c])=>c.crust?crust:!crust&&(c.thermalBand??3)===band));if(!selected.size)continue;
     const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null);
     if(!positions.length)continue;
     const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
-    const material=new THREE.MeshLambertMaterial({color:crust?0x494447:0xff6817,emissive:crust?0x000000:0xc43500,emissiveIntensity:crust?0:.75,transparent:true,opacity:this.fade,side:THREE.DoubleSide});material.forceSinglePass=true;
+    const material=new THREE.MeshLambertMaterial({color:crust?0x494447:[0x683729,0xa13d17,0xe95112,0xff8a21][band],emissive:crust?0x000000:0xc43500,emissiveIntensity:crust?0:[.08,.23,.5,.85][band],transparent:true,opacity:this.fade,side:THREE.DoubleSide});material.forceSinglePass=true;
     const mesh=new THREE.Mesh(geometry,material);mesh.layers.set(1);mesh.userData.waterSurface=true;mesh.userData.regionalLava=true;mesh.userData.originalOpacity=1;this.add(mesh);
     }
   }

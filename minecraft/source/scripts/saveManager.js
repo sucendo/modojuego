@@ -27,7 +27,7 @@ const PREVIOUS_KEY = 'minecraftjs_save_v1';
 const OLD_PARAMS_KEY = 'minecraft_params';
 const OLD_DATA_KEY = 'minecraft_data';
 const SAVE_FORMAT = 'minecraftjs-save';
-const SAVE_VERSION = 29;
+const SAVE_VERSION = 30;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_EDITED_BLOCKS = 400000;
 const BLOCK_KEY = /^(-?\d+),(-?\d+),(\d+),(\d+),(\d+)$/;
@@ -456,7 +456,7 @@ export class SaveManager {
 
   decode(raw) {
     if (!isObject(raw) || raw.format !== SAVE_FORMAT) invalidFile();
-    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
+    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
     if (!isObject(raw.world)) invalidFile();
     if (raw.world.landmarksEnabled !== undefined && typeof raw.world.landmarksEnabled !== 'boolean')invalidFile();
     const terrainVersion = raw.world.terrainVersion === undefined ? 1 : raw.world.terrainVersion;
