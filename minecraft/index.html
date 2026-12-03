@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#182d35" />
-  <title>Minecraft.js v11.9.9.15.1 · Motor climático regional</title>
+  <title>Minecraft.js v11.9.9.15.2 · Orografía regional</title>
   
   <!-- Allows running this folder on a simple static web server without bundling. -->
 
@@ -16,9 +16,9 @@
       }
     }
   </script>
-  <script type="module" crossorigin src="./assets/index-43f1a5f9.js"></script>
+  <script type="module" crossorigin src="./assets/index-0a7dcf30.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/environmentVisuals-ee1b1306.js">
-  <link rel="stylesheet" href="./assets/index-10583c3e.css">
+  <link rel="stylesheet" href="./assets/index-5faf5609.css">
 </head>
 <body>
   <div id="app"></div>
@@ -55,7 +55,7 @@
             <h1 id="menu-title">MINECRAFT<span>.JS</span></h1>
             <p class="subtitle" data-i18n="subtitle">Explora, construye y lleva tus mundos contigo.</p>
           </div>
-          <span class="menu-edition" aria-label="Versión 11.9.9.15.1">v11.9.9.15.1</span>
+          <span class="menu-edition" aria-label="Versión 11.9.9.15.2">v11.9.9.15.2</span>
         </div>
         <div class="menu-hero-bottom">
           <button id="start-game" class="game-button primary" type="button" data-i18n="resume">Jugar / Continuar</button>
@@ -79,6 +79,7 @@
           <label class="world-mode-field"><span data-i18n="startingMode">Modo inicial</span><select id="new-world-mode"><option value="creative" data-i18n="creativeMode">Creativo</option><option value="survival" data-i18n="survivalMode">Supervivencia</option></select></label>
           <label class="starter-kit-field"><input id="new-world-starter" type="checkbox" checked/><span data-i18n="starterKit">Kit inicial (herramientas y bloques)</span></label>
           <div id="regional-config" class="regional-config" hidden></div>
+          <button id="enable-regional-relief" type="button" class="game-button" hidden>Activar nuevo relieve en el mundo activo</button>
           <button id="expand-regional-world" type="button" class="game-button" hidden>Ampliar mundo activo con estas regiones</button>
           <button id="create-world" type="button" class="game-button" data-i18n="createWorld">Crear mundo</button>
           <p id="create-world-result" role="status" aria-live="polite"></p>
