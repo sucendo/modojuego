@@ -66,6 +66,7 @@ export class EnvironmentVisuals {
     this.lavaMaterial.forceSinglePass=true;
     this.snowMaterial=new THREE.MeshLambertMaterial({color:0xf2f5fa,side:THREE.DoubleSide});
     this.iceMaterial=new THREE.MeshLambertMaterial({color:0xa6cddd,side:THREE.DoubleSide});
+    this.ashMaterial=new THREE.MeshLambertMaterial({color:0x77716c,side:THREE.DoubleSide});
     this.snowMeshes=[];this.snowRevision=-1;this.snowChunkRevision=-1;
     this.meshes=[];this.revision=-1;this.flowRevision=-1;this.elapsed=0;this.waterElapsed=0;this.snowElapsed=0;
     this.transitions=new WaterTransitions();this.sectors=new EnvironmentSectors(world);
@@ -73,6 +74,22 @@ export class EnvironmentVisuals {
     this.work=new VisualWorkQueue();this.reusedBuffers=0;this.createdBuffers=0;this.queueChunkRevision=-1;
     this.lastWaterRebuilt=0;this.lastSnowRebuilt=0;this.totalWaterRebuilt=0;this.totalSnowRebuilt=0;
     world.environmentVisuals=this;
+    const gasGeometry=new THREE.BufferGeometry();gasGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(192*3),3));
+    this.gasPoints=new THREE.Points(gasGeometry,new THREE.PointsMaterial({color:0xd9e4e6,size:.65,transparent:true,opacity:.38,depthWrite:false}));
+    this.group.add(this.gasPoints);this.gasPoints.frustumCulled=false;
+
+  }
+  updateGeothermal(model,position,time){
+    const events=[...(model.geothermalEvents||[]),...(this.world.hydrology?.regionalLava?.steam||[])],attr=this.gasPoints.geometry.getAttribute('position');
+    let n=0;
+    for(const e of events){
+      if(n>=192||Math.hypot(e.x-position.x,e.z-position.z)>96)continue;
+      for(let j=0;j<3&&n<192;j++){
+        const rise=((time*.45+j*.31)%1+1)%1,height=e.geyser?5:2;
+        attr.setXYZ(n++,e.x+Math.sin(j*2.1+time)*rise*.35,e.y+rise*height,e.z+Math.cos(j*2.1+time)*rise*.35);
+      }
+    }
+    attr.needsUpdate=true;this.gasPoints.geometry.setDrawRange(0,n);this.gasPoints.visible=n>0;
   }
   invalidate(x,z){const ids=new Set();dirtyNeighbours(ids,x,z);this.cancelWork(j=>j.ids.some(id=>ids.has(id)));this.sectors.invalidate(x,z);}
   cancelWork(predicate){const pending=this.work.cancel(predicate);for(const id of pending.water)this.sectors.dirtyWater.add(id);for(const id of pending.snow)this.sectors.dirtySnow.add(id);}
@@ -243,15 +260,20 @@ export class EnvironmentVisuals {
     this.resetIfNeeded(model);
     const plan=this.sectors.snowPlan(model);this.lastSnowRebuilt=0;
     for(const id of plan.dirty){
-      const covers=plan.groups.get(id),old=this.snowSectors.get(id);
-      if(!covers?.length){if(old)this.disposeMeshes(old);this.snowSectors.delete(id);continue;}
-      this.publishSnowSector(id,snowSurfaces(covers,plan.neighbors));this.lastSnowRebuilt++;
+      const covers=plan.groups.get(id),ash=plan.ashGroups.get(id),old=this.snowSectors.get(id);
+      if(!covers?.length&&!ash?.length){if(old)this.disposeMeshes(old);this.snowSectors.delete(id);continue;}
+      this.publishSnowSector(id,this.prepareSnowAndAsh(id,plan));this.lastSnowRebuilt++;
     }
     this.totalSnowRebuilt+=this.lastSnowRebuilt;this.snowMeshes=[...this.snowSectors.values()].flat();
   }
+  prepareSnowAndAsh(id,plan){
+    const covers=plan.groups.get(id),ash=plan.ashGroups.get(id);
+    if(!covers?.length&&!ash?.length)return null;
+    return {...(covers?.length?snowSurfaces(covers,plan.neighbors):{powder:[],ice:[]}),ash:ash?.length?snowSurfaces(ash,plan.ashNeighbors).powder:[]};
+  }
   publishSnowSector(id,data){
     const old=this.snowSectors.get(id),meshes=[];
-    if(data)for(const [positions,material] of [[data.powder,this.snowMaterial],[data.ice,this.iceMaterial]])if(positions.length){
+    if(data)for(const [positions,material] of [[data.powder,this.snowMaterial],[data.ice,this.iceMaterial],[data.ash??[],this.ashMaterial]])if(positions.length){
       const mesh=this.reusableMesh(old,positions,material,0);mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();meshes.push(mesh);
     }
     if(old)this.disposeMeshes(old.filter(m=>!meshes.includes(m)));
@@ -270,8 +292,8 @@ export class EnvironmentVisuals {
     });
   }
   enqueueSnow(model,position){
-    const plan=this.sectors.snowPlan(model),ids=[...plan.dirty].filter(id=>plan.groups.has(id)||this.snowSectors.has(id));this.lastSnowRebuilt=0;
-    this.work.enqueue('snow',connectedDirty(ids,position),function*(id){const covers=plan.groups.get(id);return covers?.length?snowSurfaces(covers,plan.neighbors):null;},prepared=>{
+    const plan=this.sectors.snowPlan(model),ids=[...plan.dirty].filter(id=>plan.groups.has(id)||plan.ashGroups.has(id)||this.snowSectors.has(id));this.lastSnowRebuilt=0;
+    const self=this;this.work.enqueue('snow',connectedDirty(ids,position),function*(id){return self.prepareSnowAndAsh(id,plan);},prepared=>{
       for(const [id,data] of prepared){this.publishSnowSector(id,data);if(data){this.lastSnowRebuilt++;this.totalSnowRebuilt++;}}
       this.snowMeshes=[...this.snowSectors.values()].flat();
     });

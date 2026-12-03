@@ -1,3 +1,4 @@
+import {naturalProfileAt} from './worldRegions.js';
 import { WaterTransitions } from './continuousWater.js';
 import * as THREE from 'three';
 import { WorldChunk } from './worldChunk.js';
@@ -298,14 +299,14 @@ export class World extends THREE.Group {
       : generator === TERRAIN_HYBRID
         ? protectionNearby(upgraded?this.hybridLegacySet:this.hybridProtectedSet,x,z):null;
     const chunk = new WorldChunk(this.chunkSize, this.params, this.dataStore, this.type, this.landmarksEnabled, generator, nearby);
-    chunk.regions=generator===TERRAIN_HYBRID_V112&&!this.hybridProtectedSet.has(`${x},${z}`)?this.regions:null;
+    chunk.regions=generator===TERRAIN_HYBRID_V112&&!this.hybridProtectedSet.has(`${x},${z}`)?naturalProfileAt(this.regions,x*32+16,z*32+16):null;
     chunk.regionalProfileLookup=()=>this.regions;
     chunk.waterTransitions=this.waterTransitions;
     chunk.soilLookup=(wx,wz)=>{
       const model=this.hydrology?.environment,k=wx+','+wz,r=model?.soil.get(k);
       if(!r)return null;
-      const id=chunk.getBlockId(wx-chunk.position.x,r.y,wz-chunk.position.z);
-      return {y:r.y,tint:(model.snow.get(k)?.depth||0)>.004?1:moistureTint(id,r.moisture)};
+      const id=chunk.getBlockId(wx-chunk.position.x,r.y,wz-chunk.position.z),ash=model.ash?.get(k);
+      return {y:r.y,tint:(model.snow.get(k)?.depth||0)>.004?1:moistureTint(id,r.moisture)*(ash?.y===r.y?1-.45*Math.min(1,ash.depth/.08):1)};
     };
     chunk.liquidBlockLookup=(wx,y,wz)=>this.getBlockId(wx,y,wz);
     chunk.cavityLiquidLookup=(wx,wz)=>{

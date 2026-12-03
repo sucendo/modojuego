@@ -123,6 +123,13 @@ const diagnostics=new PerformanceCapture({gameVersion:displayGameVersion(package
     graphics:{quality:performancePanel.quality,adaptive:performancePanel.autoEnabled,renderLevel:performancePanel.renderLevel,renderScale:performancePanel.renderScale,shadowEnabled:renderer.shadowMap.enabled,shadowSize:sun.shadow.mapSize.x,calls:draw.calls,triangles:draw.triangles,geometries:mem.geometries,textures:mem.textures},
     terrain:{loaded:loaded.length,pending:world.pendingChunks.length,nearRadius:world.getRenderDistance(),horizonRadius:world.getHorizonDistance(),generationCount:world.generationCount,lastBuildMs:world.generationMsLast,totalBuildMs:world.generationMsTotal,voxelBytes:loaded.reduce((sum,c)=>sum+(c.voxels?.byteLength||0),0),lodTriangles:distantTerrain.triangles,lodPending:distantTerrain.pendingTiles},
     water:{liquidType:world.type==='lava'?'lava':'water',managedColumns:b?.columns.size,activeNodes:b?.active?.size??0,managedNodes:b?.nodes.size,parkedColumns:b?.restored.size,prewarmQueue:b?.prewarm.length,prewarmBudget:b?.prewarmBudget(),prewarmLast:b?.prewarmLast,prewarmTotal:b?.prewarmTotal,riverFrontier:b?.riverFrontier.size,riverReady:b?.riverReady.size,riverAdopted:b?.riverAdopted,detachedColumns:b?.detachedColumns(),supplied:b?.ledger.supplied,evaporated:b?.ledger.evaporated,infiltrated:b?.ledger.infiltrated,discharged:b?.ledger.discharged,solidified:b?.ledger.solidified,crustingSpans:b?.cooling?.size,meshQueue:b?.meshQueue.size,activationQueue:b?.activation.length,cachedColumns:e?.columns.size,environmentRecords:e?.water.size,revision:e?.revision},
+    watershed:{districts:h?.regionalWater.cells.size,stored:h?.regionalWater.total(),balanceError:h?.regionalWater.balanceError(),ledger:{...h?.regionalWater.ledger},lastWork:h?.regionalWater.lastWork,lastSpringWork:h?.regionalWater.lastSpringWork,limitHits:h?.regionalWater.limitHits},
+    regional:{systems:world.regions?{hydrology:world.regions.hydrologyVersion??0,volcanism:world.regions.volcanoVersion??0,processes:world.regions.processVersion??0,watersheds:world.regions.watershedVersion??0}:null,
+      lavaCells:h?.regionalLava.cells.size,lavaRemoteCells:h?.regionalLava.lastRemoteCells,lavaNearCells:h?.regionalLava.lastNearCells,
+      lavaTerrainRecords:h?.regionalLava.terrain.rows.size,lavaTerrainMisses:h?.regionalLava.terrain.misses,lavaTerrainLimitHits:h?.regionalLava.terrain.limitHits,
+      lavaBuffered:[...(h?.regionalLava.sources.values()??[])].reduce((sum,s)=>sum+(s.pending||0),0),lavaSeeds:h?.regionalLava.seededChunks.size,lavaSources:h?.regionalLava.sources.size,lavaLedger:{...h?.regionalLava.ledger},lavaLastMs:h?.regionalLava.lastUpdateMs,lavaMaxMs:h?.regionalLava.maxUpdateMs,
+      aquiferRecords:e?.aquifer.size,aquiferVolume:[...(e?.aquifer.values()??[])].reduce((a,b)=>a+b,0),ashRecords:e?.ash.size,geothermalEvents:e?.geothermalEvents.length,waterLedger:{...e?.regionalLedger},basinBalanceError:b?.balanceError(),lavaBalanceError:h?.regionalLava.balanceError(),
+      budgets:{lavaCellsPerStep:96,lavaMeshesPerStep:2,aquiferColumnsPerStep:64}},
     snow:{records:e?.snow.size,revision:e?.snowRevision,meshes:environmentVisuals.snowMeshes.length,sectors:environmentVisuals.snowSectors.size,lastRebuilt:environmentVisuals.lastSnowRebuilt,totalRebuilt:environmentVisuals.totalSnowRebuilt},caveVisuals:{impactParticles:waterImpacts.count,dripSources:waterImpacts.drips,dripRate:waterImpacts.dripRate,dripLanes:waterImpacts.dripLanes,falls:environmentVisuals.sectors.falls.size,sectors:environmentVisuals.waterSectors.size,lastRebuilt:environmentVisuals.lastWaterRebuilt,totalRebuilt:environmentVisuals.totalWaterRebuilt,pending:environmentVisuals.work.pending,lastSliceMs:environmentVisuals.work.lastSliceMs,maxSliceMs:environmentVisuals.work.maxSliceMs,reusedBuffers:environmentVisuals.reusedBuffers,createdBuffers:environmentVisuals.createdBuffers},soil:{records:e?.soil.size},animals:animals.entries.size,save:{estimatedBytes:saves.storageUsage?.(),lastSuccessfulSave:saves.lastSaveSuccess,lastFailure:saves.lastSaveFailure}};
 }});
 world.diagnostics=diagnostics;world.hydrology.basins.diagnostics=diagnostics;world.hydrology.environment.diagnostics=diagnostics;environmentVisuals.diagnostics=diagnostics;
@@ -159,6 +166,7 @@ function animate() {
     diagnostics.end('animals',phase);phase=diagnostics.begin();
     world.update(player);
     diagnostics.end('worldUpdate',phase);phase=diagnostics.begin();
+    if(world.hydrology)world.hydrology.regionalClock=saves.dayNight;
     world.hydrology?.update(dt,player.position);
     diagnostics.end('hydrology',phase);
 
@@ -176,6 +184,8 @@ function animate() {
   phase=diagnostics.begin();const weather=atmosphere.update(saves.dayNight,player.position,dt,player.controls.isLocked&&!document.hidden,currentTime);
   diagnostics.end('atmosphere',phase);phase=diagnostics.begin();
   world.hydrology?.environment.update(dt,player.position,weather,player.controls.isLocked&&!document.hidden);
+  if(player.controls.isLocked&&!document.hidden)world.hydrology?.regionalLava.update(dt,player.position,saves.dayNight,weather);
+  environmentVisuals.updateGeothermal(world.hydrology.environment,player.position,currentTime/1000);
   diagnostics.end('environmentSimulation',phase);phase=diagnostics.begin();
   lighting.update(saves.dayNight,player.position,world.type,currentTime,false,weather);
   fogAtmosphere.update(weather,player.position,dt,false,atmosphere.precipitation.underRoof);

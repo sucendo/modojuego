@@ -1,4 +1,6 @@
+import {RegionalWaterBalance} from './regionalWaterBalance.js';
 import { BasinHydrology } from './basinHydrology.js';
+import {RegionalLavaRuntime} from './regionalLavaRuntime.js';
 import { needsWaterMeshRefresh } from './waterGeometry.js';
 import { voxelWaterColumn, sourceWaterBlocked, isWaterBlockingBlock } from './waterVoxelsV1134.js';
 import { hydraulicCeiling } from './hydraulicColumnV1147.js';
@@ -127,12 +129,13 @@ export class HydrologyEngine {
     this.onChange = () => {};
     this.environment = new WaterEnvironment(world,()=>this.onChange());
     this.basins = new BasinHydrology(this);
+    this.regionalWater=new RegionalWaterBalance(world,()=>this.onChange());this.regionalLava=new RegionalLavaRuntime(this);this.regionalClock=null;
     this.ledger = { initial: 0, springs: 0, boundaryIn: 0, boundaryOut: 0, evaporation: 0 };
   }
 
   clear() {
     this.environment.clear();
-    this.basins.clear();
+    this.basins.clear();this.regionalLava.clear();this.regionalWater.clear();this.regionalClock=null;
     this.cells.clear();this.changedChunks.clear();this.accumulator = 0;
     this.flowCells.clear();
     this.suppressedNatural.clear();
@@ -433,6 +436,7 @@ export class HydrologyEngine {
   }
 
   onBlockEdit(x, y, z) {
+    this.regionalLava?.terrain.invalidate(x,z);
     if(!this.basins.ownsColumn(x,z))this.environment.invalidate(x,z);
     const world = this.world;
     if (!world) return;
@@ -779,6 +783,7 @@ export class HydrologyEngine {
 
   update(dt, playerPosition = null) {
     if (!this.world) return;
+    this.regionalWater.update(dt,playerPosition,this.regionalClock);
     this.basins.update(dt,playerPosition);
     if(this.world.type==='lava')return;
     const settledWorld=this.world.hybrid?.hydrographyVersion>=1;
@@ -872,6 +877,9 @@ export class HydrologyEngine {
     if(this.world?.type==='lava')return {version:HYDROLOGY_SCHEMA,cells:[],environment,basins:this.basins.snapshot()};
     if (this.world?.hybrid?.hydrographyVersion >= 1)
       return { version: HYDROLOGY_SCHEMA, cells: [], environment,
+        ...(this.regionalLava.cells.size?{regionalLava:this.regionalLava.snapshot()}:{}),
+        ...(this.regionalWater.cells.size?{regionalWater:this.regionalWater.snapshot()}:{}),
+        regionalLavaTerrain:this.regionalLava.terrain.snapshot(),regionalLavaSeeds:[...this.regionalLava.seededChunks],regionalLavaSources:[...this.regionalLava.sources].map(([k,v])=>[...k.split(',').map(Number),v.remaining,v.pending||0,v.lastTime??null]),
         ...(this.basins.columns.size||this.basins.restored.size?{basins:this.basins.snapshot()}:{}),
         suppressed: [...this.suppressedNatural].slice(0, HYDROLOGY_LIMIT)
           .map(k => k.split(',').map(Number)),
@@ -893,6 +901,14 @@ export class HydrologyEngine {
     if (!snapshot || !Array.isArray(snapshot.cells)) return;
     this.environment.restore(snapshot.environment);
     this.basins.restore(snapshot.basins);
+    this.regionalWater.restore(snapshot.regionalWater);
+    if(this.regionalLava.enabled()){
+      this.regionalLava.restore(snapshot.regionalLava);
+      this.regionalLava.seededChunks=new Set(snapshot.regionalLavaSeeds||[]);
+      this.regionalLava.terrain.restore(snapshot.regionalLavaTerrain);
+      this.regionalLava.sources=new Map((snapshot.regionalLavaSources||[]).map(([x,z,remaining,pending=0,lastTime=null])=>[x+','+z,{remaining,pending,lastTime}]));
+      for(const source of this.regionalLava.sources.values())this.regionalLava.ledger.initial+=source.pending;
+    }
     if (this.world?.hybrid?.hydrographyVersion >= 1) {
       // Old conservative cells were transient and could contain the water
       // depletion bug. Player structures and natural rivers are not reset.

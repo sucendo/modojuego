@@ -1,4 +1,5 @@
 import {volcanoSite,reliefTarget} from './regionalRelief.js';
+import {naturalProfileAt,evolutionDistance} from './worldRegions.js';
 import {regionAt} from './worldRegions.js';
 import {regionalLavaSpans,lavaOcclusionId} from './lavaContact.js';
 import {exposedLiquidIntervals,exposedLiquidTop} from './liquidShell.js';
@@ -8,6 +9,8 @@ const distance=(b,x,z)=>b?Math.max(b[0]-x,0,x-b[2],b[1]-z,0,z-b[3]):Infinity;
 const protectedDistance=(p,x,z)=>Math.min(...[p.protectedBounds,p.reliefProtectedBounds,p.geologyProtectedBounds,p.cavesProtectedBounds,p.volcanoProtectedBounds].map(b=>distance(b,x,z)));
 export const volcanoState=activity=>activity<.4?'active':activity<.75?'dormant':'extinct';
 export function regionalVolcanoAt(profile,seed,x,z){
+ profile=naturalProfileAt(profile,x,z);
+ if(profile?.evolutionBounds&&evolutionDistance(profile,x,z)<96)return null;
  if(profile?.volcanoVersion!==1||!profile.regions.some(r=>r.id==='volcanic'))return null;
  const site=volcanoSite(x,z,seed),d=Math.hypot(x-site.x,z-site.z);
  if(d>=site.radius||protectedDistance(profile,site.x,site.z)<site.radius+96||protectedDistance(profile,x,z)<=0)return null;
@@ -23,6 +26,18 @@ export function regionalLavaPool(simplex,params,x,z,surface,profile,{water=false
  if(top-bottom<.2||top-bottom>5)return null;
  return {bottom,top,kind:'lava'};
 }
+// Deterministic cycle keyed to the saved game clock, not the wall clock.
+// A dormant volcano has a longer repose; extinct volcanoes never erupt.
+export function eruptionPhase(site,clock){
+ if(site.state==='extinct')return {stage:'extinct',pressure:0,output:0};
+ const period=site.state==='active'?8:28;
+ const day=Math.max(1,clock?.day??1)-1+(clock?.timeMs??0)/1200000;
+ const t=((day/period+site.activity*3)%1+1)%1;
+ if(t<.56)return {stage:'repose',pressure:t/.56*.55,output:0};
+ if(t<.79)return {stage:'pressure',pressure:.55+(t-.56)/.23*.45,output:0};
+ if(t<.91)return {stage:'eruption',pressure:1-(t-.79)/.12,output:Math.sin(Math.PI*(t-.79)/.12)};
+ return {stage:'cooling',pressure:0,output:0};
+}
 export function volcanicWeather(profile,seed,x,z,height,clock){
  const site=regionalVolcanoAt(profile,seed,x,z);
  if(!site)return null;
@@ -31,7 +46,18 @@ export function volcanicWeather(profile,seed,x,z,height,clock){
  const heat=(site.state==='active'?30:12)*weight+Math.max(0,12-height)*.6*weight;
  const phase=(clock.day??1)+(clock.timeMs??0)/1200000+site.activity*7;
  const ash=site.state==='active'?weight*smooth((Math.sin(phase*Math.PI*.7)-.05)/.7)*.8:0;
- return {heat,ash,state:site.state};
+ if(profile.hydrologyVersion!==1)return {heat,ash,state:site.state};
+ const cycle=eruptionPhase(site,clock);
+ return {heat:heat+weight*(cycle.output*25+cycle.pressure*5),ash:Math.max(ash*.35,weight*cycle.output),state:site.state,stage:cycle.stage,pressure:cycle.pressure};
+}
+// Coherent solidified magma intrusion beneath a new vent; no void is opened
+// through protected territory, water, or the crater's existing floor.
+export function magmaIntrusion(site,x,z,y,surface){
+ if(!site||site.state==='extinct'||y<4||y>surface-3)return false;
+ const d=Math.hypot(x-site.x,z-site.z),r=site.radius*.17;
+ const chamber=((d/r)**2+((y-12)/6)**2)<1;
+ const chimney=d<2.8+1.6*Math.sin(y*.19)&&y>=12;
+ return chamber||chimney;
 }
 export function regionalLavaGeometry(cells,width,blockAt,waterAt){
  const positions=[];
@@ -39,6 +65,13 @@ export function regionalLavaGeometry(cells,width,blockAt,waterAt){
  const spans=(x,z)=>{const c=x>=0&&z>=0&&x<width&&z<width?cells.get(z*width+x):null;return regionalLavaSpans(c,waterAt(x,z),y=>blockAt(x,y,z));};
  for(const [index,cell] of cells){
   const x=index%width,z=Math.floor(index/width),at=y=>lavaOcclusionId(blockAt(x,y,z));
+  if(Number.isFinite(cell.fallTop)&&cell.fallTop>cell.top+.01){
+   for(const v of exposedLiquidIntervals(cell.top,cell.fallTop,[],at)){
+    const a=x-.28,b=x+.28;
+    quad([a,v.bottom,z],[a,v.top,z],[b,v.top,z],[b,v.bottom,z]);
+    quad([x,v.bottom,z-.28],[x,v.top,z-.28],[x,v.top,z+.28],[x,v.bottom,z+.28]);
+   }
+  }
   for(const s of spans(x,z)){
    const a=x-.5,b=x+.5,c=z-.5,d=z+.5,h=s.top;
    if(Math.abs(h-cell.top)<.001&&exposedLiquidTop(h,at))quad([a,h,c],[a,h,d],[b,h,d],[b,h,c]);
@@ -49,4 +82,29 @@ export function regionalLavaGeometry(cells,width,blockAt,waterAt){
   }
  }
  return positions;
+}
+
+// Liquid chamber with a walkable rim, a chimney and a narrow radial fissure.
+// This is an INITIAL geological reservoir; runtime seeding is persisted once.
+export function magmaVoid(site,x,z,y,surface){
+ if(!site||site.state==='extinct'||y<5||y>surface-2)return false;
+ const dx=x-site.x,dz=z-site.z,d=Math.hypot(dx,dz),radius=site.radius*.14;
+ const chamber=(d/radius)**2+((y-12)/5)**2<1;
+ const chimney=d<2&&y>=12;
+ const angle=site.activity*2*Math.PI,along=dx*Math.cos(angle)+dz*Math.sin(angle),across=-dx*Math.sin(angle)+dz*Math.cos(angle);
+ const fissure=along>0&&along<radius*1.5&&Math.abs(across)<.7&&y>9&&y<17;
+ return chamber||chimney||fissure;
+}
+
+// Exact integral of eruption output on the saved game calendar. Scheduling
+// and rendering distance cannot change production; the geological reserve caps it.
+export function eruptionOutputBetween(site,startSeconds,endSeconds){
+ if(site.state==='extinct'||!Number.isFinite(startSeconds)||!Number.isFinite(endSeconds)||endSeconds<=startSeconds)return 0;
+ const period=(site.state==='active'?8:28)*1200,area=.24/Math.PI;
+ const primitive=seconds=>{
+  const cycles=seconds/period+site.activity*3,whole=Math.floor(cycles),t=cycles-whole;
+  const partial=t<=.79?0:t>=.91?area:.12/Math.PI*(1-Math.cos(Math.PI*(t-.79)/.12));
+  return period*(whole*area+partial);
+ };
+ return Math.max(0,primitive(endSeconds)-primitive(startSeconds));
 }

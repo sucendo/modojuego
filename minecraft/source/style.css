@@ -513,3 +513,8 @@ h1 span { color: #a2d57f; margin-left: 12px; font-size: .55em; }
 #enable-regional-caves[hidden]{display:none!important}
 
 #enable-regional-volcanoes[hidden]{display:none!important}
+
+.evolution-dialog { width: min(560px, 88vw); max-height: 85vh; overflow: auto; padding: 24px; background: #18212d; color: #eef4ed; border: 1px solid #687c70; border-radius: 12px; box-shadow: 0 16px 60px #0009; }
+.evolution-dialog::backdrop { background: #000a; }
+.evolution-dialog p { line-height: 1.5; }
+.evolution-dialog .world-actions { display: flex; flex-wrap: wrap; gap: 10px; }

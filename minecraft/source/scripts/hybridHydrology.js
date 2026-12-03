@@ -2,6 +2,7 @@
 // Only unvisited chunks use the new generator; a 96-block transition joins
 // their original, versioned landscape without rewriting protected chunks.
 import { advancedSurfaceHeight, V10_HEIGHT } from './terrainV10.js';
+import {naturalProfileAt,evolutionDistance} from './worldRegions.js';
 import {regionalReliefHeight} from './regionalRelief.js';
 import { TERRAIN_HYBRID, HYBRID_BLEND_BLOCKS, chunkKey, legacySurfaceHeight, hybridSurfaceHeight,
   protectionNearby, transitionWeight } from './hybridTerrain.js';
@@ -105,6 +106,20 @@ function originalColumn(simplex,params,type,wx,wz,context) {
 
 /** Shared by actual chunks, remote waterfall boundary sampling and the map. */
 export function hybridHydrologyColumn(simplex,params,type,wx,wz,context) {
+  const profile=context.regionalProfile;
+  if(profile?.evolutionBounds){
+    const distance=evolutionDistance(profile,wx,wz);
+    if(distance<=0)return hybridHydrologyColumn(simplex,params,type,wx,wz,{...context,regionalProfile:naturalProfileAt(profile,wx,wz)});
+    if(distance<96){
+      const old=hybridHydrologyColumn(simplex,params,type,wx,wz,{...context,regionalProfile:profile.previousProfile});
+      const clean={...profile};delete clean.evolutionBounds;delete clean.previousProfile;
+      const next=hybridHydrologyColumn(simplex,params,type,wx,wz,{...context,regionalProfile:clean});
+      const t=distance/96,m=t*t*(3-2*t),height=Math.round(old.height+(next.height-old.height)*m);
+      // Existing water stays on its original bed until the new relief opens.
+      const water=m<.78?old:next;
+      return {...water,height,waterY:water.waterY!==null&&water.waterY>height+.5?water.waterY:null};
+    }
+  }
   const generator=type==='lava'?hydrologyColumnV1134:
     context.hybrid.hydrographyVersion===3?hydrographyColumnV1142:
     context.hybrid.hydrographyVersion===2?hydrographyColumnV1141:
@@ -116,12 +131,15 @@ export function hybridHydrologyColumn(simplex,params,type,wx,wz,context) {
   const reliefWeight=reliefMix*reliefMix*(3-2*reliefMix);
   const relief=generator===hydrographyColumnV1142&&context.regionalProfile?.reliefVersion===1&&reliefWeight>0
     ?(x,z,base)=>Math.round(base+(regionalReliefHeight(simplex,params,type,x,z,base,context.regionalProfile,V10_HEIGHT)-base)*reliefWeight):null;
+  // Regional hydrology is a new-world generator, never retroactive.
+  const regional=generator===hydrographyColumnV1142&&context.regionalProfile?.hydrologyVersion===1
+    ?context.regionalProfile:null;
   if(mix>=1)return {...generator(simplex,params,type,wx,wz,params.seed,
-    (x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT),undefined,relief),mix};
+    (x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT),undefined,relief,regional),mix};
   const old=originalColumn(simplex,params,type,wx,wz,context);
   if(mix===0)return {...old,kind:old.kind??null,bank:old.bank??false,ice:false,mix};
   const advanced=(x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT);
-  const next=generator(simplex,params,type,wx,wz,params.seed,advanced,undefined,relief);
+  const next=generator(simplex,params,type,wx,wz,params.seed,advanced,undefined,relief,regional);
   // Only introduce a new river when the terrain has already made room for it.
   // Existing v11 rivers are kept continuous across the old/new boundary.
   const keepOldWater=[TERRAIN_V11,TERRAIN_V112].includes(context.hybrid.sourceVersion)&&old.waterY!==null;

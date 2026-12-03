@@ -1,8 +1,11 @@
+import {drainageFor} from './regionalDrainage.js';
 // v11.4.2: deterministic tributary systems, level basin water, vertical
 // waterfalls, and connected, gently graded banks. Compiled before first draw.
 // No player movement or rendering pass changes the natural water volume.
 import {advancedSurfaceHeight,V10_HEIGHT} from './terrainV10.js';
 import {freezeColumn} from './hydrologyV112.js';
+import {regionalReliefHeight} from './regionalRelief.js';
+import {regionalRiverRegime} from './regionalHydrology.js';
 
 const TILE=176,STEP=6,BUCKET=16,SEARCH_TILES=5;
 const MAX_STEPS=112,MAX_DISTANCE=780;
@@ -24,14 +27,15 @@ function hash(a,b,seed,salt){
 const random=(a,b,seed,salt)=>hash(a,b,seed,salt)/4294967296;
 const routeRank=r=>(r.end==='sea'?10000:0)-r.last.h*10+r.path.length*.001;
 
-function createNetwork(simplex,params,type){
+function createNetwork(simplex,params,type,regional=null){
   const {seed}=params,sea=params.terrain.waterOffset;
   const heights=new Map(),buckets=new Map(),tiles=new Set(),routes=[];
   let dirty=false;
   const at=(x,z)=>{
     const k=key(x,z);
     if(heights.has(k))return heights.get(k);
-    const h=advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT);
+    const base=advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT);
+    const h=regional?regionalReliefHeight(simplex,params,type,x,z,base,regional,V10_HEIGHT):base;
     heights.set(k,h);
     if(heights.size>90000)heights.clear();
     return h;
@@ -79,7 +83,8 @@ function createNetwork(simplex,params,type){
   const addRoute=(id,path,end)=>{
     const start=path[0],last=path.at(-1);
     const source={x:start.x,z:start.z,top:start.h-.5};
-    const route={id,source,path,last,end,segments:[],join:null,events:[]};
+    const regime=regional?regionalRiverRegime(regional,seed,start.x,start.z):null;
+    const route={id,source,path,last,end,regime,segments:[],join:null,events:[]};
     for(let i=0;i<path.length-1;i++){
       const segment={a:path[i],b:path[i+1],route,index:i};
       route.segments.push(segment);index(segment);
@@ -87,7 +92,7 @@ function createNetwork(simplex,params,type){
     if(end==='basin'){
       const around=DIRS.map(([dx,dz])=>at(last.x+dx*STEP,last.z+dz*STEP));
       const relief=around.reduce((sum,h)=>sum+h-last.h,0)/around.length;
-      const radius=clamp(6.5+relief*.85,6.5,13);
+      const radius=clamp((6.5+relief*.85)*(route.regime?.lakeScale??1),route.regime?4.5:6.5,13);
       route.segments.push({a:last,b:last,route,index:path.length-1,
         // Last stream voxel and basin use exactly the SAME water elevation.
         // The old basin +0.5 sometimes made the river apparently climb 1m.
@@ -99,7 +104,7 @@ function createNetwork(simplex,params,type){
   };
   const createHeadwaterTributary=(tx,tz,main,branch)=>{
     const path=main.path;
-    const chance=branch===0?.86:.55;
+    const chance=(branch===0?.86:.55)*(main.regime?.tributaryScale??1);
     if(path.length<(branch===0?9:16)||random(tx,tz,seed,107+branch*17)>chance)return;
     const joinIndex=clamp(Math.round(path.length*(branch===0?.3:.7)),4,path.length-3);
     const join=path[joinIndex],prior=path[joinIndex-1];
@@ -136,7 +141,9 @@ function createNetwork(simplex,params,type){
     const tile=key(tx,tz);
     if(tiles.has(tile))return;
     tiles.add(tile);
-    if(random(tx,tz,seed,41)>.60||type==='lava')return;
+    if(type==='lava')return;
+    const regime=regional?regionalRiverRegime(regional,seed,tx*TILE+TILE/2,tz*TILE+TILE/2):null;
+    if(random(tx,tz,seed,41)>(regime?.sourceChance??.60))return;
     const cx=tx*TILE+TILE*(.25+random(tx,tz,seed,43)*.5),
       cz=tz*TILE+TILE*(.25+random(tx,tz,seed,47)*.5);
     let start=null;
@@ -146,7 +153,7 @@ function createNetwork(simplex,params,type){
       const h=at(x,z);
       if(!start||h>start.h)start={x,z,h};
     }
-    if(!start||start.h<sea+5||Math.hypot(start.x-32,start.z-32)<48)return;
+    if(!start||start.h<sea+(regime?.minHead??5)||Math.hypot(start.x-32,start.z-32)<48)return;
     const path=[start],visited=new Set([key(start.x,start.z)]);
     let flat=0,distance=0,lastDirection=null,end='continuation';
     while(path.length<MAX_STEPS){
@@ -221,8 +228,8 @@ function createNetwork(simplex,params,type){
   const flowAt=(route,index)=>1+route.events.reduce((sum,e)=>
     sum+(e.index<=index?e.flow:0),0);
   const widthAt=(segment)=>segment.radius??clamp(
-    (WIDTH[type]??2.4)+1.3*segment.index/Math.max(1,segment.route.path.length-2)+
-    1.45*Math.log2(flowAt(segment.route,segment.index)),1.8,WIDTH_MAX);
+    ((WIDTH[type]??2.4)+1.3*segment.index/Math.max(1,segment.route.path.length-2)+
+    1.45*Math.log2(flowAt(segment.route,segment.index)))*(segment.route.regime?.widthScale??1),1.8,WIDTH_MAX);
   return {
     routes,
     widthAt,
@@ -241,11 +248,11 @@ function createNetwork(simplex,params,type){
   };
 }
 
-function networkFor(simplex,params,type){
-  const identity=JSON.stringify([3,params.seed,type,params.terrain]);
+function networkFor(simplex,params,type,regional=null){
+  const identity=JSON.stringify([3,params.seed,type,params.terrain,regional]);
   if(networks.has(identity))return networks.get(identity);
   if(networks.size>=WORLD_LIMIT)networks.delete(networks.keys().next().value);
-  const net=createNetwork(simplex,params,type);
+  const net=createNetwork(simplex,params,type,regional);
   networks.set(identity,net);
   return net;
 }
@@ -269,12 +276,17 @@ function nearest(wx,wz,segments,net){
   return winner;
 }
 
-export function hydrographyColumnV1142(simplex,params,type,wx,wz,seed=params.seed,surface=null,originalHeight=undefined,relief=null){
-  const base=Number.isFinite(originalHeight)?originalHeight:
+export function hydrographyColumnV1142(simplex,params,type,wx,wz,seed=params.seed,surface=null,originalHeight=undefined,relief=null,regional=null){
+  const rawBase=Number.isFinite(originalHeight)?originalHeight:
     surface?surface(wx,wz):advancedSurfaceHeight(simplex,params,type,wx,wz,V10_HEIGHT);
+  // A single, immutable elevation sampler drives both the route and column.
+  // The legacy relief callback is only used for the old hydraulic geometry.
+  const base=regional?regionalReliefHeight(simplex,params,type,wx,wz,rawBase,regional,V10_HEIGHT):rawBase;
+  if(regional)relief=null;
+  if(regional?.watershedVersion===1)return drainageFor(simplex,params,type,regional).sample(wx,wz,base,seed,type);
   const dry={height:base,waterY:null,kind:null,bank:false,ice:false,stable:true,source:false};
   if(type==='lava'||Math.hypot(wx-32,wz-32)<43)return dry;
-  const net=networkFor(simplex,params,type);
+  const net=networkFor(simplex,params,type,regional);
   const nearestRiver=nearest(wx,wz,net.near(wx,wz),net);
   if(!nearestRiver)return relief?{...dry,height:relief(wx,wz,base)}:dry;
   const {segment,distance,width,t}=nearestRiver;
@@ -304,8 +316,8 @@ export function hydrographyColumnV1142(simplex,params,type,wx,wz,seed=params.see
 }
 
 // Safe, read-only development interface. No mesh or fluid state is allocated.
-export function hydrographyDebugNetworkV1142(simplex,params,type,minX,minZ,maxX,maxZ){
-  const net=networkFor(simplex,params,type);
+export function hydrographyDebugNetworkV1142(simplex,params,type,minX,minZ,maxX,maxZ,regional=null){
+  const net=networkFor(simplex,params,type,regional);
   net.near((minX+maxX)/2,(minZ+maxZ)/2);
   return net.routes.map(r=>{
     const path=r.join?r.path.slice(0,r.join.index+1):r.path;

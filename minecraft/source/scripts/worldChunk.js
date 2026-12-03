@@ -13,7 +13,7 @@ import { biomeForType, terrainHeight } from './worldTypes.js';
 import {regionAt} from './worldRegions.js';
 import {regionalGeologyColumn,regionalUndergroundBlock} from './regionalGeology.js';
 import {regionalCaveColumn,regionalCaveAt} from './regionalCaves.js';
-import {regionalLavaPool,regionalLavaGeometry} from './regionalVolcanism.js';
+import {regionalLavaPool,regionalLavaGeometry,regionalVolcanoAt,magmaIntrusion,magmaVoid} from './regionalVolcanism.js';
 import { advancedSurfaceHeight, isCave, geologyColumn, advancedUndergroundBlock, TERRAIN_V10, LEGACY_HEIGHT } from './terrainV10.js';
 import { TERRAIN_HYBRID, hybridSurfaceHeight, transitionWeight } from './hybridTerrain.js';
 import { landmarkForChunk, paintLandmark } from './landmarks.js';
@@ -59,7 +59,7 @@ export class WorldChunk extends THREE.Group {
     this.maxFilledY = 0;
     this.waterColumns = null;
     this.naturalWaterColumns = null;
-    this.regionalLavaColumns = null;
+    this.regionalLavaColumns = null;this.dynamicRegionalLavaColumns=null;this.magmaticInitialColumns=null;this.regionalLavaRuntimeOwned=false;this.dynamicRegionalLavaLayers=null;
     this.naturalWaterGround = null;
     this.hydrologyGround = null;
     this.size = size;
@@ -133,7 +133,7 @@ export class WorldChunk extends THREE.Group {
     this.maxFilledY = 0;
     this.waterColumns = null;
     this.naturalWaterColumns = null;
-    this.regionalLavaColumns = null;
+    this.regionalLavaColumns = null;this.dynamicRegionalLavaColumns=null;this.magmaticInitialColumns=null;this.regionalLavaRuntimeOwned=false;this.dynamicRegionalLavaLayers=null;
     this.naturalWaterGround = null;
     this.hydrologyGround = null;
     this.hydraulicCeilings = null;
@@ -248,7 +248,7 @@ export class WorldChunk extends THREE.Group {
       // liquid depth when generating visible shoreline faces.
       this.hydrologyGround=new Float32Array(this.size.width*this.size.width).fill(-.5);
     }
-    this.regionalLavaColumns=null;
+    this.regionalLavaColumns=null;this.magmaticInitialColumns=null;this.regionalLavaRuntimeOwned=false;this.dynamicRegionalLavaLayers=null;
     const surface=(x,z)=>advancedSurfaceHeight(simplex,this.params,this.type,x,z,this.size.height);
     for(let x=0;x<this.size.width;x++)for(let z=0;z<this.size.width;z++){
       const wx=this.position.x+x,wz=this.position.z+z;
@@ -294,7 +294,10 @@ export class WorldChunk extends THREE.Group {
       const profile=geologyColumn(simplex,wx,wz);
       const regionalRock=this.regions?.geologyVersion===1?regionalGeologyColumn(simplex,this.params,wx,wz,this.regions,{water:!!water,bank:!!hydro?.bank,mix,type:this.type}):null;
       const regionalCaves=this.regions?.cavesVersion===1&&regionalRock?regionalCaveColumn(simplex,this.params,wx,wz,height,this.regions,regionalRock,{water:!!water,bank:!!hydro?.bank,mix,type:this.type}):null;
+      const vent=this.regions?.hydrologyVersion===1&&region?.id==='volcanic'&&!water&&!hydro?.bank&&mix===1?regionalVolcanoAt(this.regions,this.params.seed,wx,wz):null;
       for(let y=0;y<=height;y++){
+        if(this.regions?.processVersion>=2&&magmaVoid(vent,wx,wz,y,height))continue;
+        if(magmaIntrusion(vent,wx,wz,y,height)){this.setBlockId(x,y,z,61);continue;}
         // Cavities are suppressed near original territory: no sudden vertical
         // cave mouths or tunnels reaching into already preserved foundations.
         if(geologyMix>=.82 && (!water || y<height-4) && isCave(simplex,wx,y,wz,height))continue;
@@ -320,6 +323,14 @@ export class WorldChunk extends THREE.Group {
           if(regionalRock)id=regionalUndergroundBlock(simplex,wx,y,wz,height,id,regionalRock);
         }
         this.setBlockId(x,y,z,id);
+      }
+      if(this.regions?.processVersion>=2&&vent){
+        let floor=null,roof=null;
+        for(let y=5;y<Math.min(height-2,18);y++){
+          if(magmaVoid(vent,wx,wz,y,height)&&this.getBlockId(x,y,z)===0){floor??=y-.5;roof=y+.5;}else if(floor!==null)break;
+        }
+        if(floor!==null&&roof-floor>=2&&(Math.hypot(wx-vent.x,wz-vent.z)<vent.radius*.10))
+          (this.magmaticInitialColumns??=new Map()).set(z*this.size.width+x,{bottom:floor,top:Math.min(10.5,roof-.5),kind:'lava'});
       }
       if(this.regions?.volcanoVersion===1&&region?.id==='volcanic'){
         const lava=regionalLavaPool(simplex,this.params,wx,wz,height,this.regions,{water:!!water,bank:!!hydro?.bank,mix,type:this.type,supported:this.getBlockId(x,height,z)!==0});
@@ -488,16 +499,21 @@ export class WorldChunk extends THREE.Group {
     }
   }
   generateRegionalLava(){
-    if(!this.regionalLavaColumns?.size)return;
+    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaColumns?.size)return;
+    for(const cells of [this.regionalLavaRuntimeOwned?new Map():this.regionalLavaColumns??new Map(),...(this.dynamicRegionalLavaLayers??[this.dynamicRegionalLavaColumns??new Map()])]){
     const size=this.size.width,inside=(x,z)=>x>=0&&z>=0&&x<size&&z<size;
-    const positions=regionalLavaGeometry(this.regionalLavaColumns,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null);
-    if(!positions.length)return;
+    for(const crust of [false,true]){
+    const selected=new Map([...cells].filter(([,c])=>!!c.crust===crust));if(!selected.size)continue;
+    const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null);
+    if(!positions.length)continue;
     const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
-    const material=new THREE.MeshLambertMaterial({color:0xff6817,emissive:0xc43500,emissiveIntensity:.75,transparent:true,opacity:this.fade,side:THREE.DoubleSide});material.forceSinglePass=true;
+    const material=new THREE.MeshLambertMaterial({color:crust?0x494447:0xff6817,emissive:crust?0x000000:0xc43500,emissiveIntensity:crust?0:.75,transparent:true,opacity:this.fade,side:THREE.DoubleSide});material.forceSinglePass=true;
     const mesh=new THREE.Mesh(geometry,material);mesh.layers.set(1);mesh.userData.waterSurface=true;mesh.userData.regionalLava=true;mesh.userData.originalOpacity=1;this.add(mesh);
+    }
+  }
   }
   refreshRegionalLava(){
-    if(!this.regionalLavaColumns?.size)return;
+    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaColumns?.size&&!this.children.some(m=>m.userData?.regionalLava))return;
     for(const mesh of [...this.children])if(mesh.userData?.regionalLava){this.remove(mesh);mesh.geometry.dispose?.();mesh.material.dispose?.();}
     this.generateRegionalLava();
   }

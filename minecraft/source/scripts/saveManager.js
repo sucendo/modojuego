@@ -1,3 +1,7 @@
+import {validateRegionalWater} from './regionalWaterBalance.js';
+import {validateLavaTerrain} from './regionalLavaTerrain.js';
+import {makeRegionProfile} from './worldRegions.js';
+import {validateRegionalLava,validateLavaMemory} from './regionalLavaRuntime.js';
 import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES, BASIN_COLUMNS, BASIN_NODES, RIVER_FRONTIER_LIMIT } from './basinHydrology.js';
 import { resources } from './blocks.js';
 import { migrateFogPreferences } from './fogAtmosphere.js';
@@ -23,7 +27,7 @@ const PREVIOUS_KEY = 'minecraftjs_save_v1';
 const OLD_PARAMS_KEY = 'minecraft_params';
 const OLD_DATA_KEY = 'minecraft_data';
 const SAVE_FORMAT = 'minecraftjs-save';
-const SAVE_VERSION = 24;
+const SAVE_VERSION = 27;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_EDITED_BLOCKS = 400000;
 const BLOCK_KEY = /^(-?\d+),(-?\d+),(\d+),(\d+),(\d+)$/;
@@ -119,6 +123,11 @@ function validateHydrology(raw) {
       });
     };
     environment={water:validateRecords(source.water,false),snow:validateRecords(source.snow,true)};
+    if(source.ash!==undefined){if(!Array.isArray(source.ash)||source.ash.length>16384)invalidFile();environment.ash=validateRecords(source.ash,true);if(environment.ash.some(r=>r.length!==4))invalidFile();}
+    if(source.aquifer!==undefined){
+      if(!Array.isArray(source.aquifer)||source.aquifer.length>16384)invalidFile();const seen=new Set();
+      environment.aquifer=source.aquifer.map(r=>{if(!Array.isArray(r)||r.length!==3||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!validNumber(r[2],0,2))invalidFile();const k=r.slice(0,2).join(',');if(seen.has(k))invalidFile();seen.add(k);return [...r];});
+    }
     if(source.soil!==undefined){
       if(!Array.isArray(source.soil)||source.soil.length>16384)invalidFile();
       const seen=new Set();environment.soil=source.soil.map(c=>{
@@ -203,7 +212,7 @@ function validateHydrology(raw) {
   // artificial flooding. Drop just those transient cells when opening an
   // older save; its player edits, terrain and exploration are preserved.
   return raw.version===1?{version:2,cells:[]}:
-    {version:2,cells,...(basins?{basins}:{}),...(environment?{environment}:{}),...(raw.flows===undefined?{}:{flows:checkedFlows}),
+    {version:2,cells,...(raw.regionalLava===undefined?{}:{regionalLava:validateRegionalLava(raw.regionalLava,invalidFile)}),...validateLavaMemory(raw,invalidFile),...(raw.regionalWater===undefined?{}:{regionalWater:validateRegionalWater(raw.regionalWater,invalidFile)}),...(raw.regionalLavaTerrain===undefined?{}:{regionalLavaTerrain:validateLavaTerrain(raw.regionalLavaTerrain,invalidFile)}),...(basins?{basins}:{}),...(environment?{environment}:{}),...(raw.flows===undefined?{}:{flows:checkedFlows}),
       ...(raw.suppressed===undefined?{}:{suppressed:checkedSuppressed}),
       ...(raw.pressure===undefined?{}:{pressure:checkedPressure}),
       ...(raw.pressureInlets===undefined?{}:{pressureInlets:checkedInlets}),
@@ -447,7 +456,7 @@ export class SaveManager {
 
   decode(raw) {
     if (!isObject(raw) || raw.format !== SAVE_FORMAT) invalidFile();
-    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
+    if (![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,SAVE_VERSION].includes(raw.version)) throw new SaveFileError('unsupportedVersion');
     if (!isObject(raw.world)) invalidFile();
     if (raw.world.landmarksEnabled !== undefined && typeof raw.world.landmarksEnabled !== 'boolean')invalidFile();
     const terrainVersion = raw.world.terrainVersion === undefined ? 1 : raw.world.terrainVersion;
@@ -560,18 +569,7 @@ export class SaveManager {
 
   /** Persist the frozen footprint before generating any terrain with it. If
    * quota/storage fails, fall back to the original unmodified world. */
-  prepareStoredSlot(id,raw) {
-    const original=this.decode(raw);
-    try {
-      const upgraded=this.upgradeSnapshot(raw,original);
-      if(!upgraded)return original;
-      localStorage.setItem(this.slotKey(id),JSON.stringify(upgraded));
-      return this.decode(upgraded);
-    }catch(error){
-      console.warn('Automatic world migration unavailable; original world retained',error);
-      return original;
-    }
-  }
+  prepareStoredSlot(id,raw) { return this.decode(raw); }
 
   apply(normalized) {
     const { world, player, physics, scene } = this;
@@ -723,7 +721,7 @@ export class SaveManager {
         if (old.length > MAX_FILE_BYTES) throw new SaveFileError('fileTooLarge');
         const raw = JSON.parse(old);
         const normalized = this.decode(raw);
-        restoredSnapshot = this.upgradeSnapshot(raw,normalized) || clone(raw);
+        restoredSnapshot = clone(raw);
         this.apply(this.decode(restoredSnapshot));
       } else {
         const params = localStorage.getItem(OLD_PARAMS_KEY);
@@ -1019,7 +1017,7 @@ export class SaveManager {
       if (!this.index && !this.initialize()) return false;
       if (!this.saveLocal(false)) { this.showStatus('saveError',true); return false; }
       const name = worldName(raw.name, file.name?.replace(/\.json$/i,'') || t('worldDefault'));
-      const snapshot = this.upgradeSnapshot(raw,normalized) || clone(raw);
+      const snapshot = clone(raw);
       // Canonicalize old saves to the new schema (inventory + newly supported block types).
       snapshot.format = SAVE_FORMAT;
       snapshot.version = SAVE_VERSION;
@@ -1070,24 +1068,13 @@ export class IndexedSaveManager extends SaveManager {
         const disk=await this.store.getItem(INDEX_KEY);
         if(disk!==JSON.stringify(this.index)){this.saveFailure(Object.assign(new Error('Saved index changed; export before reloading'),{messageKey:'storageOtherTab'}),'index');this.showStatus('storageOtherTab',true);return false;}
       }
-      if(['loadLocal','switchWorld','createWorld','deleteWorld','importFile','enableMixedGeneration','expandRegionalWorld','enableRegionalRelief','enableRegionalGeology','enableRegionalCaves','enableRegionalVolcanoes'].includes(operation)&&this.player.controls?.isLocked)this.player.controls.unlock();
+      if(['loadLocal','switchWorld','createWorld','deleteWorld','importFile','enableMixedGeneration','expandRegionalWorld','enableRegionalRelief','enableRegionalGeology','enableRegionalCaves','enableRegionalVolcanoes','evolveWorld','restoreEvolution'].includes(operation)&&this.player.controls?.isLocked)this.player.controls.unlock();
       return this[operation](...args);
     };
     try{const locks=globalThis.navigator?.locks;return await (locks?locks.request('minecraftjs-world-write',execute):execute());}
     catch(error){const key=this.saveFailure(error,'index');if(operation!=='autosave'||Date.now()-this.lastAutosaveWarning>=60000){this.lastAutosaveWarning=Date.now();this.showStatus(key,true);}return false;}finally{this.busy=false;}
   }
-  async prepareStoredSlot(id,raw) {
-    const original=this.decode(raw);
-    try {
-      const upgraded=this.upgradeSnapshot(raw,original);
-      if(!upgraded)return original;
-      const serialized=JSON.stringify(upgraded);await this.store.setItem(this.slotKey(id),serialized);this.sizes.set(id,serialized.length*2);
-      return this.decode(upgraded);
-    }catch(error){
-      console.warn('Automatic world migration unavailable; original world retained',error);
-      return original;
-    }
-  }
+  async prepareStoredSlot(id,raw) { return this.decode(raw); }
 
   async writeIndex(index) {
     await this.store.setItem(INDEX_KEY, JSON.stringify(index));
@@ -1139,7 +1126,7 @@ export class IndexedSaveManager extends SaveManager {
         if (old.length > MAX_FILE_BYTES) throw new SaveFileError('fileTooLarge');
         const raw = JSON.parse(old);
         const normalized = this.decode(raw);
-        restoredSnapshot = this.upgradeSnapshot(raw,normalized) || clone(raw);
+        restoredSnapshot = clone(raw);
         this.apply(this.decode(restoredSnapshot));
       } else {
         const params = await this.store.getItem(OLD_PARAMS_KEY);
@@ -1360,6 +1347,83 @@ export class IndexedSaveManager extends SaveManager {
     }
   }
 
+  async inspectEvolution(id) {
+    const metadata=this.index?.worlds.find(w=>w.id===id);if(!metadata)return null;
+    const raw=id===this.index.activeId?this.createSnapshot():JSON.parse(await this.store.getItem(this.slotKey(id)));
+    const normalized=this.decode(raw),r=normalized.world.regions;
+    return {id,name:metadata.name,terrainVersion:normalized.world.terrainVersion,
+      systems:{regions:r?.version??0,climate:r?.version??0,relief:r?.reliefVersion??0,geology:r?.geologyVersion??0,caves:r?.cavesVersion??0,volcanism:r?.volcanoVersion??0,hydrology:r?.hydrologyVersion??0,processes:r?.processVersion??0,watersheds:r?.watershedVersion??0},
+      available:r?.watershedVersion!==1,backupId:metadata.evolutionBackupId??null};
+  }
+
+  async evolveWorld(id,{experimental=false}={}) {
+    const metadata=this.index?.worlds.find(w=>w.id===id);if(!metadata)return false;
+    if(this.index.worlds.length+(experimental?2:1)>50){this.showStatus('worldLimit',true);return false;}
+    try{
+      const before=id===this.index.activeId?this.createSnapshot():JSON.parse(await this.store.getItem(this.slotKey(id)));
+      const normalized=this.decode(before);
+      // A full-world experiment always has a distinct slot. It retains edits,
+      // inventory, clocks and exploration, but deliberately regenerates nature.
+      const next=clone(this.upgradeSnapshot(before,normalized)||before);
+      next.world.hydrology=clone(before.world.hydrology||{version:2,cells:[]});
+      const prior=normalized.world.regions;
+      if(!experimental&&prior?.watershedVersion===1)return false;
+      const base=prior||makeRegionProfile('all',normalized.world.params.seed);
+      const bounds=protectedRegionalBounds(before,id===this.index.activeId?[...this.world.chunkIndex.keys()]:[]);
+      const profile={...base,reliefVersion:1,geologyVersion:1,cavesVersion:1,volcanoVersion:1,hydrologyVersion:1,processVersion:3,watershedVersion:1};
+      if(experimental){
+        next.world.terrainVersion=TERRAIN_HYBRID_V112;
+        next.world.hybrid={sourceVersion:TERRAIN_V112,protectedChunks:['1,1'],blendBlocks:HYBRID_BLEND_BLOCKS,hydrographyVersion:3};
+        for(const k of ['protectedBounds','reliefProtectedBounds','geologyProtectedBounds','cavesProtectedBounds','volcanoProtectedBounds','evolutionBounds','previousProfile'])delete profile[k];
+      }else{profile.evolutionBounds=bounds;profile.previousProfile=prior;}
+      next.world.regions=validateRegionProfile(profile,invalidFile);
+      next.savedAt=new Date().toISOString();next.version=SAVE_VERSION;
+      const valid=this.decode(next);
+      const backupId=newId(),targetId=experimental?newId():id;
+      const backup={...metadata,id:backupId,name:worldName(metadata.name+' (copia antes de 15.6.5)',t('worldDefault')),createdAt:next.savedAt};
+      delete backup.evolutionBackupId;
+      const target={...metadata,id:targetId,name:experimental?worldName(metadata.name+' (experimental 15.6.5)',t('worldDefault')):metadata.name,
+        savedAt:next.savedAt,terrainVersion:next.world.terrainVersion,evolutionBackupId:backupId};
+      const index={...this.index,worlds:[...this.index.worlds.map(w=>w.id===id&&!experimental?target:w),backup,...(experimental?[target]:[])]};
+      const previousIndex=this.index;
+      const entries=[[this.slotKey(backupId),JSON.stringify(before)],[this.slotKey(targetId),JSON.stringify(next)],[INDEX_KEY,JSON.stringify(index)]];
+      // One IndexedDB transaction: quota/abort leaves BOTH the original and
+      // listing intact. No world is regenerated until the transaction commits.
+      await this.store.commit(entries);
+      this.index=index;for(const [k,v] of entries)if(k.startsWith(SLOT_PREFIX))this.sizes.set(k.slice(SLOT_PREFIX.length),v.length*2);
+      if(!experimental&&id===index.activeId){
+        try{this.apply(valid);}catch(error){
+          await this.store.commit([[this.slotKey(id),JSON.stringify(before)],[INDEX_KEY,JSON.stringify(previousIndex)]],[this.slotKey(backupId)]);
+          this.index=previousIndex;this.sizes.delete(backupId);this.apply(normalized);throw error;
+        }
+      }
+      this.notifyWorlds();this.showStatus('saved');return targetId;
+    }catch(error){console.error('World evolution failed',error);this.showStatus(storageErrorKey(error,'saveError'),true);return false;}
+  }
+
+  async restoreEvolution(id) {
+    const metadata=this.index?.worlds.find(w=>w.id===id);
+    if(!metadata?.evolutionBackupId)return false;
+    const backup=this.index.worlds.find(w=>w.id===metadata.evolutionBackupId);if(!backup)return false;
+    try{
+      const raw=await this.store.getItem(this.slotKey(backup.id));if(!raw)invalidFile();
+      const valid=this.decode(JSON.parse(raw));
+      const current=id===this.index.activeId?JSON.stringify(this.createSnapshot()):await this.store.getItem(this.slotKey(id));
+      const index={...this.index,worlds:this.index.worlds.map(w=>w.id===id?{...w,terrainVersion:valid.world.terrainVersion}:w)};
+      // Swap backup and target, so restoration is itself reversible.
+      await this.store.commit([[this.slotKey(id),raw],[this.slotKey(backup.id),current],[INDEX_KEY,JSON.stringify(index)]]);
+      const previousIndex=this.index;
+      this.index=index;this.sizes.set(id,raw.length*2);this.sizes.set(backup.id,current.length*2);
+      if(id===index.activeId){
+        try{this.apply(valid);}catch(error){
+          await this.store.commit([[this.slotKey(id),current],[this.slotKey(backup.id),raw],[INDEX_KEY,JSON.stringify(previousIndex)]]);
+          this.index=previousIndex;this.sizes.set(id,current.length*2);this.sizes.set(backup.id,raw.length*2);this.apply(this.decode(JSON.parse(current)));throw error;
+        }
+      }
+      this.notifyWorlds();this.showStatus('loaded');return true;
+    }catch(error){console.error(error);this.showStatus(storageErrorKey(error,'saveError'),true);return false;}
+  }
+
   async enableRegionalVolcanoes() {
     const previous=this.world.regions;
     if(!this.index||!previous?.cavesVersion||previous.volcanoVersion||!previous.regions.some(r=>r.id==='volcanic')||this.world.type==='lava'||this.world.terrainVersion!==TERRAIN_HYBRID_V112)return false;
@@ -1528,7 +1592,7 @@ export class IndexedSaveManager extends SaveManager {
       if (!this.index && !await this.initialize()) return false;
       if (!await this.saveLocal(false)) { this.showStatus(this.lastSaveError||'saveError',true); return false; }
       const name = worldName(raw.name, file.name?.replace(/\.json$/i,'') || t('worldDefault'));
-      const snapshot = this.upgradeSnapshot(raw,normalized) || clone(raw);
+      const snapshot = clone(raw);
       // Canonicalize old saves to the new schema (inventory + newly supported block types).
       snapshot.format = SAVE_FORMAT;
       snapshot.version = SAVE_VERSION;

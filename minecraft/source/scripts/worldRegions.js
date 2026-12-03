@@ -4,7 +4,8 @@ const catalog=new Map(REGION_PRESETS.map(r=>[r.id,r]));
 const bad=()=>{throw new Error('invalidRegionalProfile');};
 const hash=(seed,x,z)=>{let n=Math.imul(x|0,73856093)^Math.imul(z|0,19349663)^Math.imul(seed|0,83492791);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296;};
 export const SAMULAND_REGIONS=Object.freeze([{id:'snowMountain',weight:60},{id:'volcanic',weight:20},{id:'temperate',weight:20}].map(Object.freeze));
-export function validateRegionProfile(raw,invalid=bad){
+export function validateRegionProfile(raw,invalid=bad,depth=0){
+ if(depth>4)return invalid();
  if(raw==null)return null;
  if(typeof raw!=='object'||raw.version!==1||!['all','random','custom'].includes(raw.mode)||!Array.isArray(raw.regions)||!raw.regions.length||raw.regions.length>REGION_PRESETS.length)return invalid();
  const seen=new Set(),regions=[];let total=0;
@@ -40,7 +41,16 @@ export function validateRegionProfile(raw,invalid=bad){
   if(raw.volcanoVersion!==1||!Array.isArray(b)||b.length!==4||!b.every(v=>Number.isSafeInteger(v)&&Math.abs(v)<=1000200)||b[0]>b[2]||b[1]>b[3])return invalid();
   volcanoProtectedBounds=[...b];
  }
- return {version:1,mode:raw.mode,regions,protectedBounds,...(raw.reliefVersion===1?{reliefVersion:1,reliefProtectedBounds}:{}),...(raw.geologyVersion===1?{geologyVersion:1,geologyProtectedBounds}:{}),...(raw.cavesVersion===1?{cavesVersion:1,cavesProtectedBounds}:{}),...(raw.volcanoVersion===1?{volcanoVersion:1,volcanoProtectedBounds}:{})};
+ if(raw.hydrologyVersion!==undefined&&(raw.hydrologyVersion!==1||raw.reliefVersion!==1))return invalid();
+ let evolution={};
+ if(raw.evolutionBounds!==undefined){
+  const b=raw.evolutionBounds;
+  if(!Array.isArray(b)||b.length!==4||!b.every(v=>Number.isSafeInteger(v)&&Math.abs(v)<=1000200)||b[0]>b[2]||b[1]>b[3]||!Object.hasOwn(raw,'previousProfile')||raw.previousProfile===undefined)return invalid();
+  evolution={evolutionBounds:[...b],previousProfile:validateRegionProfile(raw.previousProfile,invalid,depth+1)};
+ }else if(raw.previousProfile!==undefined)return invalid();
+ if(raw.watershedVersion!==undefined&&(raw.watershedVersion!==1||raw.hydrologyVersion!==1))return invalid();
+ if(raw.processVersion!==undefined&&(![2,3].includes(raw.processVersion)||raw.processVersion===3&&raw.watershedVersion!==1||raw.hydrologyVersion!==1||raw.volcanoVersion!==1))return invalid();
+ return {...evolution,...(raw.watershedVersion===1?{watershedVersion:1}:{}),...(raw.processVersion?{processVersion:raw.processVersion}:{}),version:1,mode:raw.mode,regions,protectedBounds,...(raw.hydrologyVersion===1?{hydrologyVersion:1}:{}),...(raw.reliefVersion===1?{reliefVersion:1,reliefProtectedBounds}:{}),...(raw.geologyVersion===1?{geologyVersion:1,geologyProtectedBounds}:{}),...(raw.cavesVersion===1?{cavesVersion:1,cavesProtectedBounds}:{}),...(raw.volcanoVersion===1?{volcanoVersion:1,volcanoProtectedBounds}:{})};
 }
 export function makeRegionProfile(mode,seed,selected=SAMULAND_REGIONS){
  let regions;
@@ -67,7 +77,7 @@ export function protectedRegionalBounds(snapshot,visible=[]){
  for(const m of snapshot.exploration?.markers||[])add(m.x,m.z);
  for(const k of snapshot.exploration?.visitedPois||[]){const [,x,z]=k.split(':');chunk(x+','+z);}
  const h=snapshot.world.hydrology||{};
- for(const rows of [h.cells,h.flows,h.suppressed,h.pressure,h.pressureInlets,h.pressureDrains,h.environment?.water,h.environment?.snow,h.environment?.soil,h.basins?.columns,h.basins?.displaced,h.basins?.continuity,h.basins?.riverFrontier,h.basins?.cooling])for(const r of rows||[]){add(r[0],r[1]);}
+ for(const rows of [h.cells,h.flows,h.suppressed,h.pressure,h.pressureInlets,h.pressureDrains,h.environment?.water,h.environment?.snow,h.environment?.soil,h.environment?.ash,h.environment?.aquifer,h.regionalLava,h.regionalLavaTerrain,h.regionalLavaSources,h.basins?.columns,h.basins?.displaced,h.basins?.continuity,h.basins?.riverFrontier,h.basins?.cooling])for(const r of rows||[]){add(r[0],r[1]);}
  for(const r of h.pressureDrains||[])add(r[2],r[3]);
  if(h.basins?.focus)add(...h.basins.focus);
  if(!Number.isFinite(minX))add(32,32);
@@ -83,6 +93,7 @@ function regionalPosition(profile,seed,x,z){
  return {start,p:((z-origin+warp)%REGIONAL_PERIOD+REGIONAL_PERIOD)%REGIONAL_PERIOD};
 }
 export function regionAt(profile,seed,x,z){
+ profile=naturalProfileAt(profile,x,z);
  if(!profile)return null;
  const b=profile.protectedBounds;
  if(b){
@@ -103,6 +114,7 @@ export function regionalBiome(profile,seed,x,z,legacy){return regionAt(profile,s
 // Smooth compact kernel across the same province boundaries as regionAt.
 // Tiny provinces and the periodic wrap retain normalized climate weights.
 export function regionalClimateWeights(profile,seed,x,z){
+ profile=naturalProfileAt(profile,x,z);
  if(!profile)return [{region:null,weight:1}];
  const b=profile.protectedBounds;
  const distance=b?Math.max(b[0]-x,0,x-b[2],b[1]-z,0,z-b[3]):96;
@@ -119,4 +131,18 @@ export function regionalClimateWeights(profile,seed,x,z){
   left=right;
  }
  return weights;
+}
+
+// A frozen generation profile belongs to this world, including after export.
+export function evolutionDistance(profile,x,z){
+ const b=profile?.evolutionBounds;
+ return b?Math.max(b[0]-x,0,x-b[2],b[1]-z,0,z-b[3]):Infinity;
+}
+export function naturalProfileAt(profile,x,z){
+ while(profile?.evolutionBounds&&evolutionDistance(profile,x,z)<=0)profile=profile.previousProfile;
+ return profile;
+}
+export function regionalProcessEnabled(profile,x,z){
+ const selected=naturalProfileAt(profile,x,z);
+ return selected?.hydrologyVersion===1&&(!selected.evolutionBounds||evolutionDistance(selected,x,z)>=96);
 }

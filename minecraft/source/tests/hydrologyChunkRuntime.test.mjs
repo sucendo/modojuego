@@ -29,7 +29,7 @@ import {applyWorldPreset,biomeForType,terrainHeight} from '../scripts/worldTypes
 import {regionAt,makeRegionProfile} from '../scripts/worldRegions.js';
 import {regionalGeologyColumn,regionalUndergroundBlock} from '../scripts/regionalGeology.js';
 import {regionalCaveColumn,regionalCaveAt} from '../scripts/regionalCaves.js';
-import {regionalLavaPool,regionalLavaGeometry} from '../scripts/regionalVolcanism.js';
+import {regionalLavaPool,regionalLavaGeometry,regionalVolcanoAt,magmaIntrusion} from '../scripts/regionalVolcanism.js';
 
 // Minimal 3D facade to exercise the *real* chunk code without loading WebGL.
 class Group{constructor(){this.position={x:0,y:0,z:0};this.children=[];this.userData={};} add(obj){this.children.push(obj);}remove(obj){this.children=this.children.filter(x=>x!==obj);}clear(){this.children=[];}}
@@ -74,7 +74,7 @@ const blocks=Object.fromEntries(Object.entries(ids).map(([key,id])=>[key,{id,mat
 const resources=[{id:4,scarcity:.8,scale:{x:20,y:20,z:20}},{id:5,scarcity:.85,scale:{x:40,y:40,z:40}}];
 const raw=readFileSync(new URL('../scripts/worldChunk.js',import.meta.url),'utf8')
  .replace(/^import .*;\s*$/gm,'').replace('export class WorldChunk','class WorldChunk')+'\nWorldChunk;';
-const WorldChunk=vm.runInNewContext(raw,{regionalLavaPool,regionalLavaGeometry,regionAt,regionalGeologyColumn,regionalUndergroundBlock,regionalCaveColumn,regionalCaveAt,naturalBlockQuarterTurn,moistureSupported,setInstanceTint,copyInstanceTint,growInstanceTint,waterFlowVector,bindWaterFlow,refreshWaterFlowAttribute,continuousCorner,connectedWater,WaterTransitions,WATER_TRANSITION_SECONDS,waterTime,THREE,SimplexNoise,RNG,VoxelData,blocks,resources,
+const WorldChunk=vm.runInNewContext(raw,{regionalLavaPool,regionalLavaGeometry,regionalVolcanoAt,magmaIntrusion,regionAt,regionalGeologyColumn,regionalUndergroundBlock,regionalCaveColumn,regionalCaveAt,naturalBlockQuarterTurn,moistureSupported,setInstanceTint,copyInstanceTint,growInstanceTint,waterFlowVector,bindWaterFlow,refreshWaterFlowAttribute,continuousCorner,connectedWater,WaterTransitions,WATER_TRANSITION_SECONDS,waterTime,THREE,SimplexNoise,RNG,VoxelData,blocks,resources,
  makeFadeMaterial:()=>{},disposeFadeMaterial:()=>{},clampFade:a=>a,
  biomeForType,terrainHeight,advancedSurfaceHeight,isCave,geologyColumn,advancedUndergroundBlock,
  TERRAIN_V10,TERRAIN_HYBRID,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112,LEGACY_HEIGHT,hybridSurfaceHeight,transitionWeight,hybridHydrologyColumn,makeHybridContext,

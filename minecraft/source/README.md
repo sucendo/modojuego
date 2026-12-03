@@ -1,3 +1,33 @@
+# Minecraft.js 11.9.9.15.6.5 — Cuencas y acuíferos en validación
+
+625 pruebas y Vite satisfactorios. Alcance y pendientes: [NOVEDADES_v15.6.5.md](NOVEDADES_v15.6.5.md); comprobaciones: [VALIDACION_v15.6.5.md](VALIDACION_v15.6.5.md).
+
+La nueva red compartida y sus balances finitos se activan al crear un mundo regional o al evolucionar voluntariamente una partida. Para probar, elige otra partida y crea su copia experimental desde «Evolucionar sistemas». La opción conservadora mantiene el perfil anterior dentro del territorio protegido. Cargar/importar no cambia el generador automáticamente.
+
+Guardado formato 27 con lectura de formatos 1–26. No se sustituye la distribución alojada ni se fusiona a main mientras queden validación visual y rendimiento pendientes. No se inicia 15.7.
+
+## Checkpoints anteriores
+
+# Minecraft.js 11.9.9.15.6.4 — Continuidad remota en validación
+
+613 pruebas y Vite satisfactorios. Detalles, límites y pendientes: [NOVEDADES_v15.6.4.md](NOVEDADES_v15.6.4.md).
+
+El suministro natural de agua puede verificarse desde chunks anteriores no cargados. La lava continúa por geometría observada y guardada, con reservas finitas y emisión remota persistente; los pasos desconocidos quedan cerrados. No se considera completada la simulación global.
+
+Las exportaciones usan formato 26, con lectura de formatos 1–25. La distribución alojada y main permanecen sin actualizar. Utiliza una copia experimental de otra partida para probar; no se modifica ninguna partida automáticamente.
+
+## Checkpoint anterior
+
+# Minecraft.js 11.9.9.15.6.3 — Procesos regionales en validación
+
+Estado de desarrollo y bloqueos: [NOVEDADES_v15.6.3.md](NOVEDADES_v15.6.3.md). Primer checkpoint: [NOVEDADES_v15.6.2.md](NOVEDADES_v15.6.2.md).
+
+Para probar sin alterar una partida existente: menú de mundos → **Evolucionar sistemas** en la partida elegida → **Crear copia experimental integral**. Se crean una copia de seguridad completa y un mundo independiente; después se abre la copia desde la lista. **Actualizar territorio nuevo** conserva la generación anterior dentro del territorio conocido. **Restaurar copia anterior** intercambia la partida con su copia de seguridad y permite deshacer también la restauración.
+
+Cargar o importar una partida no activa actualizaciones del generador. Las exportaciones nuevas usan formato 25; esta versión lee formatos 1–24. La distribución alojada no se sustituye mientras queden verificaciones pendientes. No se desarrolla 15.7.
+
+## Historial anterior
+
 # Minecraft.js v11.4.7 — Puentes, túneles y equilibrio hidráulico
 
 - Las piezas colocadas por encima del agua dejan de elevar el fondo del río:
