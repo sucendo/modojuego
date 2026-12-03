@@ -283,7 +283,7 @@ export class WorldChunk extends THREE.Group {
       const geologyMix=advancedSource?1:this.terrainVersion===TERRAIN_HYBRID_V112&&
         this.hybridNearby.hybrid.sourceVersion===TERRAIN_HYBRID
           ? Math.max(mix,transitionWeight(wx,wz,this.hybridNearby.legacyNear)):mix;
-      const region=regionAt(this.regions,this.params.seed,wx,wz);
+      const region=this.regions?regionAt(this.regions,this.params.seed,wx,wz):null;
       const biome=region?.biome??this.getBiome(simplex,x,z);
       const profile=geologyColumn(simplex,wx,wz);
       for(let y=0;y<=height;y++){
@@ -322,8 +322,8 @@ export class WorldChunk extends THREE.Group {
           this.setBlockId(x,iceY,z,blocks.ice.id);
       }
       // Tree placement is still deterministic and uses the same biome rules.
-      if(biome!=='Volcanic'&&!water && this.getBlockId(x,height,z)!==blocks.empty.id && height>this.params.terrain.waterOffset+1 && height<this.size.height-12 && rng.random()<this.params.trees.frequency)
-        this.generateTree(rng,biome,x,height+1,z);
+      if((!region||biome!=='Volcanic')&&!water && this.getBlockId(x,height,z)!==blocks.empty.id && height>this.params.terrain.waterOffset+1 && height<this.size.height-12 && rng.random()<this.params.trees.frequency)
+        this.generateTree(rng,biome,x,height+1,z,!!region);
     }
     this._generatingTerrain=wasGenerating;
   }
@@ -356,7 +356,7 @@ export class WorldChunk extends THREE.Group {
    * @param {number} y
    * @param {number} z
    */
-  generateTree(rng, biome, x, y, z) {
+  generateTree(rng, biome, x, y, z, regional = false) {
     const minH = this.params.trees.trunk.minHeight;
     const maxH = this.params.trees.trunk.maxHeight;
     const h = Math.round(minH + (maxH - minH) * rng.random());
@@ -373,7 +373,7 @@ export class WorldChunk extends THREE.Group {
     }
 
     // Generate canopy centered on the top of the tree
-    if (biome === 'Temperate' || biome === 'Jungle' || (biome === 'Tundra' && (this.type === 'snow'||this.regions))) {
+    if (biome === 'Temperate' || biome === 'Jungle' || (biome === 'Tundra' && (this.type === 'snow'||regional))) {
       this.generateTreeCanopy(biome, x, y + h, z, rng);
     }
   }

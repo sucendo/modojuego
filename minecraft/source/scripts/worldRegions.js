@@ -11,7 +11,7 @@ export function validateRegionProfile(raw,invalid=bad){
  for(const r of raw.regions){if(!r||!catalog.has(r.id)||seen.has(r.id)||!Number.isInteger(r.weight)||r.weight<1||r.weight>100)return invalid();seen.add(r.id);total+=r.weight;regions.push({id:r.id,weight:r.weight});}
  if(total!==100)return invalid();
  let protectedBounds=null;
- if(raw.protectedBounds!=null){const b=raw.protectedBounds;if(!Array.isArray(b)||b.length!==4||!b.every(v=>Number.isSafeInteger(v)&&Math.abs(v)<=1000100)||b[0]>b[2]||b[1]>b[3])return invalid();protectedBounds=[...b];}
+ if(raw.protectedBounds!=null){const b=raw.protectedBounds;if(!Array.isArray(b)||b.length!==4||!b.every(v=>Number.isSafeInteger(v)&&Math.abs(v)<=1000200)||b[0]>b[2]||b[1]>b[3])return invalid();protectedBounds=[...b];}
  return {version:1,mode:raw.mode,regions,protectedBounds};
 }
 export function makeRegionProfile(mode,seed,selected=SAMULAND_REGIONS){

@@ -26,6 +26,7 @@ import {voxelWaterColumn,exposedVoxelSide,isDownstreamWaterfallEdge,mergeCoplana
 import {hydraulicBedAfterEdit} from '../scripts/hydraulicColumnV1147.js';
 import {exposedLiquidIntervals,exposedLiquidTop} from '../scripts/liquidShell.js';
 import {applyWorldPreset,biomeForType,terrainHeight} from '../scripts/worldTypes.js';
+import {regionAt,makeRegionProfile} from '../scripts/worldRegions.js';
 
 // Minimal 3D facade to exercise the *real* chunk code without loading WebGL.
 class Group{constructor(){this.position={x:0,y:0,z:0};this.children=[];this.userData={};} add(obj){this.children.push(obj);}remove(obj){this.children=this.children.filter(x=>x!==obj);}clear(){this.children=[];}}
@@ -70,7 +71,7 @@ const blocks=Object.fromEntries(Object.entries(ids).map(([key,id])=>[key,{id,mat
 const resources=[{id:4,scarcity:.8,scale:{x:20,y:20,z:20}},{id:5,scarcity:.85,scale:{x:40,y:40,z:40}}];
 const raw=readFileSync(new URL('../scripts/worldChunk.js',import.meta.url),'utf8')
  .replace(/^import .*;\s*$/gm,'').replace('export class WorldChunk','class WorldChunk')+'\nWorldChunk;';
-const WorldChunk=vm.runInNewContext(raw,{naturalBlockQuarterTurn,moistureSupported,setInstanceTint,copyInstanceTint,growInstanceTint,waterFlowVector,bindWaterFlow,refreshWaterFlowAttribute,continuousCorner,connectedWater,WaterTransitions,WATER_TRANSITION_SECONDS,waterTime,THREE,SimplexNoise,RNG,VoxelData,blocks,resources,
+const WorldChunk=vm.runInNewContext(raw,{regionAt,naturalBlockQuarterTurn,moistureSupported,setInstanceTint,copyInstanceTint,growInstanceTint,waterFlowVector,bindWaterFlow,refreshWaterFlowAttribute,continuousCorner,connectedWater,WaterTransitions,WATER_TRANSITION_SECONDS,waterTime,THREE,SimplexNoise,RNG,VoxelData,blocks,resources,
  makeFadeMaterial:()=>{},disposeFadeMaterial:()=>{},clampFade:a=>a,
  biomeForType,terrainHeight,advancedSurfaceHeight,isCave,geologyColumn,advancedUndergroundBlock,
  TERRAIN_V10,TERRAIN_HYBRID,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112,LEGACY_HEIGHT,hybridSurfaceHeight,transitionWeight,hybridHydrologyColumn,makeHybridContext,
@@ -80,14 +81,14 @@ const WorldChunk=vm.runInNewContext(raw,{naturalBlockQuarterTurn,moistureSupport
  hydraulicBedAfterEdit,exposedLiquidIntervals,exposedLiquidTop,
  landmarkForChunk:()=>null,paintLandmark:()=>{},Math,Map,Set});
 
-function chunkAt(cx,cz,type='jungle',version=TERRAIN_V11,hybridContext=null){
+function chunkAt(cx,cz,type='jungle',version=TERRAIN_V11,hybridContext=null,regions=null){
  const params={seed:873,terrain:{scale:100,magnitude:8,offset:6,waterOffset:4},
   biomes:{scale:500,variation:{scale:50,amplitude:.2},tundraToTemperate:.25,temperateToJungle:.5,jungleToDesert:.75},
   trees:{frequency:0,trunk:{minHeight:4,maxHeight:7},canopy:{minRadius:3,maxRadius:3,density:.7}}};
  applyWorldPreset(params,type);params.trees.frequency=0;
  const chunk=new WorldChunk({width:32,height:80},params,{entriesForChunk(){return [];}},type,false,version,hybridContext);
  chunk.position.x=cx*32;chunk.position.z=cz*32;chunk.userData={x:cx,z:cz};
- chunk.initializeTerrain();chunk.generateAdvancedTerrain(new RNG(params.seed));
+ chunk.regions=regions;chunk.initializeTerrain();chunk.generateAdvancedTerrain(new RNG(params.seed));
  return chunk;
 }
 
@@ -748,4 +749,12 @@ test('stepped neighboring falls retain full-width bottom edges even at different
  const g=c.children.find(m=>m.geometry?.waterFall).geometry,p=g.position.array,f=g.waterFall.array;
  let count=0;for(let i=0;i<f.length;i+=4)if(f[i]===1&&p[i*3+1]-p[(i+2)*3+1]>3){count++;assert.equal(Math.abs(p[(i+2)*3+2]-p[(i+3)*3+2]),1);}
  assert.equal(count,2);
+});
+
+test('regional basalt surface changes land material without changing the existing hydraulic geometry',()=>{
+ const p=makeRegionProfile('custom',873,[{id:'volcanic',weight:100}]);
+ const a=chunkAt(5,5,'classic',TERRAIN_V112),b=chunkAt(5,5,'classic',TERRAIN_V112,null,p);
+ assert.deepEqual(b.waterColumns,a.waterColumns);assert.deepEqual(b.hydrologyGround,a.hydrologyGround);
+ let basalt=0;for(let x=0;x<32;x++)for(let z=0;z<32;z++){for(let y=79;y>=0;y--){const id=b.getBlockId(x,y,z);if(!id)continue;if(id===19)basalt++;break;}}
+ assert.ok(basalt>0);
 });

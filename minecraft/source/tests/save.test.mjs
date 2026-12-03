@@ -1118,3 +1118,11 @@ test('new natural terrain block IDs and inventory survive save validation',()=>{
  assert.deepEqual({...saves.decode(snapshot).world.blocks},snapshot.world.blocks);
  snapshot.world.blocks['0,0,0,3,4']=63;assert.throws(()=>saves.decode(snapshot),/invalidFile/);
 });
+
+test('regional v20 saves round-trip and v19 worlds retain their original generation',()=>{
+ const {saves,world}=fixture();const old=saves.createSnapshot();old.version=19;delete old.world.regions;assert.equal(saves.decode(old).world.regions,null);
+ const p=makeRegionProfile('custom',2397);const newSave=structuredClone(old);newSave.version=20;newSave.world.terrainVersion=TERRAIN_HYBRID_V112;newSave.world.hybrid={sourceVersion:TERRAIN_V112,protectedChunks:['1,1'],blendBlocks:HYBRID_BLEND_BLOCKS,hydrographyVersion:3};newSave.world.regions=p;
+ const normalized=saves.decode(newSave);saves.apply(normalized);assert.deepEqual(world.regions,p);assert.deepEqual(saves.createSnapshot().world.regions,p);
+ saves.apply(saves.decode(old));assert.equal(world.regions,null);
+ const invalid=structuredClone(newSave);invalid.world.regions.regions[0].weight=1;assert.throws(()=>saves.decode(invalid));
+});
