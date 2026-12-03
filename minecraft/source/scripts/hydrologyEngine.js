@@ -877,7 +877,7 @@ export class HydrologyEngine {
     if(this.world?.type==='lava')return {version:HYDROLOGY_SCHEMA,cells:[],environment,basins:this.basins.snapshot()};
     const lavaState={
         ...(this.regionalLava.cells.size?{regionalLava:this.regionalLava.snapshot()}:{}),
-        regionalLavaActivation:[...this.regionalLava.activation],regionalLavaTerrain:this.regionalLava.terrain.snapshot(),regionalLavaSeeds:[...this.regionalLava.seededChunks],regionalLavaSources:[...this.regionalLava.sources].map(([k,v])=>[...k.split(',').map(Number),v.remaining,v.pending||0,v.lastTime??null]),
+        regionalLavaActivation:[...this.regionalLava.activation],regionalLavaTerrain:this.regionalLava.terrain.snapshot(),regionalLavaSeeds:[...this.regionalLava.seededChunks],regionalLavaSources:[...this.regionalLava.sources].map(([k,v])=>[...k.split(',').map(Number),v.remaining,v.pending||0,v.lastTime??null,...(v.connected?[1]:[])]),
     };
     if (this.world?.hybrid?.hydrographyVersion >= 1)
       return { version: HYDROLOGY_SCHEMA, cells: [], environment,
@@ -910,8 +910,8 @@ export class HydrologyEngine {
       this.regionalLava.seededChunks=new Set(snapshot.regionalLavaSeeds||[]);
       this.regionalLava.activation=new Set(snapshot.regionalLavaActivation||[]);
       this.regionalLava.terrain.restore(snapshot.regionalLavaTerrain);
-      this.regionalLava.sources=new Map((snapshot.regionalLavaSources||[]).map(([x,z,remaining,pending=0,lastTime=null])=>[x+','+z,{remaining,pending,lastTime}]));
-      for(const source of this.regionalLava.sources.values())this.regionalLava.ledger.initial+=source.pending;
+      this.regionalLava.sources=new Map((snapshot.regionalLavaSources||[]).map(([x,z,remaining,pending=0,lastTime=null,connected=0])=>[x+','+z,{remaining,pending,lastTime,connected:connected===1}]));
+      for(const source of this.regionalLava.sources.values())this.regionalLava.ledger.initial+=source.pending+(source.connected?source.remaining:0);
     }
     if (this.world?.hybrid?.hydrographyVersion >= 1) {
       // Old conservative cells were transient and could contain the water
