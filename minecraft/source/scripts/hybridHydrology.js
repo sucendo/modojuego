@@ -110,8 +110,12 @@ export function hybridHydrologyColumn(simplex,params,type,wx,wz,context) {
     context.hybrid.hydrographyVersion===2?hydrographyColumnV1141:
     context.hybrid.hydrographyVersion===1?hydrographyColumnV1140:hydrologyColumnV1134;
   const mix=transitionWeight(wx,wz,context.protectedNear);
-  const relief=generator===hydrographyColumnV1142&&context.regionalProfile?.reliefVersion===1
-    ?(x,z,base)=>regionalReliefHeight(simplex,params,type,x,z,base,context.regionalProfile,V10_HEIGHT):null;
+  // Legacy water can remain even when the new network is dry until mix
+  // reaches .78. Keep that entire interval on the original heights.
+  const reliefMix=Math.max(0,Math.min(1,(mix-.78)/.22));
+  const reliefWeight=reliefMix*reliefMix*(3-2*reliefMix);
+  const relief=generator===hydrographyColumnV1142&&context.regionalProfile?.reliefVersion===1&&reliefWeight>0
+    ?(x,z,base)=>Math.round(base+(regionalReliefHeight(simplex,params,type,x,z,base,context.regionalProfile,V10_HEIGHT)-base)*reliefWeight):null;
   if(mix>=1)return {...generator(simplex,params,type,wx,wz,params.seed,
     (x,z)=>advancedSurfaceHeight(simplex,params,type,x,z,V10_HEIGHT),undefined,relief),mix};
   const old=originalColumn(simplex,params,type,wx,wz,context);

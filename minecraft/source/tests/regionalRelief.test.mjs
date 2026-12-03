@@ -52,3 +52,17 @@ test('volcanic relief has a crater and a higher rim, without lava generation',()
  let center=null;for(let x=60;x<=160;x+=2)for(let z=60;z<=160;z+=2){const h=reliefTarget({noise:()=>0},params,'volcanic',x,z);if(!center||h>center.h)center={x,z,h};}
  assert.ok(center.h>35);let pit=Infinity;for(let x=94;x<=130;x+=2)for(let z=94;z<=130;z+=2)pit=Math.min(pit,reliefTarget({noise:()=>0},params,'volcanic',x,z));assert.ok(center.h-pit>5);
 });
+
+test('orography cannot erase water retained by the older hybrid transition',()=>{
+ const p=single('snowMountain'),hybrid={sourceVersion:5,protectedChunks:['7,7'],blendBlocks:96,hydrographyVersion:3},set=new Set(hybrid.protectedChunks);
+ let checked=0;
+ for(let cx=4;cx<=10;cx++)for(let cz=4;cz<=10;cz++){
+  const a=makeHybridContext(set,new Set(),hybrid,cx,cz),b=makeHybridContext(set,new Set(),hybrid,cx,cz,p);
+  for(let x=cx*32;x<cx*32+32;x+=4)for(let z=cz*32;z<cz*32+32;z+=4){
+   const old=hybridHydrologyColumn(simplex,params,'snow',x,z,a),next=hybridHydrologyColumn(simplex,params,'snow',x,z,b);
+   assert.equal(next.waterY,old.waterY);assert.equal(next.kind,old.kind);
+   if(old.waterY!==null){assert.equal(next.height,old.height);checked++;}
+  }
+ }
+ assert.ok(checked>0);
+});
