@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {magmaPressure,magmaRecharge,magmaDischarge} from '../scripts/magmaPressure.js';
+import {RegionalLavaRuntime,validateLavaMemory} from '../scripts/regionalLavaRuntime.js';
+const args={volume:4,capacity:5,activity:.9,head:96,requiredHead:25,free:2,elapsed:2,eruptionIntegral:2};
+test('empty chambers cannot erupt; pressure falls as the chamber is drained',()=>{
+ assert.equal(magmaPressure(0,5,1),0);
+ assert.ok(magmaDischarge(args)>0);
+ assert.equal(magmaDischarge({...args,volume:.1}),0);
+ assert.equal(magmaDischarge({...args,free:0}),0);
+ assert.equal(magmaDischarge({...args,eruptionIntegral:0}),0);
+});
+test('deep recharge is bounded by the reserve, free space and elapsed time',()=>{
+ const r=magmaRecharge(1,.5,5,1000);assert.equal(r.volume,1.5);assert.equal(r.deep,1);
+ assert.equal(magmaRecharge(100,0,0,1000).volume,0);
+ assert.ok(magmaRecharge(100,0,5,1).volume<.04);
+});
+function fixture(){
+ const blocks=new Map(),initial=new Map([[330,{bottom:7.5,top:10.5,kind:'lava'}]]);
+ const chunk={loaded:true,position:{x:0,z:0},regionalLavaRuntimeOwned:true,magmaticInitialColumns:initial,hydrologyGround:new Float32Array(1024).fill(30.5),naturalWaterGround:new Float32Array(1024).fill(30.5),waterColumns:Array(1024).fill(null)};
+ const world={type:'classic',regions:{volcanoVersion:1,regions:[{id:'volcanic',weight:100}]},params:{seed:42},chunkSize:{width:32,height:80},hybridProtectedSet:new Set(),getChunk:(x,z)=>x===0&&z===0?chunk:null,
+ getBlockId(x,y,z){return blocks.get([x,y,z].join(','))??(x===10&&z===10?(y<=7||y===29||y===30?19:0):(y<=30?19:0));},
+ dataStore:{get:()=>undefined},removeBlock(x,y,z){blocks.set([x,y,z].join(','),0);return true;}};
+ const engine={world,onChange(){},environment:{takeSurface:()=>0}},r=new RegionalLavaRuntime(engine);
+ return {r,world,chunk,blocks,site:{x:10,z:10,radius:80,state:'active',activity:0}};
+}
+test('real shaft opens only natural cap and finds a supported outlet',()=>{
+ const {r,world,site,blocks}=fixture(),port=r.chamberPort(site);assert.ok(port);
+ assert.equal(r.pressureOutlet(site,port,{x:20,y:40,z:20},false),null);
+ const outlet=r.pressureOutlet(site,port,{x:20,y:40,z:20},true);assert.ok(outlet);
+ assert.equal(world.getBlockId(10,30,10),0);assert.equal(outlet.bottom,30.5);
+ blocks.set('10,18,10',19);assert.equal(r.pressureOutlet(site,port,{x:20,y:40,z:20},true),null);
+});
+test('player-built cap is never removed',()=>{
+ const {r,world,site}=fixture();world.dataStore.get=(cx,cz,x,y,z)=>y===30?19:undefined;
+ const port=r.chamberPort(site);assert.equal(r.pressureOutlet(site,port,{x:20,y:40,z:20},true),null);
+ assert.equal(world.getBlockId(10,30,10),19);
+});
+test('connected reserve is debited through the real chamber; blocked outlet retains volume',()=>{
+ const {r,site,blocks}=fixture();r.add(10,10,7.5,4);r.ledger.initial=4;
+ const clock={day:7,timeMs:420000},now=(clock.day-1)*1200+clock.timeMs/1000,id='10,10';
+ // active cycle t=.79375, pressure near its maximum
+ r.connectedSupply(id,site,undefined,{x:20,y:40,z:20},clock,now,1);
+ const s=r.sources.get(id);assert.ok(s.connected);assert.ok(s.outflow>0);assert.ok(r.cells.get('10,10,7.5').volume<4.035);
+ assert.ok(Math.abs(r.balanceError())<1e-8);
+ blocks.set('10,18,10',19);const prior=r.total(),out=r.cells.get('11,10,30.5')?.volume??0;
+ r.connectedSupply(id,site,s,{x:20,y:40,z:20},{day:7,timeMs:421000},now+1,1);
+ assert.equal(s.blocked,true);assert.equal(s.outflow,0);assert.equal(r.cells.get('11,10,30.5')?.volume??0,out);assert.ok(Math.abs(r.total()-prior)<1e-8);
+});
+test('connected source memory roundtrips and rejects unknown marker',()=>{
+ const memory={regionalLavaSources:[[10,10,250,1,100,1]]};
+ assert.deepEqual(validateLavaMemory(JSON.parse(JSON.stringify(memory))),memory);
+ assert.throws(()=>validateLavaMemory({regionalLavaSources:[[10,10,250,1,100,2]]}));
+ assert.deepEqual(validateLavaMemory({regionalLavaSources:[[10,10,200,5,100]]}),{regionalLavaSources:[[10,10,200,5,100]]});
+});

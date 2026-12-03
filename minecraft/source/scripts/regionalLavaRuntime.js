@@ -1,10 +1,11 @@
 import {RegionalLavaTerrain} from './regionalLavaTerrain.js';
 // Bounded, separate surface lava domain. Water solver never receives lava.
 // Remote volumes are parked, and are restored by chunk without reseeding.
-import {regionalVolcanoAt,eruptionOutputBetween} from './regionalVolcanism.js';
+import {regionalVolcanoAt,eruptionOutputBetween,magmaVoid,eruptionPhase} from './regionalVolcanism.js';
 import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
+import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge} from './magmaPressure.js';
 export const REGIONAL_LAVA_LIMIT=4096, LAVA_DEPTH=5;
 const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
 const coords=k=>k.split(',').map(Number);
@@ -27,7 +28,7 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
  clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.steam=[];this.cells=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0};}
- total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const s of this.sources.values())volume+=s.pending||0;return volume;}
+ total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const s of this.sources.values())volume+=(s.pending||0)+(s.connected?s.remaining:0);return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
  enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
@@ -165,6 +166,99 @@ export class RegionalLavaRuntime{
     }
     chunk.regionalLavaRuntimeOwned=true;this.seededChunks.add(id);this.dirty.add(id);this.engine.onChange();return true;
   }
+  // Use only the natural central chamber port. It can be empty, in which
+  // case recharge enters the same real cavity and may escape through a dig.
+  chamberPort(site){
+   const x=Math.round(site.x),z=Math.round(site.z),chunk=this.loaded(x,z);
+   if(!chunk||!this.allowed(x,z)||!chunk.regionalLavaRuntimeOwned)return null;
+   const i=(z-chunk.position.z)*32+x-chunk.position.x;
+   const initial=chunk.magmaticInitialColumns?.get(i);
+   if(!initial)return null;
+   const port=this.spanAt(x,z,Math.floor(initial.bottom+.5),false);
+   if(!port||port.bottom>initial.bottom||!port.floorId)return null;
+   return {...port,x,z,initial};
+  }
+  // The shaft was generated up to the underside of the crater. Only the
+  // original two natural cap voxels may be opened; an edited plug or a
+  // structure is never removed. All other unknown/solid routes stay shut.
+  pressureOutlet(site,port,position,mayOpen=false){
+   const w=this.world,{x,z}=port,chunk=this.loaded(x,z);
+   if(!chunk||!w.dataStore?.get)return null;
+   const idx=(z-chunk.position.z)*32+x-chunk.position.x;
+   const original=chunk.naturalWaterGround?.[idx];
+   if(!Number.isFinite(original)||original<=port.bottom+3)return null;
+   const capTop=Math.floor(original-.5),from=Math.floor(port.bottom+.5);
+   const plugs=[];
+   for(let y=from;y<=capTop;y++){
+    const block=w.getBlockId(x,y,z);
+    if(block===0)continue;
+    if(y<capTop-1||![19,61,60,3].includes(block)||w.dataStore.get(chunk.position.x,chunk.position.z,x-chunk.position.x,y,z-chunk.position.z)!==undefined)return null;
+    plugs.push(y);
+   }
+   if(plugs.length){
+    if(!mayOpen||typeof w.removeBlock!=='function')return null;
+    if(position&&Math.abs(position.x-x)<2&&Math.abs(position.z-z)<2&&Math.abs(position.y-capTop)<4)return null;
+   }
+   // Find a supported surface cell within the central crater, joined to
+   // the top of the shaft by a real open horizontal passage. A bridge does
+   // not prevent flow if its underside remains open at the transfer height.
+   for(const [dx,dz] of SIDE)for(let distance=1;distance<=4;distance++){
+    const nx=x+dx*distance,nz=z+dz*distance,target=this.column(nx,nz,false);
+    if(!target||target.remote||!target.floorId||target.bottom<original-2||target.bottom>original+2)continue;
+    const y=Math.floor(target.bottom+.5);let open=true;
+    for(let n=1;n<distance;n++){const px=x+dx*n,pz=z+dz*n;if(!this.loaded(px,pz)||!this.allowed(px,pz)||w.getBlockId(px,y,pz)!==0){open=false;break;}}
+    if(!open)continue;
+    for(let yy=capTop+1;yy<=y;yy++)if(w.getBlockId(x,yy,z)!==0){open=false;break;}
+    if(!open)continue;
+    const existing=this.cells.get(key(nx,nz)+','+target.bottom);
+    if((existing?.volume??0)>=target.cap-.001)continue;
+    for(const yy of plugs){if(!w.removeBlock(x,yy,z))return null;}
+    return {...target,x:nx,z:nz,shaftX:x,shaftZ:z,shaftTop:y+.5};
+   }
+   return null;
+  }
+  connectedSupply(id,site,source,position,clock,now,dt){
+   const port=this.chamberPort(site);
+   if(!source){
+    if(!port||this.sources.size>=1024)return;
+    source={remaining:DEEP_MAGMA_RESERVE,pending:0,lastTime:now===null?null:Math.max(0,now-dt),connected:true};
+    this.sources.set(id,source);this.ledger.initial+=source.remaining;
+   }else if(!source.connected){
+    // Migration: the old un-emitted reserve was not part of total(). Keep
+    // both it and already buffered lava, without reinitializing any cell.
+    source.connected=true;this.ledger.initial+=source.remaining;
+   }
+   if(now===null)return;
+   const from=Number.isFinite(source.lastTime)?source.lastTime:Math.max(0,now-dt);
+   const elapsed=Math.max(0,now-from);source.lastTime=Math.max(from,now);
+   if(!port){source.pressure=0;source.blocked=true;if(elapsed)this.engine.onChange();return;}
+   const k=key(port.x,port.z)+','+port.bottom;
+   let cell=this.cells.get(k);
+   const refill=magmaRecharge(source.remaining,source.pending||0,Math.max(0,port.cap-(cell?.volume??0)),elapsed);
+   const admitted=this.add(port.x,port.z,port.bottom,refill.volume,port.cap);
+   const buffered=Math.min(refill.buffered,admitted);
+   source.pending-=buffered;source.remaining-=admitted-buffered;
+   cell=this.cells.get(k);
+   const activity=eruptionPhase(site,clock),volume=cell?.volume??0;
+   // Maximum pressure head is a gameplay coefficient. A drained port has
+   // zero pressure; the reserve can only feed it at the slow recharge rate.
+   source.pressure=magmaPressure(volume,port.cap,activity.pressure);
+   const integral=eruptionOutputBetween(site,from,now);
+   source.blocked=true;source.outflow=0;
+   if(cell&&volume>.001&&source.pressure>.2&&integral>0){
+    const outlet=this.pressureOutlet(site,port,position,true);
+    if(outlet){
+     const existing=this.cells.get(key(outlet.x,outlet.z)+','+outlet.bottom);
+     const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free:Math.max(0,outlet.cap-(existing?.volume??0)),elapsed,eruptionIntegral:integral});
+     const delivered=this.add(outlet.x,outlet.z,outlet.bottom,amount,outlet.cap);
+     if(delivered){cell.volume-=delivered;cell.cool=0;source.outflow=delivered;this.mark(cell.x,cell.z);
+      if(cell.volume<=1e-10)this.cells.delete(k);
+     }
+     source.blocked=false;
+    }
+   }
+   if(elapsed||admitted||source.outflow)this.engine.onChange();
+  }
   supply(position,clock,dt){
   const w=this.world,seed=w.params.seed,profile=w.regions,candidates=new Map();
   for(const id of this.sources.keys()){const [x,z]=coords(id);const raw=volcanoSite(x,z,seed);candidates.set(id,raw);}
@@ -182,7 +276,11 @@ export class RegionalLavaRuntime{
   this.sourceNearCursor+=nearCount;this.sourceCursor+=farCount;
   const now=Number.isFinite(clock?.day)&&Number.isFinite(clock?.timeMs)?(clock.day-1)*1200+clock.timeMs/1000:null;
   for(const [id,raw] of entries){
-   const site=regionalVolcanoAt(profile,seed,raw.x,raw.z);if(!site)continue;
+   const site=regionalVolcanoAt(profile,seed,raw.x,raw.z);if(!site||site.state==='extinct')continue;
+   const selected=naturalProfileAt(profile,site.x,site.z);
+   if(regionalProcessEnabled(profile,site.x,site.z)&&(selected?.processVersion>=3||this.sources.get(id)?.connected)){
+    this.connectedSupply(id,site,this.sources.get(id),position,clock,now,dt);continue;
+   }
    const angle=site.activity*2*Math.PI,x=Math.round(site.x+Math.cos(angle)*site.radius*.36),z=Math.round(site.z+Math.sin(angle)*site.radius*.36);
    if(!regionalProcessEnabled(profile,x,z)||!regionalVolcanoAt(profile,seed,x,z))continue;
    const col=this.column(x,z);let source=this.sources.get(id);
@@ -257,7 +355,10 @@ export class RegionalLavaRuntime{
    if(moved>0){this.mark(c.x,c.z);changed=true;}
    if(moved>.01)c.cool=0;
    else if(c.volume>0){
-    const before=c.cool;c.cool=clamp(c.cool+step*(water?5:1+(weather.rain||0)),0,60);changed||=c.cool!==before;
+    // The hot, naturally generated chamber is not an outdoor cooling pool.
+    const site=c.bottom<17&&!water?regionalVolcanoAt(w.regions,w.params.seed,c.x,c.z):null;
+    const hot=site&&naturalProfileAt(w.regions,c.x,c.z)?.processVersion>=3&&magmaVoid(site,c.x,c.z,Math.floor(c.bottom+.5),col.ground);
+    const before=c.cool;c.cool=hot?Math.max(0,c.cool-step):clamp(c.cool+step*(water?5:1+(weather.rain||0)),0,60);changed||=c.cool!==before;
     if(before<25&&c.cool>=25)this.mark(c.x,c.z);
     if(!col.remote&&c.cool>=25&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
@@ -321,7 +422,7 @@ export function validateLavaMemory(raw,invalid=()=>{throw Error('invalidRegional
  if(raw.regionalLavaSources!==undefined){
   const rows=raw.regionalLavaSources,seen=new Set();if(!Array.isArray(rows)||rows.length>1024)return invalid();
   result.regionalLavaSources=rows.map(r=>{
-   if(!Array.isArray(r)||![3,5].includes(r.length)||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!Number.isFinite(r[2])||r[2]<0||r[2]>256||(r.length===5&&(!Number.isFinite(r[3])||r[3]<0||r[3]+r[2]>256+1e-8||!(r[4]===null||Number.isFinite(r[4])&&r[4]>=0&&r[4]<=1200000000)))||seen.has(r.slice(0,2).join(',')))return invalid();
+   if(!Array.isArray(r)||![3,5,6].includes(r.length)||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!Number.isFinite(r[2])||r[2]<0||r[2]>256||(r.length>=5&&(!Number.isFinite(r[3])||r[3]<0||r[3]+r[2]>256+1e-8||!(r[4]===null||Number.isFinite(r[4])&&r[4]>=0&&r[4]<=1200000000)))||(r.length===6&&r[5]!==1)||seen.has(r.slice(0,2).join(',')))return invalid();
    seen.add(r.slice(0,2).join(','));return [...r];
   });
  }
