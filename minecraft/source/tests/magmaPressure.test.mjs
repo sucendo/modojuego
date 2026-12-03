@@ -43,9 +43,9 @@ test('connected reserve is debited through the real chamber; blocked outlet reta
  r.connectedSupply(id,site,undefined,{x:20,y:40,z:20},clock,now,1);
  const s=r.sources.get(id);assert.ok(s.connected);assert.ok(s.outflow>0);assert.ok(r.cells.get('10,10,7.5').volume<4.035);
  assert.ok(Math.abs(r.balanceError())<1e-8);
- blocks.set('10,18,10',19);const prior=r.total(),out=r.cells.get('11,10,30.5')?.volume??0;
+ blocks.set('10,18,10',19);const prior=r.total(),generated=r.ledger.deepGenerated,out=r.cells.get('11,10,30.5')?.volume??0;
  r.connectedSupply(id,site,s,{x:20,y:40,z:20},{day:7,timeMs:421000},now+1,1);
- assert.equal(s.blocked,true);assert.equal(s.outflow,0);assert.equal(r.cells.get('11,10,30.5')?.volume??0,out);assert.ok(Math.abs(r.total()-prior)<1e-8);
+ assert.equal(s.blocked,true);assert.equal(s.outflow,0);assert.equal(r.cells.get('11,10,30.5')?.volume??0,out);assert.ok(Math.abs(r.total()-prior-(r.ledger.deepGenerated-generated))<1e-8);assert.ok(Math.abs(r.balanceError())<1e-8);
 });
 test('connected source memory roundtrips and rejects unknown marker',()=>{
  const memory={regionalLavaSources:[[10,10,250,1,100,1]]};
@@ -71,7 +71,7 @@ test('a physically opened lateral fissure can discharge when central shaft is bl
 test('existing independent reserve migrates once without resetting the drained chamber',()=>{
  const {r,site}=fixture(),id='10,10',source={remaining:17,pending:3,lastTime:0};r.sources.set(id,source);r.ledger.initial=3;
  const clock={day:1,timeMs:1000};r.connectedSupply(id,site,source,{x:20,y:40,z:20},clock,1,1);
- assert.ok(source.connected);assert.ok(Math.abs(r.total()-20)<1e-8);assert.ok(Math.abs(r.balanceError())<1e-8);
+ assert.ok(source.connected);assert.ok(Math.abs(r.total()-20-r.ledger.deepGenerated)<1e-8);assert.ok(Math.abs(r.balanceError())<1e-8);
  const initial=r.ledger.initial;r.connectedSupply(id,site,source,{x:20,y:40,z:20},clock,1,1);
  assert.equal(r.ledger.initial,initial);assert.ok(Math.abs(r.balanceError())<1e-8);
 });
