@@ -37,7 +37,18 @@ jobs:
           npm ci
           npm test
           npm run build
-          cp -a dist/. ../
+
+
+      - name: Prepare verified static site
+        run: |
+          site="$RUNNER_TEMP/pages-site"
+          mkdir -p "$site"
+          git archive HEAD | tar -xf - -C "$site"
+          cp -a minecraft/source/dist/. "$site/minecraft/"
+          version=$(node -p "require('./minecraft/source/package.json').version.replace('-patch.', '.')")
+          grep -F "v$version" "$site/minecraft/index.html"
+          cmp minecraft/source/dist/index.html "$site/minecraft/index.html"
+          echo "Publishing Minecraft.js v$version"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -45,8 +56,11 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "."
+          path: ${{ runner.temp }}/pages-site
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
