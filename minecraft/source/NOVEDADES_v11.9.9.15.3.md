@@ -1,0 +1,3 @@
+# 11.9.9.15.3 — Geología y minerales
+
+Siete perfiles de geología, capas onduladas, granito, caliza, arenisca, arcilla, grava, basalto, roca volcánica fría, obsidiana y vetas naturales de cobre. Se conserva la distribución anterior de hierro, carbón, oro, esmeraldas y diamantes. No se modifica la topografía, el aire de las cuevas ni los lechos y bancos fluviales. La permeabilidad de las nuevas rocas puede afectar a las filtraciones en territorio nuevo. Sin nuevos IDs, mallas ni simulación por fotograma. Mundos regionales anteriores: activación explícita con copia completa y área protegida; nuevos mundos/ampliaciones: geología activa. Guardado v22, lectura v1–21. Sin modificación retroactiva del subsuelo explorado, lava activa ni nueva geometría de cuevas.

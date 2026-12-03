@@ -19,7 +19,14 @@ export function validateRegionProfile(raw,invalid=bad){
   if(raw.reliefVersion!==1||!Array.isArray(b)||b.length!==4||!b.every(v=>Number.isSafeInteger(v)&&Math.abs(v)<=1000200)||b[0]>b[2]||b[1]>b[3])return invalid();
   reliefProtectedBounds=[...b];
  }
- return {version:1,mode:raw.mode,regions,protectedBounds,...(raw.reliefVersion===1?{reliefVersion:1,reliefProtectedBounds}:{})};
+ if(raw.geologyVersion!==undefined&&raw.geologyVersion!==1)return invalid();
+ let geologyProtectedBounds=null;
+ if(raw.geologyProtectedBounds!=null){
+  const b=raw.geologyProtectedBounds;
+  if(raw.geologyVersion!==1||!Array.isArray(b)||b.length!==4||!b.every(v=>Number.isSafeInteger(v)&&Math.abs(v)<=1000200)||b[0]>b[2]||b[1]>b[3])return invalid();
+  geologyProtectedBounds=[...b];
+ }
+ return {version:1,mode:raw.mode,regions,protectedBounds,...(raw.reliefVersion===1?{reliefVersion:1,reliefProtectedBounds}:{}),...(raw.geologyVersion===1?{geologyVersion:1,geologyProtectedBounds}:{})};
 }
 export function makeRegionProfile(mode,seed,selected=SAMULAND_REGIONS){
  let regions;
@@ -30,7 +37,7 @@ export function makeRegionProfile(mode,seed,selected=SAMULAND_REGIONS){
   const picks=[...REGION_PRESETS].sort((a,b)=>hash(seed,REGION_PRESETS.indexOf(a),11)-hash(seed,REGION_PRESETS.indexOf(b),11)).slice(0,count);
   let remaining=100;regions=picks.map((r,i)=>{const left=count-i-1,weight=left?Math.max(1,Math.min(remaining-left,Math.floor(remaining/(left+1)*(.6+hash(seed,i,31)*.8)))):remaining;remaining-=weight;return {id:r.id,weight};});
  }else return bad();
- return validateRegionProfile({version:1,mode,regions,protectedBounds:null,reliefVersion:1});
+ return validateRegionProfile({version:1,mode,regions,protectedBounds:null,reliefVersion:1,geologyVersion:1});
 }
 // Bounding rectangle intentionally protects even unexplored holes, plus a
 // four-chunk margin. Edits use block-origin coordinates, exploration uses

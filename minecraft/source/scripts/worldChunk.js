@@ -11,6 +11,7 @@ import {setInstanceTint,copyInstanceTint,growInstanceTint} from './soilInstanceT
 import { makeFadeMaterial, disposeFadeMaterial, clampFade } from './chunkFade.js';
 import { biomeForType, terrainHeight } from './worldTypes.js';
 import {regionAt} from './worldRegions.js';
+import {regionalGeologyColumn,regionalUndergroundBlock} from './regionalGeology.js';
 import { advancedSurfaceHeight, isCave, geologyColumn, advancedUndergroundBlock, TERRAIN_V10, LEGACY_HEIGHT } from './terrainV10.js';
 import { TERRAIN_HYBRID, hybridSurfaceHeight, transitionWeight } from './hybridTerrain.js';
 import { landmarkForChunk, paintLandmark } from './landmarks.js';
@@ -286,6 +287,7 @@ export class WorldChunk extends THREE.Group {
       const region=this.regions?regionAt(this.regions,this.params.seed,wx,wz):null;
       const biome=region?.biome??this.getBiome(simplex,x,z);
       const profile=geologyColumn(simplex,wx,wz);
+      const regionalRock=this.regions?.geologyVersion===1?regionalGeologyColumn(simplex,this.params,wx,wz,this.regions,{water:!!water,bank:!!hydro?.bank,mix,type:this.type}):null;
       for(let y=0;y<=height;y++){
         // Cavities are suppressed near original territory: no sudden vertical
         // cave mouths or tunnels reaching into already preserved foundations.
@@ -308,6 +310,7 @@ export class WorldChunk extends THREE.Group {
             if(hash>=geologyMix){this.generateResourceIfNeeded(simplex,x,y,z);continue;}
           }
           id=advancedUndergroundBlock(simplex,oreTypes,this.type,wx,y,wz,height,profile);
+          if(regionalRock)id=regionalUndergroundBlock(simplex,wx,y,wz,height,id,regionalRock);
         }
         this.setBlockId(x,y,z,id);
       }
