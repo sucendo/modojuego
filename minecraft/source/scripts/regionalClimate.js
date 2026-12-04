@@ -2,7 +2,8 @@ import {DAY_MS} from './dayNight.js';
 import {sampleWeather} from './weather.js';
 import {surfaceTemperature} from './snowEvolution.js';
 import {regionalClimateWeights} from './worldRegions.js';
-import {volcanicWeather} from './regionalVolcanism.js';
+import {volcanicPlumeStrength} from './lavaVisuals.js';
+import {volcanicWeather,regionalVolcanoAt} from './regionalVolcanism.js';
 // Temperatures are game-scale Celsius at reference height 12 before
 // diurnal and altitude adjustment. Humidity is a normalized relative index.
 export const REGIONAL_CLIMATES=Object.freeze({
@@ -63,7 +64,12 @@ export function createClimateSampler(world,clock){
   // Repartition only the regional contribution, preserving the original
   // forecast continuously at the edge of a protected legacy area.
   const volcano=strongest?.id==='volcanic'?volcanicWeather(profile,seed,x,z,height,instant):null;
-  if(volcano){out.temperature+=volcano.heat;out.volcanicHeat=volcano.heat;out.volcanoState=volcano.state;if(enabled)out.ash=Math.max(out.ash,volcano.ash);}
+  if(volcano){
+   let heat=volcano.heat,ash=volcano.ash;
+   const site=regionalVolcanoAt(profile,seed,x,z),runtime=world.hydrology?.regionalLava,id=site?Math.round(site.x)+','+Math.round(site.z):null,cycle=id?runtime?.cycles?.get(id):null,source=id?runtime?.sources?.get(id):null;
+   if(site&&cycle){const weight=1-smooth(site.distance/site.radius),emission=source?.blocked?0:volcanicPlumeStrength(cycle,source?.outflow??0);ash=weight*emission;heat+=weight*cycle.gas*7;out.volcanoStage=cycle.stage;}
+   out.temperature+=heat;out.volcanicHeat=heat;out.volcanoState=volcano.state;if(enabled)out.ash=Math.max(out.ash,ash);
+  }
   const precipitation=localRain+localSnow,snowShare=1-smooth((out.temperature+1)/2);
   out.snow=out.snow-localSnow+precipitation*snowShare;
   out.rain=out.rain-localRain+precipitation*(1-snowShare);

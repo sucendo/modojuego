@@ -203,7 +203,7 @@ function animate() {
   fogAtmosphere.update(weather,player.position,dt,false,atmosphere.precipitation.underRoof);
   updateWaterAnimation(currentTime,performancePanel.quality,document.hidden);
   updateLavaAnimation(currentTime,performancePanel.quality);
-  lavaLighting.update(player.position,currentTime,performancePanel.quality);
+  lavaLighting.update(player.position,currentTime,performancePanel.quality,weather);
   diagnostics.end('lightingAndFog',phase);phase=diagnostics.begin();
   distantTerrain.update(player.position,dt,weather);diagnostics.end('distantTerrain',phase);phase=diagnostics.begin();
   torchLighting.update(player.position,currentTime);diagnostics.end('torches',phase);phase=diagnostics.begin();

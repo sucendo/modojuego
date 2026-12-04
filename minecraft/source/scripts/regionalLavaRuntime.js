@@ -46,7 +46,7 @@ export class RegionalLavaRuntime{
  enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
  snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool,...(Number.isFinite(c.temperature)?[Math.max(c.bottom,c.fallTop??c.bottom),c.temperature]:Number.isFinite(c.fallTop)?[c.fallTop]:[])]);}
  restore(rows){for(const [x,z,bottom,volume,cool,fallTop,temperature] of rows??[]){this.cells.set(key(x,z)+','+bottom,{x,z,bottom,volume,cool,...(Number.isFinite(temperature)?{temperature}:{}),...(Number.isFinite(fallTop)&&fallTop>bottom?{fallTop,fallUntil:1.5}:{})});this.ledger.initial+=volume;this.mark(x,z);}}
- mark(x,z){this.dirty.add(key(Math.floor(x/32),Math.floor(z/32)));}
+ mark(x,z){const cx=Math.floor(x/32),cz=Math.floor(z/32);this.dirty.add(key(cx,cz));const dx=x-cx*32,dz=z-cz*32;for(const ox of dx===0?[-1,0]:dx===31?[0,1]:[0])for(const oz of dz===0?[-1,0]:dz===31?[0,1]:[0])if((ox||oz)&&this.world.getChunk?.(cx+ox,cz+oz)?.loaded)this.dirty.add(key(cx+ox,cz+oz));}
  isSolidifyingAt(x,y,z){return this.convertingBlock===x+','+y+','+z;}
  rockTemperatureAt(x,y,z){return this.rockHeat.get(x+','+y+','+z)?.temperature??0;}
  rockHeatSnapshot(){return [...this.rockHeat.values()].map(s=>[s.x,s.y,s.z,s.temperature,s.formed?1:0]);}

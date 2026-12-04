@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lavaVisualBand,lavaLookSettings,applyRegionalLavaLook,updateLavaAnimation,lavaSparkOffset} from '../scripts/lavaVisuals.js';
+import {lavaVisualBand,lavaLookSettings,applyRegionalLavaLook,updateLavaAnimation,lavaSparkOffset,volcanicPlumeOffset,volcanicPlumeStrength} from '../scripts/lavaVisuals.js';
 import {applyWaterMotion} from '../scripts/waterVisuals.js';
 import {regionalLavaGeometry} from '../scripts/regionalVolcanism.js';
 const fake=()=>({uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <color_fragment>\n#include <emissivemap_fragment>\n}'});
@@ -31,3 +31,14 @@ test('dense lava curtain clips solid obstructions and leaves the pool surface',(
 test('visual impact sparks stay in a bounded arc above their source',()=>{for(let i=0;i<48;i++)for(let t=0;t<3;t+=.1){const [x,y,z]=lavaSparkOffset(i,t);assert.ok(Math.hypot(x,z)<1);assert.ok(y>=0&&y<.53);}});
 
 test('world-space pixel art and irregular molten veins preserve the stationary cold skin',()=>{const shader=fake();applyRegionalLavaLook({},-1).onBeforeCompile(shader);assert.match(shader.fragmentShader,/floor\(q\*32\.0\)/);assert.match(shader.fragmentShader,/\(1\.0-crust\)/);assert.match(shader.fragmentShader,/crack\*underHeat/);assert.equal(shader.uniforms.lavaUnderHeat.value,0);assert.equal(shader.uniforms.lavaCrust.value,1);});
+
+test('adjacent chunk molten surfaces share their seam without duplicated inner wall',()=>{
+ const a={bottom:4.5,top:5.1,kind:'lava'},b={bottom:4.5,top:5.3,kind:'lava'};
+ const left=regionalLavaGeometry(new Map([[0,a]]),1,()=>0,()=>null,new Map([[0,a]]),(x,z)=>x===1&&z===0?b:null);
+ const right=regionalLavaGeometry(new Map([[0,b]]),1,()=>0,()=>null,new Map([[0,b]]),(x,z)=>x===-1&&z===0?a:null);
+ for(const [g,x] of [[left,.5],[right,-.5]]){const heights=[];for(let i=0;i<g.length;i+=3)if(g[i]===x&&g[i+1]>5)heights.push(g[i+1]);assert.ok(heights.length);assert.ok(heights.every(h=>Math.abs(h-5.2)<1e-8));}
+});
+test('plumes are bounded and tied to physical volcanic activity',()=>{
+ assert.equal(volcanicPlumeStrength({stage:'repose',gas:1},0),0);assert.ok(volcanicPlumeStrength({stage:'eruption',gas:.9},.2)>.5);
+ for(let i=0;i<96;i++){const [x,y,z]=volcanicPlumeOffset(i,100,1,1,-1);assert.ok([x,y,z].every(Number.isFinite));assert.ok(y>=0&&y<10);assert.ok(Math.hypot(x,z)<8);}
+});

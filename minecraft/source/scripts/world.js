@@ -309,6 +309,13 @@ export class World extends THREE.Group {
       return {y:r.y,tint:(model.snow.get(k)?.depth||0)>.004?1:moistureTint(id,r.moisture)*(ash?.y===r.y?1-.45*Math.min(1,ash.depth/.08):1)};
     };
     chunk.liquidBlockLookup=(wx,y,wz)=>this.getBlockId(wx,y,wz);
+    chunk.regionalLavaLookup=(wx,wz,reference)=>{
+      const other=this.getChunk(Math.floor(wx/32),Math.floor(wz/32));if(!other?.loaded)return null;
+      const i=(wz-other.position.z)*32+wx-other.position.x;
+      const candidates=[...(other.dynamicRegionalLavaLayers??[other.dynamicRegionalLavaColumns]).map(m=>m?.get(i)),other.regionalLavaRuntimeOwned?null:other.regionalLavaColumns?.get(i)].filter(Boolean);
+      return candidates.sort((a,b)=>Math.abs(a.bottom-reference.bottom)-Math.abs(b.bottom-reference.bottom)||Math.abs(a.top-reference.top)-Math.abs(b.top-reference.top))[0]??null;
+    };
+    chunk.regionalWaterLookup=(wx,wz)=>{const other=this.getChunk(Math.floor(wx/32),Math.floor(wz/32));return other?.loaded?other.waterColumns?.[(wz-other.position.z)*32+wx-other.position.x]:null;};
     chunk.cavityLiquidLookup=(wx,wz)=>{
       const model=this.hydrology?.environment;
       return (model?.columns.get(`${wx},${wz}`)?.cavities??[]).map(c=>({

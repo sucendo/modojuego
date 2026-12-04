@@ -39,5 +39,5 @@ jobs:
           MINECRAFT_PREVIOUS_DIST="$RUNNER_TEMP/minecraft-v12/minecraft" node benchmarks/browserStartup.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: minecraft-15.6.16-preview
+          name: minecraft-15.6.17-preview
           path: minecraft/source/dist/
