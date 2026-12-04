@@ -1,4 +1,5 @@
-import {advanceMagmaTransit,admitMagmaTransit,transitVolume} from '../scripts/magmaTransit.js';
+import {volcanicStress,relieveVolcanicStress,validateVolcanicCycles} from '../scripts/volcanicCycle.js';
+import {advanceMagmaTransit,admitMagmaTransit,exchangeMagmaHeat,transitVolume} from '../scripts/magmaTransit.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {magmaPressure,magmaRecharge,magmaDischarge,chamberState} from '../scripts/magmaPressure.js';
@@ -147,4 +148,29 @@ test('verified route delivers finite magma into the crater even when the chunk i
  for(let i=0;i<route.segments.length+20&&transitVolume(route)>0;i++)r.advanceTransit('10,10',route,1,100);
  assert.ok(transitVolume(route)<1e-8);const outlet=r.cells.get('11,10,30.5');assert.ok(outlet);assert.ok(Math.abs(outlet.volume-initial)<1e-8);
  assert.ok(Math.abs(r.total()-total)<1e-8);assert.ok(Math.abs(r.balanceError())<1e-8);
+});
+
+test('blocked hot chamber builds persistent gas pressure, actual discharge relieves it',()=>{
+ const args={state:'active',phase:{stage:'pressure',pressure:.9},fill:1,molten:5,temperature:1200,elapsed:900,blocked:true};
+ const s=volcanicStress(null,args);assert.ok(s.gas>=.88);assert.equal(s.stage,'blocked');assert.equal(s.eruptions,1);
+ const drained=relieveVolcanicStress(s,4,5);assert.ok(drained.gas<s.gas);
+ assert.equal(volcanicStress(s,{...args,state:'extinct'}).gas,0);
+ const cold=volcanicStress(null,{...args,molten:0,temperature:600});assert.equal(cold.gas,0);assert.equal(cold.stage,'cooling');
+ const {r}=fixture();r.cycles.set('10,10',s);const rows=r.cycleSnapshot();const copy=fixture().r;copy.restoreCycles(validateLavaMemory({regionalVolcanicCycles:rows}).regionalVolcanicCycles);assert.deepEqual(copy.cycleSnapshot(),rows);
+ assert.deepEqual(validateVolcanicCycles([[10,10,2,'blocked',1,0,0]]),[]);
+});
+test('natural fracture opens only verified intrusion and never a player edit or unknown chunk',()=>{
+ const {r,world,site,blocks,chunk}=fixture(),port=r.chamberPort(site);const stress={gas:1,pressure:1,cooldown:0};
+ // The wall between the shaft and an already open lateral gallery.
+ blocks.set('12,12,10',0);world.dataStore.get=(cx,cz,x,y,z)=>x===11&&y===12&&z===10?19:undefined;
+ assert.equal(r.fractureNaturalRoute(site,port,null,{x:20,y:40,z:20},stress),false);assert.equal(world.getBlockId(11,12,10),19);
+ world.dataStore.get=()=>undefined;
+ assert.equal(r.fractureNaturalRoute(site,port,null,{x:20,y:40,z:20},stress),true);assert.equal(world.getBlockId(11,12,10),0);
+ chunk.loaded=false;assert.equal(r.fractureNaturalRoute(site,port,null,{x:20,y:40,z:20},stress),false);
+});
+
+test('hot magma transfers heat to a frozen plug without increasing total energy or mass',()=>{
+ const hot={volume:1,temperature:1200},plug={volume:.5,temperature:680};const energy=hot.volume*hot.temperature+plug.volume*plug.temperature;
+ for(let i=0;i<10;i++)exchangeMagmaHeat(hot,plug,1);
+ assert.ok(plug.temperature>700);assert.ok(hot.temperature<1200);assert.ok(Math.abs(hot.volume*hot.temperature+plug.volume*plug.temperature-energy)<1e-8);assert.equal(hot.volume+plug.volume,1.5);
 });

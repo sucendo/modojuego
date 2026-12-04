@@ -877,7 +877,7 @@ export class HydrologyEngine {
     if(this.world?.type==='lava')return {version:HYDROLOGY_SCHEMA,cells:[],environment,basins:this.basins.snapshot()};
     const lavaState={
         ...(this.regionalLava.cells.size?{regionalLava:this.regionalLava.snapshot()}:{}),
-        ...(this.regionalLava.transit.size?{regionalMagmaTransit:this.regionalLava.transitSnapshot()}:{}),regionalMagmaPorts:[...this.regionalLava.sources].filter(([,s])=>Number.isFinite(s.portBottom)).map(([k,s])=>[...k.split(',').map(Number),s.portBottom]),regionalLavaActivation:[...this.regionalLava.activation],regionalLavaTerrain:this.regionalLava.terrain.snapshot(),regionalLavaSeeds:[...this.regionalLava.seededChunks],regionalLavaSources:[...this.regionalLava.sources].map(([k,v])=>[...k.split(',').map(Number),v.remaining,v.pending||0,v.lastTime??null,...(v.connected?[1]:[])]),
+        ...(this.regionalLava.transit.size?{regionalMagmaTransit:this.regionalLava.transitSnapshot()}:{}),...(this.regionalLava.cycles.size?{regionalVolcanicCycles:this.regionalLava.cycleSnapshot()}:{}),regionalMagmaPorts:[...this.regionalLava.sources].filter(([,s])=>Number.isFinite(s.portBottom)).map(([k,s])=>[...k.split(',').map(Number),s.portBottom]),regionalLavaActivation:[...this.regionalLava.activation],regionalLavaTerrain:this.regionalLava.terrain.snapshot(),regionalLavaSeeds:[...this.regionalLava.seededChunks],regionalLavaSources:[...this.regionalLava.sources].map(([k,v])=>[...k.split(',').map(Number),v.remaining,v.pending||0,v.lastTime??null,...(v.connected?[1]:[])]),
         ...(this.regionalLava.rockHeat.size?{regionalLavaRockHeat:this.regionalLava.rockHeatSnapshot()}:{}),...(this.regionalLava.cells.size?{regionalLavaBasalHeat:this.regionalLava.basalSnapshot()}:{}),
         ...(this.regionalLava.skins.size?{regionalLavaSkins:this.regionalLava.skinSnapshot(),regionalLavaSkinTemperatures:this.regionalLava.skinTemperatureSnapshot()}:{}),
     };
@@ -912,6 +912,7 @@ export class HydrologyEngine {
       this.regionalLava.restoreSkins(snapshot.regionalLavaSkins,snapshot.regionalLavaSkinTemperatures);
       this.regionalLava.restoreThermal(snapshot.regionalLavaRockHeat,snapshot.regionalLavaBasalHeat);
       this.regionalLava.restoreTransit(snapshot.regionalMagmaTransit);
+      this.regionalLava.restoreCycles(snapshot.regionalVolcanicCycles);
       this.regionalLava.seededChunks=new Set(snapshot.regionalLavaSeeds||[]);
       this.regionalLava.activation=new Set(snapshot.regionalLavaActivation||[]);
       this.regionalLava.terrain.restore(snapshot.regionalLavaTerrain);

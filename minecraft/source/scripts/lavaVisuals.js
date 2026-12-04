@@ -33,9 +33,10 @@
   float rockTone=clamp(plate*.68+grain*.32,0.,1.);
   vec3 darkRock=mix(vec3(.012,.012,.016),vec3(.09,.077,.081),rockTone);
   vec3 hot=mix(vec3(.21,.006,.001),vec3(1.,.23,.008),heat);
-  vec3 bright=mix(vec3(.70,.035,.001),vec3(1.,.92,.49),heat);
-  float molten=mix(wide,.32+.68*ripple,heat*heat);
+  vec3 bright=mix(vec3(.70,.035,.001),vec3(1.,.62,.13),heat);
+  float molten=mix(wide,.28+.72*ripple,heat*heat);
   vec3 liquid=mix(hot*.74,bright,molten);
+  liquid=mix(liquid,hot*.50,(1.0-up)*.15*(1.0-ripple));
   float stone=clamp((1.0-heat)*1.25*(1.0-wide),0.,1.);
   liquid=mix(liquid,darkRock,stone);
   float flicker=1.0; if(lavaQuality>0.0)flicker=.92+.08*sin(lavaTime*.85+q.x*.47+q.y*.63)*lavaQuality;
@@ -65,7 +66,7 @@
    shader.uniforms.lavaHeat={value:settings.heat};shader.uniforms.lavaCrust={value:settings.crust};shader.uniforms.lavaUnderHeat={value:settings.underHeat};
    insertPattern(shader,'lavaWorldPosition','lavaPattern(lavaWorldPosition,lavaSurfaceUp,lavaHeat,lavaCrust,lavaUnderHeat)');
   };
-  material.customProgramCacheKey=()=> 'minecraft-regional-lava-v15612';
+  material.customProgramCacheKey=()=> 'minecraft-regional-lava-v15617';
   return material;
  }
  // Legacy all-lava world keeps its own cooling solver and depth tint. Use
@@ -80,3 +81,11 @@
   const radius=.12+phase*.85;
   return [Math.cos(angle)*radius,Math.max(0,phase*(1-phase)*2.1),Math.sin(angle)*radius];
  }
+
+// Pure bounded visual emitters. No additional physical magma.
+export function volcanicPlumeOffset(index,time,strength=1,windX=0,windZ=0){
+ const age=((time*.22+index*.61803398875)%1+1)%1,angle=index*2.399963+age*2;
+ const radius=.12+age*(.8+2*strength);
+ return [Math.cos(angle)*radius+windX*age*3,age*(2+8*strength),Math.sin(angle)*radius+windZ*age*3];
+}
+export function volcanicPlumeStrength(cycle,outflow=0){return cycle?.stage==='eruption'?Math.min(1,.35+cycle.gas*.4+outflow*3):cycle?.stage==='blocked'?.25*cycle.gas:cycle?.stage==='pressure'?.12*cycle.gas:0;}

@@ -507,7 +507,7 @@ export class WorldChunk extends THREE.Group {
     for(const band of [-2,-1,0,1,2,3]){
     const crust=band<0;
     const selected=new Map([...cells].filter(([,c])=>lavaVisualBand(c)===band));if(!selected.size)continue;
-    const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:null,cells);
+    const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:this.regionalWaterLookup?.(this.position.x+x,this.position.z+z),cells,(x,z)=>{const rx=Math.max(0,Math.min(size-1,x)),rz=Math.max(0,Math.min(size-1,z)),reference=cells.get(rz*size+rx);return reference?this.regionalLavaLookup?.(this.position.x+x,this.position.z+z,reference):null;});
     if(!positions.length)continue;
     const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
     const material=applyRegionalLavaLook(new THREE.MeshLambertMaterial({color:crust?0x494447:[0x683729,0xa13d17,0xe95112,0xff8a21][band],emissive:crust?0x000000:0xc43500,emissiveIntensity:crust?0:[.08,.23,.5,.85][band],transparent:true,opacity:this.fade,side:THREE.DoubleSide,depthWrite:true}),band);material.forceSinglePass=true;
