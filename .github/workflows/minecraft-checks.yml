@@ -24,7 +24,19 @@ jobs:
         run: node --test tests/waterEnvironmentV1150.test.mjs
       - run: npm test
       - run: npm run build
+      - name: Verify published version
+        run: |
+          version=$(node -p "require('./package.json').version.replace('-patch.', '.')")
+          grep -F "v$version" dist/index.html
+          if grep -F '__GAME_VERSION__' dist/index.html; then exit 1; fi
+      - name: Smoke test in Chromium
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          git fetch --depth=1 origin 28e2c2338d8cf174b08377ed0909b54100483b3a
+          mkdir -p "$RUNNER_TEMP/minecraft-v12"
+          git archive 28e2c2338d8cf174b08377ed0909b54100483b3a minecraft | tar -xf - -C "$RUNNER_TEMP/minecraft-v12"
+          MINECRAFT_PREVIOUS_DIST="$RUNNER_TEMP/minecraft-v12/minecraft" node benchmarks/browserStartup.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: minecraft-11.8.2-preview
+          name: minecraft-15.6.13.1-preview
           path: minecraft/source/dist/
