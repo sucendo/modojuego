@@ -50,6 +50,9 @@ export class Player {
   progress = null;
   animals = null;
   respawnPoint = [32,32,32];
+  lastSafePosition = null;
+  recentSafePositions = [];
+  safePositionElapsed = 0;
 
   tool = {
     // Group that will contain the tool mesh
@@ -422,8 +425,10 @@ export class Player {
    * Event handler for 'mousedown'' event
    * @param {MouseEvent} event 
    */
-  respawn() {
-    this.position.fromArray(this.respawnPoint);
+  respawn(point=this.respawnPoint) {
+    this.position.fromArray(point);
+    this.onGround=false;
+    this.sprinting=false;
     this.velocity.set(0,0,0);
     this.input.set(0,0,0);
   }

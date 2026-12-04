@@ -256,9 +256,7 @@ export class RegionalLavaRuntime{
     const outlet=this.shaftOutlet(port,x,z,from,position,mayOpen,maxLift);
     if(outlet)return outlet;
    }
-   // Excavated passages are not limited to the procedural crater or its
-   // prescribed fissure angle. Look for an actual connected higher pocket.
-   return this.pressureGalleryOutlet(port,maxLift);
+   return null;
   }
   pressureGalleryOutlet(port,maxLift){
    // Bounded aggregate conduit lookup, not a voxel-by-voxel momentum solver.
@@ -378,7 +376,10 @@ export class RegionalLavaRuntime{
    const integral=eruptionOutputBetween(site,from,now);
    source.blocked=true;source.outflow=0;
    if(cell&&volume>.001&&source.pressure>.2&&integral>0){
-    const outlet=this.pressureOutlet(site,port,position,true,source.pressure*96);
+    // A crater outlet and an underground pocket are different hydraulic
+    // endpoints. Keep the crater connectivity contract intact.
+    const outlet=this.pressureOutlet(site,port,position,true,source.pressure*96)
+      ??this.pressureGalleryOutlet(port,source.pressure*96);
     if(outlet){
      const existing=this.cells.get(key(outlet.x,outlet.z)+','+outlet.bottom);
      const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free:Math.max(0,outlet.cap-(existing?.volume??0)),elapsed,eruptionIntegral:integral});
