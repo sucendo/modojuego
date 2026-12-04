@@ -1263,3 +1263,9 @@ test('format 30 reads format 28 and persists connected magma source marker',asyn
  const json=JSON.stringify(raw);await store.setItem(x.saves.slotKey(id),json);
  const reopened=asyncFixture(store);assert.ok(await reopened.saves.run('initialize'));assert.equal(await store.getItem(x.saves.slotKey(id)),json);
  });
+
+ test('optional safe respawn hint cannot invalidate a saved world',()=>{
+ const {saves}=fixture();const raw=saves.createSnapshot();
+ for(const hint of [undefined,null,[],[1,2],['1',2,3],[1,2,1000001],{}]){raw.player.lastSafePosition=hint;assert.equal(saves.decode(raw).player.lastSafePosition,undefined);}
+ raw.player.lastSafePosition=[10,20,30];assert.deepEqual(saves.decode(raw).player.lastSafePosition,[10,20,30]);
+ });
