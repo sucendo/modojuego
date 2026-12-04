@@ -736,9 +736,13 @@ function apexSvgLandmarkExact(el,index,ctx){
    else if(type==='road')node.roadStyle=node.apexStyle||'road_standard';else if(type==='bridge')node.bridgeStyle=node.apexStyle||'bridge_concrete';
    node.color=node.color||(type==='road'?'#747c83':(type==='bridge'?'#98a1a8':'#7f878f'));
  }else if(type==='barrier'){
-   const kindMap={'barrier-tecpro':'TECPRO','barrier-safer':'SAFER','barrier-tirewall':'TYRE','barrier-concrete':'CONCRETE','barrier-guardrail':'GUARDRAIL'};
-   {const styleKind=String(node.apexStyle||'').replace(/^barrier_/,'').toUpperCase();node.barrierKind=kindMap[sourceRole]||String(el.getAttribute('data-apex-barrier')||styleKind||'CONCRETE').toUpperCase();}node.width=Math.max(.3,wAttr||.8);node.height=node.height||1.05;node.worldPath=pts;node.worldPathY=pts.map(p=>apexWorldGroundY(p[0],p[1]));node.collision=String(el.getAttribute('data-apex-collision')||'true').toLowerCase()!=='false';node.grounded=true;
-   const wcfg=(readStoredCircuitJson(ctx.spec&&ctx.spec.dir)||{}).walls||{};node.fence=el.hasAttribute('data-apex-fence')?String(el.getAttribute('data-apex-fence')).toLowerCase()!=='false':(wcfg.catchFence!==false&&['CONCRETE','CONCRETE_FENCE','GUARDRAIL','SAFER','SAFER_FENCE'].includes(node.barrierKind));node.fenceH=parseFloat(el.getAttribute('data-apex-fence-height'))||(+wcfg.fenceHeightM||1.3);
+   const kindMap={'barrier-tecpro':'TECPRO','barrier-safer':'SAFER','barrier-tirewall':'TYRE','barrier-concrete':'CONCRETE','barrier-guardrail':'GUARDRAIL','pit-wall':'PIT_WALL','pit-wall-stand':'PIT_WALL_STAND','impact-attenuator':'IMPACT_ATTENUATOR'};
+   {const styleKind=String(node.apexStyle||'').replace(/^barrier_/,'').toUpperCase();node.barrierKind=kindMap[sourceRole]||String(el.getAttribute('data-apex-barrier')||styleKind||'CONCRETE').toUpperCase();}node.barrierKind=({'ARMCO':'GUARDRAIL','TIREWALL':'TYRE','TYREWALL':'TYRE','CONCRETE_FENCE':'CONCRETE','SAFER_FENCE':'SAFER','PITWALL':'PIT_WALL'})[node.barrierKind]||node.barrierKind;node.width=Math.max(.3,wAttr||.8);node.height=node.height||(node.barrierKind==='PIT_WALL_STAND'?2.35:1.05);
+   const furniture=node.barrierKind==='PIT_WALL_STAND',cushion=node.barrierKind==='IMPACT_ATTENUATOR';
+   if((furniture||cushion)&&pts.length>=2)pts=[pts[0],pts[pts.length-1]];
+   node.worldPath=pts;node.worldPathY=pts.map(p=>apexWorldGroundY(p[0],p[1]));
+   node.collision=!furniture&&String(el.getAttribute('data-apex-collision')||(cushion?'false':'true')).toLowerCase()!=='false';node.grounded=true;
+   const wcfg=(readStoredCircuitJson(ctx.spec&&ctx.spec.dir)||{}).walls||{};node.fence=el.hasAttribute('data-apex-fence')?String(el.getAttribute('data-apex-fence')).toLowerCase()!=='false':(wcfg.catchFence!==false&&['CONCRETE','CONCRETE_FENCE','GUARDRAIL','SAFER','SAFER_FENCE'].includes(node.barrierKind));node.fenceH=parseFloat(el.getAttribute('data-apex-fence-height'))||(+wcfg.fenceHeightM||1.3);if(furniture||cushion)node.fence=false;
  }else if(type==='grandstand'||type==='pit'){
    // v5.230.30 · La planta viene del dibujo SVG. length/depth se derivan sólo para LOD/culling.
    node.worldFootprint=pts;node.worldY=pts.map(p=>type==='pit'?apexAlignedCircuitSurfaceY(p[0],p[1]):apexWorldGroundY(p[0],p[1]));node.grounded=true;
@@ -2448,15 +2452,15 @@ function apexBuildLandmarkStaticBatch(it){
   if(b.viewBound)b.viewBound.r+=Math.max(20,Number(it.clearance)||0);
  }
  if(it.type==='barrier'&&Array.isArray(it.worldPath)&&it.worldPath.length>=2){
-   const h=Math.max(.55,it.height||1.05),Y=Array.isArray(it.worldPathY)?it.worldPathY:null;b.barrierSegments=[];
-   for(let j=0;j<it.worldPath.length-1;j++){const p0=it.worldPath[j],p1=it.worldPath[j+1],g0=Y&&Number.isFinite(Y[j])?Y[j]:apexWorldGroundY(p0[0],p0[1]),g1=Y&&Number.isFinite(Y[j+1])?Y[j+1]:apexWorldGroundY(p1[0],p1[1]),q=[[p0[0],g0,p0[1]],[p1[0],g1,p1[1]],[p1[0],g1+h,p1[1]],[p0[0],g0+h,p0[1]]];b.barrierSegments.push({q,bound:apexStaticWorldBound(q),fenceH:Number(it.fenceH)||1.3,fenceInward:it.barrierKind==='CONCRETE'?apexSvgConcreteFenceInward(q):null});}
+   const h=Math.max(.55,it.height||1.05),Y=Array.isArray(it.worldPathY)?it.worldPathY:null,normals=apexBarrierJointNormals(it.worldPath);let station=0;b.barrierSegments=[];
+   for(let j=0;j<it.worldPath.length-1;j++){const p0=it.worldPath[j],p1=it.worldPath[j+1],g0=Y&&Number.isFinite(Y[j])?Y[j]:apexWorldGroundY(p0[0],p0[1]),g1=Y&&Number.isFinite(Y[j+1])?Y[j+1]:apexWorldGroundY(p1[0],p1[1]),q=[[p0[0],g0,p0[1]],[p1[0],g1,p1[1]],[p1[0],g1+h,p1[1]],[p0[0],g0+h,p0[1]]];const bound=apexStaticWorldBound(q);if(bound)bound.r+=Math.min(3,Number(it.width)||.8)+Math.max(0,Number(it.fenceH)||0)+.7;b.barrierSegments.push({q,bound,fenceH:Number(it.fenceH)||1.3,fenceInward:it.barrierKind==='CONCRETE'?apexSvgConcreteFenceInward(q):null,n0:normals[j],n1:normals[j+1],station,first:j===0,last:j===it.worldPath.length-2});station+=Math.hypot(p1[0]-p0[0],p1[1]-p0[1]);}
    // Agrupar tramos por bloques espaciales para que la visibilidad no dependa
    // del centro/ancla de una barrera de cientos de metros.
    b.barrierChunks=[];
    for(let start=0;start<b.barrierSegments.length;start+=32){
      const end=Math.min(start+32,b.barrierSegments.length),pts=[];
      for(let i=start;i<end;i++)pts.push(...b.barrierSegments[i].q);
-     b.barrierChunks.push({start,end,bound:apexStaticWorldBound(pts)});
+     const bound=apexStaticWorldBound(pts);if(bound)bound.r+=Math.min(3,Number(it.width)||.8)+Math.max(0,Number(it.fenceH)||0)+.7;b.barrierChunks.push({start,end,bound});
    }
    b.primitiveCount+=b.barrierSegments.length;
  }
@@ -2475,6 +2479,98 @@ function apexBuildLandmarkStaticBatch(it){
  * Sólo representación: las huellas SVG, colisiones y tipos no se modifican. */
 /* Voladizo CONCRETE orientado al eje de pista, independientemente del orden SVG.
  * Calculado una sola vez al compilar cada segmento; sin coste extra por frame. */
+function apexBarrierJointNormals(path){
+ const dirs=path.slice(1).map((p,i)=>{const dx=p[0]-path[i][0],dz=p[1]-path[i][1],l=Math.hypot(dx,dz);return l>1e-6?[-dz/l,dx/l]:null});
+ return path.map((p,i)=>{
+  const a=dirs[i-1]||dirs[i]||[0,1],b=dirs[i]||a;
+  const x=a[0]+b[0],z=a[1]+b[1],l=Math.hypot(x,z);
+  if(l<.05)return b.slice();
+  const nx=x/l,nz=z/l,m=Math.min(2,1/Math.max(.5,nx*b[0]+nz*b[1]));
+  return [nx*m,nz*m];
+ });
+}
+function apexBarrierVisualFaces(sg,it,detail=true){
+ const q=sg.q,kind=it.barrierKind||'CONCRETE',len=Math.hypot(q[1][0]-q[0][0],q[1][2]-q[0][2]);
+ if(len<1e-6)return [];
+ const width=Math.max(.15,Math.min(3,Number(it.width)||.8)),half=width*.5, n0=sg.n0,n1=sg.n1;
+ if(!n0||!n1)return [];
+ const faces=[];
+ const point=(u,v,w)=>{const a=q[0],b=q[1],t=q[3],r=q[2],mix=(x,y)=>x+(y-x)*u;return [mix(a[0],b[0])+mix(n0[0],n1[0])*w,mix(a[1],b[1])+mix(t[1]-a[1],r[1]-b[1])*v,mix(a[2],b[2])+mix(n0[1],n1[1])*w]};
+ const box=(u0,u1,v0,v1,w0,w1,body,top,cap=true)=>{
+  if(u1-u0<1e-7)return;
+  const a=point(u0,v0,w0),b=point(u1,v0,w0),c=point(u1,v1,w0),d=point(u0,v1,w0),e=point(u0,v0,w1),f=point(u1,v0,w1),g=point(u1,v1,w1),h=point(u0,v1,w1);
+  faces.push({q:[a,b,c,d],color:body},{q:[f,e,h,g],color:body},{q:[d,c,g,h],color:top});
+  if(cap||sg.first)faces.push({q:[e,a,d,h],color:top});
+  if(cap||sg.last)faces.push({q:[b,f,g,c],color:top});
+ };
+ const band=(v0,v1,w,body,top)=>box(0,1,v0,v1,-w,w,body,top,false);
+ const fixtures=(spacing,span,fn)=>{
+  const start=Number(sg.station)||0,end=start+len;
+  for(let m=Math.floor(start/spacing)*spacing;m<end+span*.5;m+=spacing){
+   const u0=Math.max(0,(m-span*.5-start)/len),u1=Math.min(1,(m+span*.5-start)/len);
+   if(u1>u0)fn(u0,u1);
+  }
+ };
+ if(kind==='GUARDRAIL'){
+  const w=Math.min(half,.10);
+  for(const [a,b] of [[.23,.42],[.46,.65],[.69,.88]])band(a,b,w,'#929da5','#c6ced3');
+  fixtures(2,.13,(a,b)=>box(a,b,0,.98,-Math.min(half,.085),Math.min(half,.085),'#68747b','#a1aeb5'));
+ }else if(kind==='TYRE'){
+  if(!detail){
+   for(let i=0;i<4;i++)band(i/4,(i+1)/4-.025,half,'#24272a','#42474a');
+  }else{
+   // Horizontal annular tyres in stacks. Eight sides, hollow top, bounded per segment.
+   const stacks=Math.max(1,Math.min(14,Math.round(len/.76))),N=8;
+   for(let j=0;j<stacks;j++){
+    const u=(j+.5)/stacks,ru=Math.min(.48/stacks,half/len),rw=Math.min(half,ru*len);
+    for(let row=0;row<4;row++){
+     const v0=row/4+.012,v1=(row+1)/4-.012,ring=(k,v,r)=>point(u+Math.cos(k*Math.PI*2/N)*ru*r,v,Math.sin(k*Math.PI*2/N)*rw*r);
+     for(let k=0;k<N;k++){
+      const a=ring(k,v0,1),b=ring(k+1,v0,1),c=ring(k+1,v1,1),d=ring(k,v1,1),e=ring(k,v1,.49),f=ring(k+1,v1,.49);
+      faces.push({q:[a,b,c,d],color:k%2?'#25282a':'#303437'},{q:[d,c,f,e],color:'#414548'},{q:[e,f,ring(k+1,v0,.49),ring(k,v0,.49)],color:'#111315'});
+     }
+    }
+   }
+  }
+ }else if(kind==='PIT_WALL_STAND'){
+  // Open engineer stand: raised deck, slim posts, console and canopy; no collision.
+  band(.02,.11,half,'#555e65','#777f85');
+  box(.04,.96,.12,.43,-half,half,'#40484e','#78848b',true);
+  box(.08,.92,.44,.60,-half,-half*.48,'#252c32','#54636d',true);
+  const post=Math.min(.085,Math.max(.018,.09/len));
+  for(const u of [.035,.5,.965])for(const w of [-half*.9,half*.9])
+   box(Math.max(0,u-post),Math.min(1,u+post),.11,.94,w-.025,w+.025,'#707a81','#a7b0b7');
+  band(.94,1,half,'#48555e','#9ba5ae');
+  if(detail)for(let k=0;k<4;k++){
+   const a=.1+k*.21;
+   box(a,a+.12,.60,.69,-half*.91,-half*.49,'#19252c','#92b2c0');
+  }
+ }else if(kind==='IMPACT_ATTENUATOR'){
+  // Tapered module with contrasting end markings, authored on the existing wall nose.
+  for(let i=0;i<4;i++){
+   const w=half*(.42+.58*(i+1)/4);
+   box(i/4,(i+1)/4,.015,.96,-w,w,i%2?'#272d30':'#e6a52a',i%2?'#555c60':'#f3c45d');
+  }
+ }else if(kind==='TECPRO'){
+  band(0,1,half,'body','#e4e6e8');
+  band(.06,.13,half+.008,'#646b70','#7c848a');
+  fixtures(1.2,.045,(a,b)=>box(a,b,.12,.98,-half-.008,half+.008,'#555d63','#a1a9ae'));
+ }else if(kind==='SAFER'){
+  band(0,1,half,'#80878b','#b8bdc1');
+  for(let i=0;i<4;i++)band(.14+i*.2,.29+i*.2,half+.045,'#adb8bf','#d3d9dd');
+ }else{
+  band(0,1,half,'body','#b5bec4');
+  band(0,.09,half+.008,'#858d92','#a0a9af');
+  if(kind!=='PIT_WALL')fixtures(3,.022,(a,b)=>box(a,b,.09,.97,-half-.006,half+.006,'#8a949a','#a7b0b6'));
+ }
+ return faces;
+}
+function apexBarrierFacesForView(sg,it,depth,mobile){
+ const kind=it.barrierKind||'CONCRETE',special=kind==='PIT_WALL_STAND'||kind==='IMPACT_ATTENUATOR';
+ if(depth>(mobile?110:190))return [];
+ if(kind==='TYRE'&&depth>(mobile?24:42))return sg.visualFacesMid||(sg.visualFacesMid=apexBarrierVisualFaces(sg,it,false));
+ return sg.visualFaces||(sg.visualFaces=apexBarrierVisualFaces(sg,it,true));
+}
 function apexSvgConcreteFenceInward(q){
  if(!Array.isArray(q)||q.length!==4)return null;
  const mx=(q[0][0]+q[1][0])*.5,mz=(q[0][2]+q[1][2])*.5;
@@ -4454,16 +4550,23 @@ function drawWorldLandmarks(cam,pitch){
      // ancla del elemento no debe hacer desaparecer toda la barrera.
      const segments=entry.barrierSegments||[],kind=it.barrierKind||'CONCRETE',
       baseCol=apexBarrierColor(kind),ad=circuitAdvertisingStyle(a.s,{},it.side||1),
-      col=(ad&&kind!=='TYRE')?ad.bg:baseCol;
+      col=it.color||((ad&&['CONCRETE','PIT_WALL'].includes(kind))?ad.bg:baseCol);
      for(const sg of segments){
        const q=sg.q;
        if(!Array.isArray(q)||q.length!==4)continue;
-       polyCam(q.map(p=>worldToCamera(p[0],p[1],p[2],cam)),col);
+       const cq=q.map(p=>worldToCamera(p[0],p[1],p[2],cam)),near=Math.min(cq[0].z,cq[1].z)<(mobilePerformanceMode()?110:190);
+       const faces=apexBarrierFacesForView(sg,it,Math.max(.7,Math.min(cq[0].z,cq[1].z)),mobilePerformanceMode());
+       if(!faces.length&&['PIT_WALL_STAND','IMPACT_ATTENUATOR'].includes(kind))continue;
+       if(faces.length){
+         const projected=faces.map(f=>({q:f.q.map(p=>worldToCamera(p[0],p[1],p[2],cam)),color:f.color==='body'?col:f.color}));
+         projected.sort((a,b)=>b.q.reduce((s,p)=>s+p.z,0)-a.q.reduce((s,p)=>s+p.z,0));
+         for(const f of projected)polyCam(f.q,f.color);
+       }else polyCam(cq,col);
        if(kind==='CONCRETE'){
          const top0=worldToCamera(q[3][0],q[3][1],q[3][2],cam),top1=worldToCamera(q[2][0],q[2][1],q[2][2],cam);
          drawCamLine(top0,top1,pitch,'rgba(91,103,112,.96)',1.5);
          if(it.fence)apexSvgConcreteFenceCanvas(q,cam,pitch,it.fenceH||sg.fenceH||2.35,it.side||1,sg.fenceInward);
-       }
+       }else if(it.fence&&near)apexSvgConcreteFenceCanvas(q,cam,pitch,it.fenceH||sg.fenceH||2.35,it.side||1,sg.fenceInward);
      }
      continue;
    }else if(it.type==="tunnel"){
@@ -5813,6 +5916,14 @@ function buildWallRenderItem(seg,side,cam){
 }
 
 
+function apexExactWallVolume(sg,h,cam){
+ const dx=sg.x2-sg.x1,dz=sg.z2-sg.z1,l=Math.hypot(dx,dz);if(l<.05)return null;
+ const q=renderRibbonFrameAt(sg.s||0),nx=-dz/l,nz=dx/l,sign=nx*q.ox*(sg.side||1)+nz*q.oz*(sg.side||1)>=0?1:-1,w=Math.min(.18,(Number(sg.width)||.32)*.5)*sign;
+ const x=nx*w,z=nz*w,a=worldToCamera(sg.x1+x,sg.y1,sg.z1+z,cam),b=worldToCamera(sg.x2+x,sg.y2,sg.z2+z,cam),
+  c=worldToCamera(sg.x2+x,sg.y2+h,sg.z2+z,cam),d=worldToCamera(sg.x1+x,sg.y1+h,sg.z1+z,cam),
+  t0=worldToCamera(sg.x1,sg.y1+h,sg.z1,cam),t1=worldToCamera(sg.x2,sg.y2+h,sg.z2,cam);
+ return [{q:[a,b,c,d],color:'#9aa3a9'},{q:[t0,t1,c,d],color:'#c7cdd1'}];
+}
 function collectExactWallRenderItems(cam){
  const cw=trackData&&trackData.customWorld,segs=cw&&Array.isArray(cw.wallSegments)?cw.wallSegments:null;if(!cw||!cw.authoritative||!segs||!segs.length)return[];
  const out=[];
@@ -5834,7 +5945,8 @@ function collectExactWallRenderItems(cam){
   const forCanvas=rendererBackendId()!=='webgl2';
   const fencePoly3=forCanvas?apexExactWallFencePoly3(sg,barrier,cam,A,T0,T1,B):null,
         fenceGeom=forCanvas?apexExactWallFenceGeom(sg,barrier,cam,T0,T1):null;
-  out.push({kind:'wall',z:z-.015,data:{family:'WALL',side:sg.side||0,s:sg.s||0,sponsorSource:sg,sponsorPoly3:[A,T0,T1,B],z:z-.015,poly3,fencePoly3,fenceGeom,env,barrier,advertising:sg.advertising,exact:true}})
+  const volume=z<(mobilePerformanceMode()?110:190)?apexExactWallVolume(sg,h,cam):null;
+  out.push({kind:'wall',z:z-.015,data:{family:'WALL',side:sg.side||0,s:sg.s||0,volume,sponsorSource:sg,sponsorPoly3:[A,T0,T1,B],z:z-.015,poly3,fencePoly3,fenceGeom,env,barrier,advertising:sg.advertising,exact:true}})
  }
  return out;
 }
@@ -6257,6 +6369,7 @@ function drawWallRenderItem(item,pitch){
  const topPts=pts.slice().sort((A,B)=>A.y-B.y).slice(0,2).sort((A,B)=>A.x-B.x),botPts=pts.slice().sort((A,B)=>B.y-A.y).slice(0,2).sort((A,B)=>A.x-B.x),topL=topPts[0]||{x:minX,y:minY},topR=topPts[1]||{x:maxX,y:minY},botL=botPts[0]||{x:minX,y:maxY},botR=botPts[1]||{x:maxX,y:maxY};
  const wallH=Math.max(4,((botL.y-topL.y)+(botR.y-topR.y))*.5),scaleHint=Math.max(1.2,Math.min(4.2,wallH*.06)),f1=(barrier.family==='WALL'||kind==='WALL_F1'||style==='wall_f1');
  const sponsorAd=item.sponsorAd!==undefined?item.sponsorAd:(item.advertising===false?null:circuitAdvertisingStyle(item.s,item.env,item.side));
+ if(item.volume)for(const f of item.volume){const p=projectCameraPoly(clipPolyNear(f.q,.62),pitch);if(p&&p.length>=3)poly(p,f.color);}
  poly(pp,sponsorAd?sponsorAd.bg:(barrier.base||'#bfc4c8'));
  ctx.save();tracePolyPath(pp);ctx.clip();
  // Hormigón F1: juntas horizontales suaves, coronación clara y zócalo más oscuro.

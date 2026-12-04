@@ -1489,7 +1489,7 @@ function apexSurfaceZoneAtWorld(x,z){
  for(let i=zones.length-1;i>=0;i--){const q=zones[i];if(q&&Array.isArray(q.points)&&apexPointInPolyXZ(x,z,q.points))return q}return null;
 }
 function apexBarrierColor(kind){
- if(kind==='TECPRO')return '#d8dbe0';if(kind==='SAFER')return '#aeb8c2';if(kind==='TYRE')return '#17191b';if(kind==='GUARDRAIL')return '#9ba3aa';return '#c7cbd0';
+ if(kind==='TECPRO')return '#d8dbe0';if(kind==='SAFER')return '#aeb8c2';if(kind==='TYRE')return '#17191b';if(kind==='GUARDRAIL')return '#9ba3aa';if(kind==='PIT_WALL_STAND')return '#555e65';if(kind==='IMPACT_ATTENUATOR')return '#ecaa31';return '#c7cbd0';
 }
 function apexNearestPointOnSegment(px,pz,a){
  const dx=a.x2-a.x1,dz=a.z2-a.z1,l2=dx*dx+dz*dz||1,t=clamp(((px-a.x1)*dx+(pz-a.z1)*dz)/l2,0,1);return{x:a.x1+dx*t,z:a.z1+dz*t};
@@ -3396,7 +3396,7 @@ function roleNameToImportType(role){
   'crosswalk':'marking','urban-stripes':'marking','curb-left':'marking','curb-right':'marking','start-line':'timingMarker','finish-line':'timingMarker','sector-line':'timingMarker','speed-trap':'timingMarker','straight-mode-activation':'timingMarker','override-detection':'timingMarker','override-activation':'timingMarker','drivable-area':'drivableArea','terrain-zone':'terrainZone','terrain-base':'terrainZone','terrain-contour':'terrainContour','terrain-plate':'terrainContour','distance-board':'distanceBoard',
   'surface-asphalt':'surfaceZone','surface-gravel':'surfaceZone','surface-sand':'surfaceZone','surface-grass':'surfaceZone','runoff-asphalt':'surfaceZone','runoff-gravel':'surfaceZone','runoff-sand':'surfaceZone','runoff-grass':'surfaceZone',
   'lake':'water','sea':'water',
-  'barrier-tecpro':'barrier','barrier-safer':'barrier','barrier-tirewall':'barrier','barrier-concrete':'barrier','barrier-guardrail':'barrier'
+  'barrier-tecpro':'barrier','barrier-safer':'barrier','barrier-tirewall':'barrier','barrier-concrete':'barrier','barrier-guardrail':'barrier','pit-wall':'barrier','pit-wall-stand':'barrier','impact-attenuator':'barrier'
  };
  return map[r]||'';
 }
