@@ -38,7 +38,7 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.rockCursor=0;this.rockHeat=new Map();this.convertingBlock=null;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.transit=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
+ clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.rockCursor=0;this.rockHeat=new Map();this.convertingBlock=null;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.transit=new Map();this.transitIndex=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
  total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const skin of this.skins.values())volume+=skin.volume;for(const s of this.sources.values())volume+=(s.pending||0)+(s.connected?s.remaining:0);for(const route of this.transit.values())volume+=transitVolume(route);return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
@@ -87,10 +87,12 @@ export class RegionalLavaRuntime{
  restoreTransit(rows){
   for(const [x,z,o,segments] of rows??[]){
    const route={outlet:{x:o[0],y:o[1],z:o[2],bottom:o[1]-.5},segments:segments.map(([x,y,z,volume,temperature])=>({x,y,z,volume,temperature}))};
-   this.transit.set(key(x,z),route);this.ledger.initial+=transitVolume(route);
+   this.registerTransit(key(x,z),route);this.ledger.initial+=transitVolume(route);
    for(const s of route.segments)if(s.volume>0)this.mark(s.x,s.z);
   }
  }
+ registerTransit(id,route){this.transit.set(id,route);for(const s of route.segments)this.transitIndex.set(s.x+','+s.y+','+s.z,s);}
+ unregisterTransit(id,route){for(const s of route.segments)this.transitIndex.delete(s.x+','+s.y+','+s.z);this.transit.delete(id);}
  transitOpen(x,y,z){
   const w=this.world;if(!this.loaded(x,z)||!this.allowed(x,z)||y<1||y>=w.chunkSize.height||w.getBlockId(x,y,z)!==0)return false;
   const water=surfaceWater(w,x,z);return !water||water.top<=y-.5||water.bottom>=y+.5;
@@ -129,13 +131,13 @@ export class RegionalLavaRuntime{
   if(count>MAX_TRANSIT_SEGMENTS||points.some(p=>occupied.has(p.join(','))))return null;
   return {outlet:{x:end[0],y:end[1],z:end[2],bottom:outlet.bottom},segments:points.map(([x,y,z])=>({x,y,z,volume:0,temperature:MAGMA_T}))};
  }
- advanceTransit(id,route,dt){
+ advanceTransit(id,route,dt,headY){
   const step=Math.min(2,Math.max(0,dt));
   const open=(x,y,z)=>this.transitOpen(x,y,z);
   const old=route.segments.map(s=>s.volume);
   const result=advanceMagmaTransit(route,{open,capacity:s=>this.transitCapacity(s),mix:mixTemperature,
    cool:(s,d)=>thermalStep(s.temperature,d,{volume:s.volume,covered:true,insulated:true}),
-   mobility,dt:step,
+   mobility,dt:step,canMove:(a,b)=>b.y<=a.y||b.y-.5<headY,
    deliver:(o,amount,t)=>{const col=this.column(o.x,o.z,false,o.bottom);return col?.floorId?this.add(o.x,o.z,o.bottom,amount,col.cap,t):0;}});
   for(let i=0;i<route.segments.length;i++){
    const s=route.segments[i];if(old[i]!==s.volume||s.volume>0){this.mark(s.x,s.z);
@@ -163,6 +165,8 @@ export class RegionalLavaRuntime{
  // Cold fractions are genuine solid surfaces for selection and collision,
  // but remain in the existing save rows to preserve their exact thickness.
  crustAt(x,y,z){
+  const plug=this.transitIndex.get(x+','+y+','+z);
+  if(plug&&plug.volume>.001&&plug.temperature<=SOLIDUS&&this.loaded(x,z)&&!this.world.getBlockId(x,y,z))return {id:19,transit:true,temperature:plug.temperature,volume:plug.volume,halfX:.5,halfY:plug.volume/2,halfZ:.5,offsetY:-.5+plug.volume/2,offsetX:0,offsetZ:0};
   const skin=this.skins.get(key(x,z));
   if(skin&&skin.bottom<y+.5&&skin.bottom+skin.volume>y-.5&&this.loaded(x,z)&&!this.world.getBlockId(x,y,z))return {id:19,skin:true,temperature:skin.temperature??SOLIDUS,volume:skin.volume,halfX:.5,halfY:skin.volume/2,halfZ:.5,offsetY:skin.bottom+skin.volume/2-y,offsetX:0,offsetZ:0};
   if(!this.loaded(x,z)||this.world.getBlockId(x,y,z)!==0)return null;
@@ -176,7 +180,7 @@ export class RegionalLavaRuntime{
  }
  breakCrust(x,y,z){
   const crust=this.crustAt(x,y,z);if(!crust||!extractable(crust.temperature)||crust.pendingBlock)return false;
-  if(crust.skin)this.skins.delete(key(x,z));else this.cells.delete(key(x,z)+','+(y-.5));
+  if(crust.transit){const plug=this.transitIndex.get(x+','+y+','+z);if(!plug)return false;plug.volume=0;}else if(crust.skin)this.skins.delete(key(x,z));else this.cells.delete(key(x,z)+','+(y-.5));
   this.ledger.solidified+=crust.volume;this.mark(x,z);
   this.onBlockEdit(x,y,z);this.engine.onChange();
   return true;
@@ -484,17 +488,17 @@ export class RegionalLavaRuntime{
    // Existing parcels advance before new magma is admitted. Unknown chunks
    // and plugged passages park their exact mass; never teleport to an outlet.
    if(route){
-    const moved=this.advanceTransit(id,route,dt);
+    const moved=this.advanceTransit(id,route,dt,port.bottom+source.pressure*96);
     source.outflow=moved.out;
     if(moved.changed)this.engine.onChange();
-    if(transitVolume(route)<=1e-10){this.transit.delete(id);route=null;}
+    if(transitVolume(route)<=1e-10){this.unregisterTransit(id,route);route=null;}
    }
    if(cell&&volume>.001&&source.pressure>.2&&integral>0){
     const outlet=this.pressureOutlet(site,port,position,true,source.pressure*96)
       ??this.pressureGalleryOutlet(port,source.pressure*96);
     if(outlet){
      const verified=this.routeFor(port,outlet,id);
-     if(!route&&verified){route=verified;this.transit.set(id,route);}
+     if(!route&&verified){route=verified;this.registerTransit(id,route);}
      const same=route&&verified&&route.outlet.x===verified.outlet.x&&route.outlet.z===verified.outlet.z&&route.outlet.y===verified.outlet.y&&route.segments.length===verified.segments.length&&route.segments.every((s,i)=>s.x===verified.segments[i].x&&s.y===verified.segments[i].y&&s.z===verified.segments[i].z);
      if(same){
       const first=route.segments[0],free=Math.max(0,this.transitCapacity(first)-first.volume);

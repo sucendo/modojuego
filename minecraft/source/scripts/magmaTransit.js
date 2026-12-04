@@ -3,7 +3,7 @@
 // Occupied segments retain their mass when the route becomes unavailable.
 export const MAX_TRANSIT_PATH=128,MAX_TRANSIT_SOURCES=1024,MAX_TRANSIT_SEGMENTS=8192;
 export const transitVolume=route=>route?.segments.reduce((n,s)=>n+s.volume,0)??0;
-export function advanceMagmaTransit(route,{open,capacity,deliver,mix,cool,mobility,dt}){
+export function advanceMagmaTransit(route,{open,capacity,deliver,mix,cool,mobility,dt,canMove=()=>true}){
  let out=0,changed=false;
  const segments=route.segments;
  // Move downstream first, so a newly admitted parcel cannot reach the end
@@ -13,13 +13,13 @@ export function advanceMagmaTransit(route,{open,capacity,deliver,mix,cool,mobili
   const before=s.temperature;s.temperature=cool(s,dt);changed||=before!==s.temperature;
   if(s.temperature<=700)continue;
   const target=i===segments.length-1?route.outlet:segments[i+1];
-  if(!open(target.x,target.y,target.z))continue;
+  if(!open(target.x,target.y,target.z)||!canMove(s,target))continue;
   const amount=Math.min(s.volume,.65*dt*mobility(s.temperature));
   if(amount<=1e-10)continue;
   let accepted=0;
   if(i===segments.length-1){accepted=deliver(route.outlet,amount,s.temperature);out+=accepted;}
   else {
-   const free=Math.max(0,capacity(target)-target.volume);
+   const free=target.volume>0&&target.temperature<=700?0:Math.max(0,capacity(target)-target.volume);
    accepted=Math.min(free,amount);
    if(accepted>0){target.temperature=mix(target.temperature,target.volume,s.temperature,accepted);target.volume+=accepted;}
   }
@@ -29,7 +29,7 @@ export function advanceMagmaTransit(route,{open,capacity,deliver,mix,cool,mobili
 }
 export function admitMagmaTransit(route,volume,temperature,capacity,mix){
  const s=route.segments[0];if(!s)return 0;
- const accepted=Math.max(0,Math.min(volume,capacity(s)-s.volume));
+ const accepted=s.volume>0&&s.temperature<=700?0:Math.max(0,Math.min(volume,capacity(s)-s.volume));
  if(accepted>0){s.temperature=mix(s.temperature,s.volume,temperature,accepted);s.volume+=accepted;}
  return accepted;
 }

@@ -1,3 +1,4 @@
+import {advanceMagmaTransit,admitMagmaTransit,transitVolume} from '../scripts/magmaTransit.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {magmaPressure,magmaRecharge,magmaDischarge} from '../scripts/magmaPressure.js';
@@ -91,4 +92,18 @@ test('magma transit saves exact mass and cannot reach crater in its first step',
  const copy=fixture().r;copy.restoreTransit(validateLavaMemory({regionalMagmaTransit:rows}).regionalMagmaTransit);
  assert.deepEqual(copy.transitSnapshot(),rows);assert.ok(Math.abs(copy.balanceError())<1e-9);
  assert.throws(()=>validateLavaMemory({regionalMagmaTransit:[[10,10,[10,20,10],[[10,18,10,2,1000]]]]}));
+});
+
+test('finite transport advances only one segment and parks at obstructions or insufficient lift',()=>{
+ const route={outlet:{x:1,y:4,z:0},segments:[{x:0,y:2,z:0,volume:1,temperature:1200},{x:0,y:3,z:0,volume:0,temperature:1200},{x:0,y:4,z:0,volume:0,temperature:1200}]};
+ let delivered=0;const options={open:()=>true,capacity:()=>1,deliver:(_,a)=>{delivered+=a;return a;},mix:(a,av,b,bv)=>(a*av+b*bv)/(av+bv),cool:s=>s.temperature,mobility:()=>1,dt:1};
+ advanceMagmaTransit(route,options);assert.equal(route.segments[2].volume,0);assert.equal(delivered,0);assert.ok(route.segments[1].volume>0);
+ const before=transitVolume(route);advanceMagmaTransit(route,{...options,open:(_,y)=>y!==3});assert.equal(transitVolume(route),before);assert.equal(delivered,0);
+ advanceMagmaTransit(route,{...options,canMove:()=>false});assert.equal(route.segments[2].volume,0);
+ route.segments[1].temperature=650;advanceMagmaTransit(route,options);assert.equal(route.segments[2].volume,0);assert.ok(Math.abs(transitVolume(route)+delivered-1)<1e-9);
+});
+test('frozen conduit plug is not extractable until cold; extraction debits only its own mass',()=>{
+ const {r}=fixture();const rows=[[10,10,[10,20,10],[[10,19,10,.5,650]]]];
+ r.restoreTransit(validateLavaMemory({regionalMagmaTransit:rows}).regionalMagmaTransit);assert.ok(r.crustAt(10,19,10)?.transit);assert.equal(r.breakCrust(10,19,10),false);
+ r.transitIndex.get('10,19,10').temperature=80;assert.ok(r.breakCrust(10,19,10));assert.equal(r.total(),0);assert.ok(Math.abs(r.balanceError())<1e-9);
 });
