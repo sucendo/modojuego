@@ -63,6 +63,21 @@ export function regionalLavaGeometry(cells,width,blockAt,waterAt,neighbors=cells
  const positions=[];
  const quad=(a,b,c,d)=>positions.push(...a,...b,...c,...a,...c,...d);
  const spans=(x,z)=>{const c=x>=0&&z>=0&&x<width&&z<width?neighbors.get(z*width+x):null;return regionalLavaSpans(c,waterAt(x,z),y=>blockAt(x,y,z));};
+ // Shared corner heights only for connected molten columns in the same
+ // voxel layer. No smoothing across rock, dry gaps or cold crust.
+ const corners=(x,z,cx,cz,cell)=>{
+  if(cell.crust)return cell.top;
+  const group=[];for(const dx of [-1,0])for(const dz of [-1,0]){
+   const nx=cx+dx,nz=cz+dz;if(nx<0||nz<0||nx>=width||nz>=width)continue;
+   const n=neighbors.get(nz*width+nx);if(n)group.push({nx,nz,n});
+  }
+  if(group.length<2||!group.some(g=>Math.abs(g.nx-x)+Math.abs(g.nz-z)===1))return cell.top;
+  if(group.some(({nx,nz,n})=>n.crust||Math.abs(n.bottom-cell.bottom)>.001||Math.floor(n.top+.5)!==Math.floor(cell.top+.5)||Math.abs(n.top-cell.top)>.22||waterAt(nx,nz)||!exposedLiquidTop(n.top,y=>lavaOcclusionId(blockAt(nx,y,nz)))))return cell.top;
+  const tops=group.map(g=>g.n.top);if(Math.max(...tops)-Math.min(...tops)>.22)return cell.top;
+  // A diagonal by itself must not bridge two disconnected pools.
+  if(group.length===2&&Math.abs(group[0].nx-group[1].nx)+Math.abs(group[0].nz-group[1].nz)!==1)return cell.top;
+  return tops.reduce((a,b)=>a+b,0)/tops.length;
+ };
  for(const [index,cell] of cells){
   const x=index%width,z=Math.floor(index/width),at=y=>lavaOcclusionId(blockAt(x,y,z));
   const verticalTop=Math.max(cell.fallTop??-Infinity,cell.riseTop??-Infinity);
@@ -78,10 +93,14 @@ export function regionalLavaGeometry(cells,width,blockAt,waterAt,neighbors=cells
   }
   for(const s of spans(x,z)){
    const a=x-.5,b=x+.5,c=z-.5,d=z+.5,h=s.top;
-   if(Math.abs(h-cell.top)<.001&&exposedLiquidTop(h,at))quad([a,h,c],[a,h,d],[b,h,d],[b,h,c]);
+   const top=(px,pz)=>Math.abs(h-cell.top)<.001?corners(x,z,Math.round(px+.5),Math.round(pz+.5),cell):h;
+   if(Math.abs(h-cell.top)<.001&&exposedLiquidTop(h,at))quad([a,top(a,c),c],[a,top(a,d),d],[b,top(b,d),d],[b,top(b,c),c]);
    for(const [dx,dz,p,q] of [[0,-1,[a,c],[b,c]],[1,0,[b,c],[b,d]],[0,1,[b,d],[a,d]],[-1,0,[a,d],[a,c]]]){
     for(const v of exposedLiquidIntervals(s.bottom,s.top,spans(x+dx,z+dz),y=>lavaOcclusionId(blockAt(x+dx,y,z+dz))))
-     quad([p[0],v.bottom,p[1]],[p[0],v.top,p[1]],[q[0],v.top,q[1]],[q[0],v.bottom,q[1]]);
+     {const n=x+dx>=0&&z+dz>=0&&x+dx<width&&z+dz<width?neighbors.get((z+dz)*width+x+dx):null;
+      const upper=(pt)=>Math.abs(v.top-h)<.001?top(pt[0],pt[1]):v.top;
+      const lower=(pt)=>n&&!n.crust&&Math.abs(v.bottom-n.top)<.001?corners(x+dx,z+dz,Math.round(pt[0]+.5),Math.round(pt[1]+.5),n):v.bottom;
+      const lp=lower(p),lq=lower(q),up=Math.max(lp,upper(p)),uq=Math.max(lq,upper(q));if(up-lp>.0001||uq-lq>.0001)quad([p[0],lp,p[1]],[p[0],up,p[1]],[q[0],uq,q[1]],[q[0],lq,q[1]]);}
    }
   }
  }

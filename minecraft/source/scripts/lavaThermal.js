@@ -28,3 +28,14 @@ export function skinThermalStep(t,core,dt,weather={}){
  return Number.isFinite(core)?clamp(cooled+(core-cooled)*Math.min(1,dt*.22),0,MAGMA_T):cooled;
 }
 export const extractable=t=>Number.isFinite(t)&&t<EXTRACTION_T;
+
+// Approximate basal thermal layer: heat exchange with the substrate and
+// overlying liquid, faster for a thin flow. No independent liquid volume.
+export function basalThermalStep(base,core,floor,dt,volume,wet=false){
+ const loss=(base-floor)*Math.min(.4,dt*(wet?.34:.12));
+ const gain=(core-base)*Math.min(.5,dt*.13/Math.max(1,volume));
+ return clamp(base+gain-loss,0,MAGMA_T);
+}
+export function rockThermalStep(temperature,ambient,dt,neighborHeat=0){
+ const target=Math.max(ambient,neighborHeat);return clamp(temperature+(target-temperature)*Math.min(.25,dt*.045),0,MAGMA_T);
+}

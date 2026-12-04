@@ -530,7 +530,7 @@ export class World extends THREE.Group {
   }
 
   addBlock(x, y, z, blockId, physical=true) {
-    if(this.hydrology?.regionalLava?.crustAt?.(x,y,z))return false;
+    if(!this.hydrology?.regionalLava?.isSolidifyingAt?.(x,y,z)&&this.hydrology?.regionalLava?.crustAt?.(x,y,z))return false;
     const coords = this.worldToChunkCoords(x, y, z);
     const chunk = this.getChunk(coords.chunk.x, coords.chunk.z);
 
