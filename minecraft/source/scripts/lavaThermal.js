@@ -39,3 +39,17 @@ export function basalThermalStep(base,core,floor,dt,volume,wet=false){
 export function rockThermalStep(temperature,ambient,dt,neighborHeat=0){
  const target=Math.max(ambient,neighborHeat);return clamp(temperature+(target-temperature)*Math.min(.25,dt*.045),0,MAGMA_T);
 }
+
+// Quantized reversible tints preserve the original pixel texture. These
+// are gameplay visual bands, not material-specific melting temperatures.
+export function rockHeatTint(t){
+ if(t>=1000)return [1,.38,.16];
+ if(t>=800)return [1,.46,.25];
+ if(t>=550)return [1,.60,.42];
+ if(t>=350)return [1,.76,.65];
+ if(t>=100)return [1,.91,.85];
+ return [1,1,1];
+}
+export function thermalSteamStrength(t,water){
+ return clamp((t-100)/1000,0,1)*clamp(water*8,0,1);
+}
