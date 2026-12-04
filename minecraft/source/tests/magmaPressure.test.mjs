@@ -138,3 +138,13 @@ test('a cold or obstructed verified path never invents remote magma after reload
  const route=copy.r.transit.get('10,10'),before=copy.r.total();copy.r.advanceTransit('10,10',route,1,0);
  assert.equal(copy.r.total(),before);assert.equal(copy.r.balanceError(),0);
 });
+
+test('verified route delivers finite magma into the crater even when the chunk is unloaded',()=>{
+ const {r,site,chunk}=fixture(),clock={day:7,timeMs:420000};r.add(10,10,7.5,4);r.ledger.initial=4;
+ r.connectedSupply('10,10',site,undefined,{x:20,y:40,z:20},clock,7620,1);
+ const route=r.transit.get('10,10'),initial=transitVolume(route),total=r.total();assert.ok(initial>0);
+ chunk.loaded=false;
+ for(let i=0;i<route.segments.length+20&&transitVolume(route)>0;i++)r.advanceTransit('10,10',route,1,100);
+ assert.ok(transitVolume(route)<1e-8);const outlet=r.cells.get('11,10,30.5');assert.ok(outlet);assert.ok(Math.abs(outlet.volume-initial)<1e-8);
+ assert.ok(Math.abs(r.total()-total)<1e-8);assert.ok(Math.abs(r.balanceError())<1e-8);
+});

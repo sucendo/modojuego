@@ -12,8 +12,8 @@ export function magmaRecharge(remaining,pending,free,elapsed){
  const buffered=Math.min(pending,quota),deep=Math.min(remaining,quota-buffered);
  return {buffered,deep,volume:buffered+deep};
 }
-export function magmaDischarge({volume,capacity,activity,head,requiredHead,free,elapsed,eruptionIntegral}){
- const pressure=magmaPressure(volume,capacity,activity);
+export function magmaDischarge({volume,capacity,activity,head,requiredHead,free,elapsed,eruptionIntegral,pressureOverride}){
+ const pressure=Number.isFinite(pressureOverride)?clamp(pressureOverride,0,1):magmaPressure(volume,capacity,activity);
  const lift=pressure*Math.max(0,head);
  if(lift<=requiredHead||!(eruptionIntegral>0))return 0;
  return Math.max(0,Math.min(volume,free,Math.max(0,elapsed)*.65,eruptionIntegral*.65,(lift-requiredHead)*.035*Math.max(0,elapsed)));

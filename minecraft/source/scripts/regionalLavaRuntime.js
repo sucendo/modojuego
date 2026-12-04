@@ -584,9 +584,9 @@ export class RegionalLavaRuntime{
      const same=route&&verified&&route.outlet.x===verified.outlet.x&&route.outlet.z===verified.outlet.z&&route.outlet.y===verified.outlet.y&&route.segments.length===verified.segments.length&&route.segments.every((s,i)=>s.x===verified.segments[i].x&&s.y===verified.segments[i].y&&s.z===verified.segments[i].z);
      if(same){
       const first=route.segments[0],free=Math.max(0,this.transitCapacity(first,route)-first.volume);
-      const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free,elapsed,eruptionIntegral:integral});
+      const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free,elapsed,eruptionIntegral:integral,pressureOverride:source.pressure});
       const sent=admitMagmaTransit(route,amount*mobility(lavaTemperature(cell)),lavaTemperature(cell),s=>this.transitCapacity(s,route),mixTemperature);
-      if(sent>0){cell.volume-=sent;this.mark(cell.x,cell.z);this.mark(first.x,first.z);source.pressure=magmaPressure(cell.volume,port.cap,activity.pressure);source.admitted=sent;if(cell.volume<=1e-10)this.cells.delete(k);this.engine.onChange();}
+      if(sent>0){cell.volume-=sent;this.mark(cell.x,cell.z);this.mark(first.x,first.z);source.pressure=magmaPressure(Math.max(cell.volume,Math.max(0,chamber.volume-sent)/Math.max(1,chamber.capacity)*port.cap),port.cap,activity.pressure);source.admitted=sent;if(cell.volume<=1e-10)this.cells.delete(k);this.engine.onChange();}
       source.blocked=route.segments.some(s=>s.volume>0&&s.temperature<=SOLIDUS);
      }
     }
