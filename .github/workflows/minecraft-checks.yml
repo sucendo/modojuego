@@ -4,6 +4,7 @@ on:
     paths:
       - 'minecraft/source/**'
       - '.github/workflows/minecraft-checks.yml'
+      - '.github/workflows/static.yml'
 permissions:
   contents: read
 jobs:
@@ -27,8 +28,7 @@ jobs:
       - name: Verify published version
         run: |
           version=$(node -p "require('./package.json').version.replace('-patch.', '.')")
-          grep -F "v$version" dist/index.html
-          if grep -F '__GAME_VERSION__' dist/index.html; then exit 1; fi
+          node scripts/verifyPublishedRelease.mjs dist "$version"
       - name: Smoke test in Chromium
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
