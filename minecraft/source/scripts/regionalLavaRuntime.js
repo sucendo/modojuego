@@ -1,3 +1,4 @@
+import {advanceMagmaTransit,admitMagmaTransit,transitVolume,validateMagmaTransit,MAX_TRANSIT_PATH,MAX_TRANSIT_SEGMENTS} from './magmaTransit.js';
 import {RegionalLavaTerrain} from './regionalLavaTerrain.js';
 import {LAVA_PROFILE} from './liquidProfiles.js';
 // Bounded, separate surface lava domain. Water solver never receives lava.
@@ -7,7 +8,7 @@ import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
 import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable,basalThermalStep,rockThermalStep} from './lavaThermal.js';
-import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota} from './magmaPressure.js';
+import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota,chamberState} from './magmaPressure.js';
 export const REGIONAL_LAVA_LIMIT=4096, LAVA_DEPTH=5;
 const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
 const coords=k=>k.split(',').map(Number);
@@ -37,8 +38,8 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.rockCursor=0;this.rockHeat=new Map();this.convertingBlock=null;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
- total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const skin of this.skins.values())volume+=skin.volume;for(const s of this.sources.values())volume+=(s.pending||0)+(s.connected?s.remaining:0);return volume;}
+ clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.rockCursor=0;this.rockHeat=new Map();this.convertingBlock=null;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.transit=new Map();this.transitIndex=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
+ total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const skin of this.skins.values())volume+=skin.volume;for(const s of this.sources.values())volume+=(s.pending||0)+(s.connected?s.remaining:0);for(const route of this.transit.values())volume+=transitVolume(route);return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
  enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
@@ -63,7 +64,18 @@ export class RegionalLavaRuntime{
   const rocks=[...this.rockHeat.values()];let changed=false;
   for(let i=0;i<Math.min(48,rocks.length);i++){
    const s=rocks[(this.rockCursor+i)%rocks.length],k=s.x+','+s.y+','+s.z;
-   if(this.rockHeat.get(k)!==s||!this.loaded(s.x,s.z))continue;
+   if(this.rockHeat.get(k)!==s)continue;
+   if(!this.loaded(s.x,s.z)){
+    // Thermal memory cools gradually even while its mesh is absent. Only
+    // change the actual block when the chunk can be inspected again.
+    const old=s.temperature;let heat=0;
+    for(const [dx,dy,dz] of [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]){
+     const x=s.x+dx,y=s.y+dy,z=s.z+dz,c=this.transitIndex.get(x+','+y+','+z);
+     heat=Math.max(heat,this.rockTemperatureAt(x,y,z)*.8,c?.volume>0?c.temperature*.85:0);
+    }
+    s.temperature=rockThermalStep(old,15,step,heat);changed||=old!==s.temperature;
+    continue;
+   }
    const id=this.world.getBlockId(s.x,s.y,s.z);
    if(![3,19,57,58,59,60,61].includes(id)){this.rockHeat.delete(k);changed=true;continue;}
    const ambient=(weather.localWeatherAt?.(s.x,s.z,s.y)??weather).temperature??15;
@@ -73,6 +85,7 @@ export class RegionalLavaRuntime{
     adjacent=Math.max(adjacent,this.rockTemperatureAt(nx,ny,nz)*.8);
     const c=this.cells.get(key(nx,nz)+','+(ny-.5));
     if(c)adjacent=Math.max(adjacent,lavaTemperature(c)*.85);
+    const magma=this.transitIndex.get(nx+','+ny+','+nz);if(magma?.volume>0)adjacent=Math.max(adjacent,magma.temperature*.85);
     if(s.temperature>180&&this.warmRock(nx,ny,nz,s.temperature*.75,step))changed=true;
    }
    const old=s.temperature;s.temperature=rockThermalStep(old,Number.isFinite(ambient)?ambient:15,step,adjacent);changed||=old!==s.temperature;
@@ -81,6 +94,92 @@ export class RegionalLavaRuntime{
    }else if(!s.formed&&s.temperature<30){this.rockHeat.delete(k);changed=true;}
   }
   this.rockCursor+=Math.min(48,rocks.length);return changed;
+ }
+ transitSnapshot(){return [...this.transit].filter(([,route])=>transitVolume(route)>0||route.prefix?.length).map(([id,route])=>[...coords(id),[route.outlet.x,route.outlet.y,route.outlet.z],route.segments.map(s=>[s.x,s.y,s.z,s.volume,s.temperature]),...(route.prefix?.length?[[route.prefix,[...route.closed].map(k=>k.split(',').map(Number))]]:[])]);}
+ restoreTransit(rows){
+  for(const [x,z,o,segments,cache] of rows??[]){
+   const route={outlet:{x:o[0],y:o[1],z:o[2],bottom:o[1]-.5},segments:segments.map(([x,y,z,volume,temperature])=>({x,y,z,volume,temperature})),prefix:cache?.[0]??null,closed:new Set((cache?.[1]??[]).map(p=>p.join(',')))};
+   this.registerTransit(key(x,z),route);this.ledger.initial+=transitVolume(route);
+   for(const s of route.segments)if(s.volume>0)this.mark(s.x,s.z);
+  }
+ }
+ registerTransit(id,route){this.transit.set(id,route);for(const s of route.segments)this.transitIndex.set(s.x+','+s.y+','+s.z,s);}
+ unregisterTransit(id,route){for(const s of route.segments)this.transitIndex.delete(s.x+','+s.y+','+s.z);this.transit.delete(id);}
+ transitOpen(x,y,z){
+  const w=this.world;if(!this.loaded(x,z)||!this.allowed(x,z)||y<1||y>=w.chunkSize.height||w.getBlockId(x,y,z)!==0)return false;
+  const water=surfaceWater(w,x,z);return !water||water.top<=y-.5||water.bottom>=y+.5;
+ }
+ routeOpen(route,x,y,z){
+  const k=x+','+y+','+z;
+  if(this.loaded(x,z)){
+   const open=this.transitOpen(x,y,z),before=route.closed.has(k);
+   if(open)route.closed.delete(k);else route.closed.add(k);
+   if(before!==!open)this.engine.onChange();
+   return open;
+  }
+  // An unloaded chunk is traversable only along this exact previously
+  // inspected route; any known obstruction remains closed.
+  return !!route.prefix?.length&&this.allowed(x,z)&&!route.closed.has(k);
+ }
+ routeConnected(route){
+  if(!route.prefix?.length)return false;
+  const points=[...route.prefix,...route.segments.map(s=>[s.x,s.y,s.z]),[route.outlet.x,route.outlet.y,route.outlet.z]];
+  let connected=true;
+  for(const p of points)if(!this.routeOpen(route,...p))connected=false;
+  return connected;
+ }
+ transitCapacity(s,route=null){
+  if(!(route?this.routeOpen(route,s.x,s.y,s.z):this.transitOpen(s.x,s.y,s.z)))return 0;
+  let occupied=0;
+  for(let n=0;n<LAVA_DEPTH;n++){
+   const c=this.cells.get(key(s.x,s.z)+','+(s.y-.5-n));
+   if(c)occupied+=Math.max(0,Math.min(s.y+.5,c.bottom+c.volume)-Math.max(s.y-.5,c.bottom));
+  }
+  return Math.max(0,1-occupied);
+ }
+ routeFor(port,outlet,id){
+  const start=[port.x,Math.floor(port.bottom+.5),port.z],end=[outlet.x,Math.floor(outlet.bottom+.5),outlet.z];
+  let path=outlet.path;
+  if(!path){
+   path=[start];let [x,y,z]=start;
+   const move=(tx,ty,tz)=>{
+    while(x!==tx){x+=Math.sign(tx-x);path.push([x,y,z]);}
+    while(z!==tz){z+=Math.sign(tz-z);path.push([x,y,z]);}
+    while(y!==ty){y+=Math.sign(ty-y);path.push([x,y,z]);}
+   };
+   const shaftX=outlet.shaftX??port.x,shaftZ=outlet.shaftZ??port.z;
+   move(x,Math.max(y,Math.floor((outlet.shaftBottom??port.bottom)+.5)),z);
+   move(shaftX,y,shaftZ);move(x,end[1],z);move(end[0],end[1],end[2]);
+  }
+  if(path.length>MAX_TRANSIT_PATH+1||!path.every(p=>this.transitOpen(...p)))return null;
+  // The chamber's existing bounded column owns the first five voxels.
+  // Reserve only the rest of the verified path, excluding the outlet.
+  let first=0;while(first<path.length-1&&path[first][0]===port.x&&path[first][2]===port.z&&path[first][1]-.5<port.bottom+port.cap)first++;
+  const points=path.slice(first,-1);
+  if(!points.length||first<1||path.slice(0,-1).length>MAX_TRANSIT_PATH)return null;
+  let count=points.length;const occupied=new Set();
+  for(const [k,route] of this.transit)if(k!==id){count+=route.segments.length;for(const s of route.segments)occupied.add(s.x+','+s.y+','+s.z);}
+  if(count>MAX_TRANSIT_SEGMENTS||points.some(p=>occupied.has(p.join(','))))return null;
+  return {outlet:{x:end[0],y:end[1],z:end[2],bottom:outlet.bottom},prefix:path.slice(0,first),closed:new Set(),segments:points.map(([x,y,z])=>({x,y,z,volume:0,temperature:MAGMA_T}))};
+ }
+ advanceTransit(id,route,dt,headY){
+  const step=Math.min(2,Math.max(0,dt));
+  const open=(x,y,z)=>this.routeOpen(route,x,y,z);
+  const connected=this.routeConnected(route);
+  const old=route.segments.map(s=>s.volume);
+  const result=advanceMagmaTransit(route,{open,capacity:s=>this.transitCapacity(s,route),mix:mixTemperature,
+   cool:(s,d)=>{
+    let wall=15;for(const [dx,dz] of SIDE)wall=Math.max(wall,this.rockTemperatureAt(s.x+dx,s.y,s.z+dz));
+    return thermalStep(s.temperature,d,{volume:s.volume,ambient:wall,covered:true,insulated:true});
+   },
+   mobility,dt:step,canMove:(a,b)=>connected&&(b.y<=a.y||b.y-.5<headY),
+   deliver:(o,amount,t)=>{const col=this.column(o.x,o.z,false,o.bottom);return col?.floorId?this.add(o.x,o.z,o.bottom,amount,col.cap,t):0;}});
+  for(let i=0;i<route.segments.length;i++){
+   const s=route.segments[i];if(old[i]!==s.volume||s.volume>0){if(this.loaded(s.x,s.z))this.mark(s.x,s.z);
+    if(s.volume>0&&open(s.x,s.y,s.z))for(const [dx,dz] of SIDE)this.warmRock(s.x+dx,s.y,s.z,s.temperature,step);
+   }
+  }
+  return result;
  }
  skinSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.bottom,s.volume]);}
  skinTemperatureSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.temperature??SOLIDUS]);}
@@ -101,6 +200,8 @@ export class RegionalLavaRuntime{
  // Cold fractions are genuine solid surfaces for selection and collision,
  // but remain in the existing save rows to preserve their exact thickness.
  crustAt(x,y,z){
+  const plug=this.transitIndex.get(x+','+y+','+z);
+  if(plug&&plug.volume>.001&&plug.temperature<=SOLIDUS&&this.loaded(x,z)&&!this.world.getBlockId(x,y,z))return {id:19,transit:true,temperature:plug.temperature,volume:plug.volume,halfX:.5,halfY:plug.volume/2,halfZ:.5,offsetY:-.5+plug.volume/2,offsetX:0,offsetZ:0};
   const skin=this.skins.get(key(x,z));
   if(skin&&skin.bottom<y+.5&&skin.bottom+skin.volume>y-.5&&this.loaded(x,z)&&!this.world.getBlockId(x,y,z))return {id:19,skin:true,temperature:skin.temperature??SOLIDUS,volume:skin.volume,halfX:.5,halfY:skin.volume/2,halfZ:.5,offsetY:skin.bottom+skin.volume/2-y,offsetX:0,offsetZ:0};
   if(!this.loaded(x,z)||this.world.getBlockId(x,y,z)!==0)return null;
@@ -114,7 +215,7 @@ export class RegionalLavaRuntime{
  }
  breakCrust(x,y,z){
   const crust=this.crustAt(x,y,z);if(!crust||!extractable(crust.temperature)||crust.pendingBlock)return false;
-  if(crust.skin)this.skins.delete(key(x,z));else this.cells.delete(key(x,z)+','+(y-.5));
+  if(crust.transit){const plug=this.transitIndex.get(x+','+y+','+z);if(!plug)return false;plug.volume=0;}else if(crust.skin)this.skins.delete(key(x,z));else this.cells.delete(key(x,z)+','+(y-.5));
   this.ledger.solidified+=crust.volume;this.mark(x,z);
   this.onBlockEdit(x,y,z);this.engine.onChange();
   return true;
@@ -166,6 +267,8 @@ export class RegionalLavaRuntime{
  onBlockEdit(x,y,z){
   this.terrain.invalidate(x,z);
   if(!this.enabled())return;
+  // Record edits immediately, before the affected chunk can unload.
+  for(const route of this.transit.values())if(route.prefix?.some(p=>p[0]===x&&p[2]===z)||route.segments.some(s=>s.x===x&&s.z===z)||route.outlet.x===x&&route.outlet.z===z){this.routeConnected(route);this.mark(x,z);}
   for(const [dx,dz] of [[0,0],...SIDE]){const k=key(x+dx,z+dz),skin=this.skins.get(k);if(skin&&this.loaded(skin.x,skin.z)&&SIDE.every(([a,b])=>this.loaded(skin.x+a,skin.z+b))&&!this.skinSupported(skin)){this.skins.delete(k);this.ledger.solidified+=skin.volume;this.mark(skin.x,skin.z);this.engine.onChange();}}
   for(const [dx,dz] of [[0,0],...SIDE]){
    const nx=x+dx,nz=z+dz;
@@ -223,6 +326,8 @@ export class RegionalLavaRuntime{
  }
  add(x,z,bottom,volume,cap=LAVA_DEPTH,temperature=MAGMA_T){
   cap=this.skinCap(x,z,bottom,cap);
+  // Do not let ordinary lava occupy the same interval as conduit magma.
+  for(let n=0;n<Math.ceil(cap);n++){const s=this.transitIndex.get(x+','+Math.floor(bottom+.5+n)+','+z);if(s?.volume>0){cap=Math.min(cap,n);break;}}
   if(volume<=0||cap<=0)return 0;
   const k=key(x,z)+','+bottom;let c=this.cells.get(k);
   if(!c){if(this.cells.size>=REGIONAL_LAVA_LIMIT)return 0;c={x,z,bottom,volume:0,cool:0};this.cells.set(k,c);}
@@ -283,6 +388,31 @@ export class RegionalLavaRuntime{
    if(!port||port.bottom>initial.bottom||!port.floorId)return null;
    return {...port,x,z,initial};
   }
+  chamberStateAt(port){
+   // A bounded central cavity sample. Follow only open, overlapping spans
+   // of the generated chamber; remote spans require a cached observation.
+   const rows=[],queue=[port],seen=new Set([key(port.x,port.z)+','+port.bottom]);
+   for(let i=0;i<queue.length&&i<25;i++){
+    const c=queue[i],cell=this.cells.get(key(c.x,c.z)+','+c.bottom);
+    rows.push({capacity:c.cap,volume:cell?.volume??0,temperature:cell?lavaTemperature(cell):0});
+    for(const [dx,dz] of SIDE){
+     if(queue.length>=25)break;
+     const x=c.x+dx,z=c.z+dz;if(Math.abs(x-port.x)+Math.abs(z-port.z)>3)continue;
+     let target=null;const chunk=this.loaded(x,z);
+     if(chunk){
+      const initial=chunk.magmaticInitialColumns?.get((z-chunk.position.z)*32+x-chunk.position.x);
+      if(initial)target=this.column(x,z,false,initial.bottom);
+     }else{
+      // Check only cached chamber-height openings, never invent a void.
+      const candidate=this.terrain.openingAt(x,z,c.bottom,c.bottom+c.cap);
+      if(candidate&&candidate.bottom<=17&&candidate.floorId&&!candidate.wet)target=candidate;
+     }
+     if(!target?.floorId||target.cap<=0||Math.min(c.bottom+c.cap,target.bottom+target.cap)<=Math.max(c.bottom,target.bottom)+.001)continue;
+     const k=key(x,z)+','+target.bottom;if(seen.has(k))continue;seen.add(k);queue.push({...target,x,z});
+    }
+   }
+   return chamberState(rows);
+  }
   // The shaft was generated up to the underside of the crater. Only the
   // original two natural cap voxels may be opened; an edited plug or a
   // structure is never removed. All other unknown/solid routes stay shut.
@@ -307,7 +437,7 @@ export class RegionalLavaRuntime{
    // transit path. Unknown chunks, solid blocks and wet spans remain closed.
    const w=this.world,startY=Math.floor(port.bottom+.5),limit=192,radius=12;
    if(!(maxLift>1)||!Number.isFinite(maxLift))return null;
-   const queue=[[port.x,startY,port.z]],seen=new Set([port.x+','+startY+','+port.z]);
+   const queue=[[port.x,startY,port.z]],seen=new Set([port.x+','+startY+','+port.z]),parents=new Map();
    const columns=new Map();
    const open=(x,y,z)=>{
     if(y<startY||y>=w.chunkSize.height||y-.5-port.bottom>=maxLift||
@@ -326,14 +456,14 @@ export class RegionalLavaRuntime{
      const target=this.spanAt(x,z,y);
      if(target&&target.floorId&&target.bottom>port.bottom&&target.bottom-port.bottom<maxLift){
       const existing=this.cells.get(key(x,z)+','+target.bottom);
-      if((existing?.volume??0)<target.cap-.001)return {...target,x,z,gallery:true};
+      if((existing?.volume??0)<target.cap-.001){const path=[];let p=[x,y,z];while(p){path.push(p);p=parents.get(p.join(','));}return {...target,x,z,gallery:true,path:path.reverse()};}
      }
     }
     for(const [dx,dy,dz] of [[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,-1,0]]){
      if(queue.length>=limit)break;
      const nx=x+dx,ny=y+dy,nz=z+dz,k=nx+','+ny+','+nz;
      if(seen.has(k))continue;seen.add(k);
-     if(open(nx,ny,nz))queue.push([nx,ny,nz]);
+     if(open(nx,ny,nz)){parents.set(k,[x,y,z]);queue.push([nx,ny,nz]);}
     }
    }
    return null;
@@ -389,11 +519,17 @@ export class RegionalLavaRuntime{
    return null;
   }
   connectedSupply(id,site,source,position,clock,now,dt){
-   const port=this.chamberPort(site);
+   const x=Math.round(site.x),z=Math.round(site.z);
+   let port=this.chamberPort(site);
+   if(port&&source)source.portBottom=port.bottom;
+   if(!port&&source&&!this.loaded(x,z)&&Number.isFinite(source.portBottom)){
+    const cached=this.column(x,z,false,source.portBottom);
+    if(cached?.floorId&&cached.cap>0)port={...cached,x,z};
+   }
    if(!source){
     if(!port||this.sources.size>=1024)return;
     source={remaining:DEEP_MAGMA_RESERVE,pending:0,lastTime:now===null?null:Math.max(0,now-dt),connected:true};
-    this.sources.set(id,source);this.ledger.initial+=source.remaining;
+    source.portBottom=port.bottom;this.sources.set(id,source);this.ledger.initial+=source.remaining;
    }else if(!source.connected){
     // Migration: the old un-emitted reserve was not part of total(). Keep
     // both it and already buffered lava, without reinitializing any cell.
@@ -404,7 +540,7 @@ export class RegionalLavaRuntime{
    const elapsed=Math.max(0,now-from);source.lastTime=Math.max(from,now);
    const generated=deepMagmaRefill(site,source.remaining,source.pending||0,elapsed);
    source.remaining+=generated;this.ledger.supplied+=generated;this.ledger.deepGenerated+=generated;
-   if(!port){source.pressure=0;source.blocked=true;if(elapsed)this.engine.onChange();return;}
+   if(!port){source.blocked=true;source.outflow=0;if(elapsed)this.engine.onChange();return;}
    const k=key(port.x,port.z)+','+port.bottom;
    let cell=this.cells.get(k);
    const refill=magmaRecharge(source.remaining,source.pending||0,Math.max(0,port.cap-(cell?.volume??0)),elapsed);
@@ -415,29 +551,44 @@ export class RegionalLavaRuntime{
    const activity=eruptionPhase(site,clock),volume=cell&&lavaTemperature(cell)>SOLIDUS?cell.volume:0;
    // Maximum pressure head is a gameplay coefficient. A drained port has
    // zero pressure; the reserve can only feed it at the slow recharge rate.
-   source.pressure=magmaPressure(volume,port.cap,activity.pressure);
+   const chamber=this.chamberStateAt(port);source.chamber=chamber;
+   // The connected chamber supports the port, but an empty or frozen port
+   // cannot admit new magma even if its neighbors are still hot.
+   const pressureVolume=Math.max(volume,Math.min(port.cap,chamber.fill*port.cap));
+   source.pressure=magmaPressure(pressureVolume,port.cap,activity.pressure);
    const integral=eruptionOutputBetween(site,from,now);
-   source.blocked=true;source.outflow=0;
+   source.blocked=true;source.outflow=0;source.admitted=0;
+   let route=this.transit.get(id);
+   // Existing parcels advance before new magma is admitted. Unknown chunks
+   // and plugged passages park their exact mass; never teleport to an outlet.
+   if(route){
+    const moved=this.advanceTransit(id,route,Math.min(2,Math.max(dt,elapsed)),port.bottom+source.pressure*96);
+    source.outflow=moved.out;
+    if(moved.changed)this.engine.onChange();
+    if(transitVolume(route)===0&&!route.prefix?.length){this.unregisterTransit(id,route);route=null;}
+   }
    if(cell&&volume>.001&&source.pressure>.2&&integral>0){
-    // A crater outlet and an underground pocket are different hydraulic
-    // endpoints. Keep the crater connectivity contract intact.
-    const outlet=this.pressureOutlet(site,port,position,true,source.pressure*96)
-      ??this.pressureGalleryOutlet(port,source.pressure*96);
-    if(outlet){
-     const existing=this.cells.get(key(outlet.x,outlet.z)+','+outlet.bottom);
-     const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free:Math.max(0,outlet.cap-(existing?.volume??0)),elapsed,eruptionIntegral:integral});
-     const delivered=this.add(outlet.x,outlet.z,outlet.bottom,amount*mobility(lavaTemperature(cell)),outlet.cap,lavaTemperature(cell));
-     if(delivered){cell.volume-=delivered;source.outflow=delivered;this.mark(cell.x,cell.z);
-      // A render-only transport column does not enter the mass balance or
-      // invent stored magma. It expires when no magma is being emitted.
-      if(outlet.shaftX===port.x&&outlet.shaftZ===port.z){cell.riseTop=outlet.shaftTop;cell.riseUntil=this.simulationSeconds+1.5;
-       // Heat the real shaft walls only while magma is passing through it.
-       for(let y=Math.ceil(port.bottom+.5);y<=outlet.shaftTop;y+=2)for(const [dx,dz] of SIDE)this.warmRock(port.x+dx,y,port.z+dz,lavaTemperature(cell),dt);
-      }
-      source.pressure=magmaPressure(cell.volume,port.cap,activity.pressure);
-      if(cell.volume<=1e-10)this.cells.delete(k);
+    let outlet=null,verified=null;
+    // Reuse a known route (including across unloaded chunks). Discover a
+    // new path only in actual loaded terrain, never by guessing geology.
+    if(route&&this.routeConnected(route)){
+     const col=this.column(route.outlet.x,route.outlet.z,false,route.outlet.bottom);
+     if(col?.floorId){outlet={...col,x:route.outlet.x,z:route.outlet.z};verified=route;}
+    }
+    if(!verified&&!port.remote&&(!route||transitVolume(route)===0)){
+     outlet=this.pressureOutlet(site,port,position,true,source.pressure*96)??this.pressureGalleryOutlet(port,source.pressure*96);
+     if(outlet){verified=this.routeFor(port,outlet,id);if(verified&&route){this.unregisterTransit(id,route);route=null;}}
+    }
+    if(outlet&&verified){
+     if(!route&&verified){route=verified;this.registerTransit(id,route);}
+     const same=route&&verified&&route.outlet.x===verified.outlet.x&&route.outlet.z===verified.outlet.z&&route.outlet.y===verified.outlet.y&&route.segments.length===verified.segments.length&&route.segments.every((s,i)=>s.x===verified.segments[i].x&&s.y===verified.segments[i].y&&s.z===verified.segments[i].z);
+     if(same){
+      const first=route.segments[0],free=Math.max(0,this.transitCapacity(first,route)-first.volume);
+      const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free,elapsed,eruptionIntegral:integral,pressureOverride:source.pressure});
+      const sent=admitMagmaTransit(route,amount*mobility(lavaTemperature(cell)),lavaTemperature(cell),s=>this.transitCapacity(s,route),mixTemperature);
+      if(sent>0){cell.volume-=sent;this.mark(cell.x,cell.z);this.mark(first.x,first.z);source.pressure=magmaPressure(Math.max(cell.volume,Math.max(0,chamber.volume-sent)/Math.max(1,chamber.capacity)*port.cap),port.cap,activity.pressure);source.admitted=sent;if(cell.volume<=1e-10)this.cells.delete(k);this.engine.onChange();}
+      source.blocked=route.segments.some(s=>s.volume>0&&s.temperature<=SOLIDUS);
      }
-     source.blocked=false;
     }
    }
    if(elapsed||admitted||source.outflow)this.engine.onChange();
@@ -688,6 +839,7 @@ export class RegionalLavaRuntime{
    if(chunk?.loaded&&this.presented.get(id)!==chunk)this.dirty.add(id);
   }
   for(const skin of this.skins.values()){const id=key(Math.floor(skin.x/32),Math.floor(skin.z/32)),[cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);if(chunk?.loaded&&this.presented.get(id)!==chunk)this.dirty.add(id);}
+  for(const route of this.transit.values())for(const s of route.segments)if(s.volume>.001){const id=key(Math.floor(s.x/32),Math.floor(s.z/32)),[cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);if(chunk?.loaded&&this.presented.get(id)!==chunk)this.dirty.add(id);}
   for(const [id,chunk] of this.presented){const [cx,cz]=coords(id);if(w.getChunk?.(cx,cz)!==chunk)this.presented.delete(id);}
   let budget=2;
   for(const id of this.dirty){
@@ -702,6 +854,10 @@ export class RegionalLavaRuntime{
     }
    }
    for(const skin of this.skins.values())if(Math.floor(skin.x/32)===cx&&Math.floor(skin.z/32)===cz){const idx=(skin.z-chunk.position.z)*32+skin.x-chunk.position.x;let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}layer.set(idx,{bottom:skin.bottom,top:skin.bottom+skin.volume,kind:'lava',crust:true,hotSkin:!extractable(skin.temperature??SOLIDUS)});}
+   for(const route of this.transit.values())for(const s of route.segments)if(s.volume>.001&&Math.floor(s.x/32)===cx&&Math.floor(s.z/32)===cz&&this.transitOpen(s.x,s.y,s.z)){
+    const idx=(s.z-chunk.position.z)*32+s.x-chunk.position.x;let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}
+    layer.set(idx,{bottom:s.y-.5,top:s.y-.5+s.volume,kind:'lava',crust:s.temperature<=SOLIDUS,hotSkin:!extractable(s.temperature),thermalBand:thermalBand(s.temperature)});
+   }
    chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);
   }
   this.lastUpdateMs=performance.now()-started;this.maxUpdateMs=Math.max(this.maxUpdateMs||0,this.lastUpdateMs);
@@ -711,6 +867,8 @@ export class RegionalLavaRuntime{
 
 export function validateLavaMemory(raw,invalid=()=>{throw Error('invalidRegionalLava');}){
  const result={};
+ if(raw.regionalMagmaTransit!==undefined)result.regionalMagmaTransit=validateMagmaTransit(raw.regionalMagmaTransit,invalid);
+ if(Array.isArray(raw.regionalMagmaPorts)&&raw.regionalMagmaPorts.length<=1024){const seen=new Set();result.regionalMagmaPorts=raw.regionalMagmaPorts.filter(p=>{if(!Array.isArray(p)||p.length!==3||p.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!Number.isFinite(p[2])||p[2]<.5||p[2]>75.5||p[2]%1!==.5)return false;const k=key(p[0],p[1]);if(seen.has(k))return false;seen.add(k);return true;}).map(p=>[...p]);}
  if(raw.regionalLavaSkins!==undefined){
   const rows=raw.regionalLavaSkins,seen=new Set();if(!Array.isArray(rows)||rows.length>4096)return invalid();
   result.regionalLavaSkins=rows.map(r=>{if(!Array.isArray(r)||r.length!==4||!r.every(Number.isFinite)||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||r[2]<.5||r[3]<=0||r[3]>.16+1e-8||r[2]+r[3]>79.5||Math.ceil(r[2]+r[3]-.5-1e-8)-.5>r[2]+1e-8||seen.has(key(r[0],r[1])))return invalid();seen.add(key(r[0],r[1]));return [...r];});
