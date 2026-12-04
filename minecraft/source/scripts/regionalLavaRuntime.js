@@ -1,9 +1,10 @@
 import {advanceMagmaTransit,admitMagmaTransit,transitVolume,validateMagmaTransit,MAX_TRANSIT_PATH,MAX_TRANSIT_SEGMENTS} from './magmaTransit.js';
+import {volcanicStress,relieveVolcanicStress,validateVolcanicCycles} from './volcanicCycle.js';
 import {RegionalLavaTerrain} from './regionalLavaTerrain.js';
 import {LAVA_PROFILE} from './liquidProfiles.js';
 // Bounded, separate surface lava domain. Water solver never receives lava.
 // Remote volumes are parked, and are restored by chunk without reseeding.
-import {regionalVolcanoAt,eruptionOutputBetween,magmaVoid,eruptionPhase} from './regionalVolcanism.js';
+import {regionalVolcanoAt,eruptionOutputBetween,magmaVoid,magmaIntrusion,eruptionPhase} from './regionalVolcanism.js';
 import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
@@ -38,7 +39,7 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.rockCursor=0;this.rockHeat=new Map();this.convertingBlock=null;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.transit=new Map();this.transitIndex=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
+ clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.rockCursor=0;this.rockHeat=new Map();this.convertingBlock=null;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.cycles=new Map();this.transit=new Map();this.transitIndex=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
  total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const skin of this.skins.values())volume+=skin.volume;for(const s of this.sources.values())volume+=(s.pending||0)+(s.connected?s.remaining:0);for(const route of this.transit.values())volume+=transitVolume(route);return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
@@ -180,6 +181,54 @@ export class RegionalLavaRuntime{
    }
   }
   return result;
+ }
+ cycleSnapshot(){return [...this.cycles].map(([id,s])=>[...coords(id),s.gas,s.stage,s.eruptions,s.fractures,s.cooldown]);}
+ restoreCycles(rows){for(const [x,z,gas,stage,eruptions,fractures,cooldown] of rows??[])this.cycles.set(key(x,z),{gas,stage,eruptions,fractures,cooldown});}
+ canFracture(site,x,y,z,position){
+  const w=this.world,chunk=this.loaded(x,z);
+  if(!chunk||!this.allowed(x,z)||!w.dataStore?.get||typeof w.removeBlock!=='function'||y<5||y>=w.chunkSize.height-1)return false;
+  if(position&&Math.hypot(x-position.x,z-position.z)<3&&Math.abs(y-position.y)<4)return false;
+  const i=(z-chunk.position.z)*32+x-chunk.position.x,surface=chunk.naturalWaterGround?.[i];
+  if(!Number.isFinite(surface)||!magmaIntrusion(site,x,z,y,surface)||![19,61,3].includes(w.getBlockId(x,y,z)))return false;
+  if(w.dataStore.get(chunk.position.x,chunk.position.z,x-chunk.position.x,y,z-chunk.position.z)!==undefined)return false;
+  const water=surfaceWater(w,x,z);if(water&&water.top>y-.5&&water.bottom<y+.5)return false;
+  // Do not open an underwater neighboring gallery or touch player edits.
+  for(const [dx,dz] of [[0,0],...SIDE]){
+   const nx=x+dx,nz=z+dz,c=this.loaded(nx,nz);
+   if(!c||!this.allowed(nx,nz))return false;
+   const wet=surfaceWater(w,nx,nz);if(wet&&wet.top>y-.5&&wet.bottom<y+.5)return false;
+   for(const dy of [-1,0,1])if(w.dataStore.get(c.position.x,c.position.z,nx-c.position.x,y+dy,nz-c.position.z)!==undefined)return false;
+  }
+  return true;
+ }
+ fractureNaturalRoute(site,port,route,position,stress){
+  // One natural obstruction per event. No uncontrolled terrain carving,
+  // no player-built plugs, and no edits in unloaded territory.
+  if(stress.gas<.88||stress.cooldown>0||stress.pressure<.65)return false;
+  const candidates=[];
+  if(route?.prefix?.length){
+   const points=[...route.prefix,...route.segments.map(s=>[s.x,s.y,s.z]),[route.outlet.x,route.outlet.y,route.outlet.z]];
+   for(let i=1;i<points.length-1;i++){
+    const [x,y,z]=points[i],a=points[i-1],b=points[i+1];
+    if(this.transitOpen(...a)&&this.transitOpen(...b))candidates.push([x,y,z]);
+   }
+  }
+  // Existing magmatic intrusion: open a one-block bridge between two
+  // inspected empty spaces, starting from the actual chamber/shaft.
+  const start=Math.floor(port.bottom+.5),end=Math.min(start+18,this.world.chunkSize.height-2);
+  for(let y=start;y<=end;y++)for(const [dx,dz] of SIDE){
+   const x=port.x+dx,z=port.z+dz;
+   if(this.transitOpen(port.x,y,port.z)&&this.transitOpen(x+dx,y,z+dz))candidates.push([x,y,z]);
+  }
+  for(const [x,y,z] of candidates){
+   if(y-.5-port.bottom>=stress.pressure*96||!this.canFracture(site,x,y,z,position))continue;
+   if(this.world.removeBlock(x,y,z)){
+    this.terrain.invalidate(x,z);this.mark(x,z);
+    if(route)this.routeConnected(route);
+    this.engine.onChange();return true;
+   }
+  }
+  return false;
  }
  skinSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.bottom,s.volume]);}
  skinTemperatureSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.temperature??SOLIDUS]);}
@@ -555,8 +604,10 @@ export class RegionalLavaRuntime{
    // The connected chamber supports the port, but an empty or frozen port
    // cannot admit new magma even if its neighbors are still hot.
    const pressureVolume=Math.max(volume,Math.min(port.cap,chamber.fill*port.cap));
-   source.pressure=magmaPressure(pressureVolume,port.cap,activity.pressure);
-   const integral=eruptionOutputBetween(site,from,now);
+   let stress=volcanicStress(this.cycles.get(id),{state:site.state,phase:activity,fill:pressureVolume/port.cap,molten:chamber.molten,temperature:chamber.temperature,elapsed,blocked:source.blocked??true});
+   this.cycles.set(id,stress);
+   source.pressure=Math.max(magmaPressure(pressureVolume,port.cap,activity.pressure),stress.pressure);
+   const integral=Math.max(eruptionOutputBetween(site,from,now),stress.stage==='eruption'||stress.stage==='blocked'?Math.min(elapsed,2)*stress.gas*.5:0);
    source.blocked=true;source.outflow=0;source.admitted=0;
    let route=this.transit.get(id);
    // Existing parcels advance before new magma is admitted. Unknown chunks
@@ -564,6 +615,7 @@ export class RegionalLavaRuntime{
    if(route){
     const moved=this.advanceTransit(id,route,Math.min(2,Math.max(dt,elapsed)),port.bottom+source.pressure*96);
     source.outflow=moved.out;
+    if(moved.out>0){stress=relieveVolcanicStress(stress,moved.out,chamber.capacity);this.cycles.set(id,stress);}
     if(moved.changed)this.engine.onChange();
     if(transitVolume(route)===0&&!route.prefix?.length){this.unregisterTransit(id,route);route=null;}
    }
@@ -590,6 +642,9 @@ export class RegionalLavaRuntime{
       source.blocked=route.segments.some(s=>s.volume>0&&s.temperature<=SOLIDUS);
      }
     }
+   }
+   if(source.blocked&&!port.remote&&this.fractureNaturalRoute(site,port,route,position,stress)){
+    stress={...stress,fractures:Math.min(1000000,stress.fractures+1),cooldown:30,gas:Math.max(0,stress.gas-.12)};this.cycles.set(id,stress);
    }
    if(elapsed||admitted||source.outflow)this.engine.onChange();
   }
@@ -867,6 +922,7 @@ export class RegionalLavaRuntime{
 
 export function validateLavaMemory(raw,invalid=()=>{throw Error('invalidRegionalLava');}){
  const result={};
+ if(raw.regionalVolcanicCycles!==undefined)result.regionalVolcanicCycles=validateVolcanicCycles(raw.regionalVolcanicCycles);
  if(raw.regionalMagmaTransit!==undefined)result.regionalMagmaTransit=validateMagmaTransit(raw.regionalMagmaTransit,invalid);
  if(Array.isArray(raw.regionalMagmaPorts)&&raw.regionalMagmaPorts.length<=1024){const seen=new Set();result.regionalMagmaPorts=raw.regionalMagmaPorts.filter(p=>{if(!Array.isArray(p)||p.length!==3||p.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||!Number.isFinite(p[2])||p[2]<.5||p[2]>75.5||p[2]%1!==.5)return false;const k=key(p[0],p[1]);if(seen.has(k))return false;seen.add(k);return true;}).map(p=>[...p]);}
  if(raw.regionalLavaSkins!==undefined){
