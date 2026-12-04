@@ -41,7 +41,7 @@ test('connected reserve is debited through the real chamber; blocked outlet reta
  const clock={day:7,timeMs:420000},now=(clock.day-1)*1200+clock.timeMs/1000,id='10,10';
  // active cycle t=.79375, pressure near its maximum
  r.connectedSupply(id,site,undefined,{x:20,y:40,z:20},clock,now,1);
- const s=r.sources.get(id);assert.ok(s.connected);assert.ok(s.outflow>0);assert.ok(r.cells.get('10,10,7.5').volume<4.035);
+ const s=r.sources.get(id);assert.ok(s.connected);assert.ok(s.admitted>0);assert.equal(s.outflow,0);assert.ok(r.transitSnapshot().length);assert.equal(r.cells.get('11,10,30.5')?.volume??0,0);assert.ok(r.cells.get('10,10,7.5').volume<4.035);
  assert.ok(Math.abs(r.balanceError())<1e-8);
  blocks.set('10,18,10',19);const prior=r.total(),generated=r.ledger.deepGenerated,out=r.cells.get('11,10,30.5')?.volume??0;
  r.connectedSupply(id,site,s,{x:20,y:40,z:20},{day:7,timeMs:421000},now+1,1);
@@ -81,4 +81,14 @@ test('empty connected reservoir renews its deep magma without inventing cell mas
  r.sources.set('10,10',source);
  r.connectedSupply('10,10',site,source,{x:20,y:40,z:20},{day:1,timeMs:100000},100,1);
  assert.ok(r.total()>0);assert.ok(r.ledger.deepGenerated>0);assert.ok(Math.abs(r.balanceError())<1e-8);
+});
+
+test('magma transit saves exact mass and cannot reach crater in its first step',()=>{
+ const {r,site}=fixture(),clock={day:7,timeMs:420000},now=7620;
+ r.add(10,10,7.5,4);r.ledger.initial=4;
+ r.connectedSupply('10,10',site,undefined,{x:20,y:40,z:20},clock,now,1);
+ const rows=r.transitSnapshot();assert.ok(rows.length===1);assert.ok(rows[0][3].length>5);
+ const copy=fixture().r;copy.restoreTransit(validateLavaMemory({regionalMagmaTransit:rows}).regionalMagmaTransit);
+ assert.deepEqual(copy.transitSnapshot(),rows);assert.ok(Math.abs(copy.balanceError())<1e-9);
+ assert.throws(()=>validateLavaMemory({regionalMagmaTransit:[[10,10,[10,20,10],[[10,18,10,2,1000]]]]}));
 });
