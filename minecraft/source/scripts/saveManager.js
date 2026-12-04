@@ -505,7 +505,9 @@ export class SaveManager {
       const rightObjectId = player.rightObjectId === undefined ? 21 : player.rightObjectId;
       if(!['basic_pickaxe','wood_pickaxe','stone_pickaxe','iron_pickaxe','saw','sword','broom','spear'].includes(equippedToolId) ||
          ![18,21,22,23,24,25,26,null].includes(rightObjectId))invalidFile();
-      const lastSafePosition=player.lastSafePosition==null?null:validateVector(player.lastSafePosition,3,-1000000,1000000);
+      // A recovery hint is optional metadata, never grounds to reject an entire world.
+      const hint=player.lastSafePosition;
+      const lastSafePosition=Array.isArray(hint)&&hint.length===3&&hint.every(v=>Number.isFinite(v)&&Math.abs(v)<=1000000)?[...hint]:null;
       normalized.player = { position, quaternion, respawnPoint, ...(lastSafePosition?{lastSafePosition}:{}), mineMode: player.mineMode===undefined ? player.activeBlockId===0 : player.mineMode, activeBlockId: player.activeBlockId, equippedToolId, rightObjectId,
         maxSpeed: player.maxSpeed, jumpSpeed: player.jumpSpeed, inventory: validateInventory(player.inventory) };
     }

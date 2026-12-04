@@ -3,11 +3,17 @@ import { createServer } from 'node:http';
 import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
 import assert from 'node:assert/strict';
-const root=resolve('dist');
+const candidate=resolve('dist');
+const previous=process.env.MINECRAFT_PREVIOUS_DIST;
+let root=candidate;
+const mount='/modojuego/minecraft/';
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.glb':'model/gltf-binary','.gltf':'model/gltf+json','.ttf':'font/ttf','.bin':'application/octet-stream'};
 const server=createServer(async(req,res)=>{
  try{
-  let path=resolve(root,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));
+  const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+  if(!pathname.startsWith(mount)){res.writeHead(404);return res.end();}
+  let path=resolve(root,pathname.slice(mount.length));
+  res.setHeader('cache-control','no-store');
   if(path!==root&&!path.startsWith(root+sep)){res.writeHead(403);return res.end();}
   if((await stat(path)).isDirectory())path=resolve(path,'index.html');
   res.setHeader('content-type',types[extname(path)]||'application/octet-stream');
@@ -19,12 +25,13 @@ let browser;
 try{
  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader','--no-sandbox']});
  const page=await browser.newPage({viewport:{width:960,height:600}});
+ const url='http://127.0.0.1:'+server.address().port+mount;
  page.setDefaultTimeout(120000);
  const errors=[];
  page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.stack);});
  page.on('console',m=>{if(m.type()==='error')console.error('BROWSER',m.text());});
  page.on('response',r=>{if(r.status()>=400&&r.url().endsWith('.js'))errors.push('Script HTTP '+r.status()+': '+r.url());});
- await page.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'domcontentloaded'});
+ await page.goto(url,{waitUntil:'domcontentloaded'});
  await page.locator('.world-row.active').waitFor();
  assert.equal(errors.length,0,errors.join('\n'));
  console.log('Initial world restored:',await page.locator('#active-world-name').innerText());
@@ -42,6 +49,78 @@ try{
  await page.keyboard.up('w');
  assert.equal(errors.length,0,errors.join('\n'));
  console.log('World creation, reload, gameplay startup and keyboard input passed');
+ if(previous){
+  // Separate synthetic profile, same origin and IndexedDB across both releases.
+  const migration=await browser.newPage({viewport:{width:960,height:600}});
+  migration.setDefaultTimeout(120000);
+  const failures=[];
+  migration.on('pageerror',e=>{failures.push(e.message);console.error('MIGRATION PAGE ERROR',e.stack);});
+  migration.on('response',r=>{if(r.status()>=400&&/\\.(js|css)$/.test(r.url()))failures.push('HTTP '+r.status()+': '+r.url());});
+  const healthy=()=>assert.equal(failures.length,0,failures.join('\n'));
+  const active=async name=>migration.waitForFunction(n=>document.querySelector('#active-world-name')?.textContent.includes(n),name,{timeout:120000});
+  const read=()=>migration.evaluate(async()=>{
+   const db=await new Promise((ok,no)=>{const r=indexedDB.open('minecraftjs_world_storage',1);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
+   try{
+    const get=key=>new Promise((ok,no)=>{const r=db.transaction('records','readonly').objectStore('records').get(key);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
+    const index=JSON.parse(await get('minecraftjs_worlds_v2'));
+    const worlds={};for(const w of index.worlds)worlds[w.name]=JSON.parse(await get('minecraftjs_slot_'+w.id));
+    return {index,worlds};
+   }finally{db.close();}
+  });
+  const create=async(name,type)=>{
+   await migration.locator('#regional-mode').selectOption(type==='custom'?'custom':'all');
+   if(type!=='custom')await migration.locator('#new-world-type').selectOption(type);
+   await migration.locator('#new-world-name').fill(name);
+   await migration.locator('#new-world-seed').fill('2397');
+   await migration.locator('#create-world').click();await active(name);healthy();
+  };
+  const play=async()=>{
+   await migration.locator('#start-game').click();
+   await migration.waitForFunction(()=>document.querySelector('#overlay')?.hidden===true);
+   const elapsed=await migration.locator('#timer-session').innerText();
+   await migration.keyboard.down('w');
+   await migration.waitForFunction(t=>document.querySelector('#timer-session')?.textContent!==t,elapsed,{timeout:60000});
+   await migration.keyboard.up('w');
+   await migration.evaluate(()=>document.exitPointerLock());
+   await migration.waitForFunction(()=>!document.querySelector('#overlay')?.hidden);
+   healthy();
+  };
+  const switchTo=async name=>{
+   const row=migration.locator('.world-row').filter({has:migration.locator('strong',{hasText:name})});
+   if(!await row.evaluate(e=>e.classList.contains('active')))await row.locator('.world-actions button').first().click();
+   await active(name);healthy();
+  };
+  await page.close();
+  root=resolve(previous);
+  await migration.goto(url,{waitUntil:'domcontentloaded'});
+  await migration.locator('.world-row.active').waitFor();
+  assert.match(await migration.locator('.menu-edition').innerText(),/15\.6\.12$/);
+  await create('Regional 12 fixture','custom');
+  await play();
+  await create('Lava 12 fixture','lava');
+  await switchTo('Regional 12 fixture');
+  const before=await read();
+  assert.equal(before.worlds['Regional 12 fixture'].world.regions.volcanoVersion,1);
+  assert.equal(before.worlds['Lava 12 fixture'].world.type,'lava');
+  root=candidate;
+  await migration.reload({waitUntil:'domcontentloaded'});await active('Regional 12 fixture');
+  assert.match(await migration.locator('.menu-edition').innerText(),/15\.6\.13$/);
+  await play();
+  await switchTo('Lava 12 fixture');await play();
+  await switchTo('Regional 12 fixture');
+  const after=await read();
+  for(const name of ['Regional 12 fixture','Lava 12 fixture']){
+   assert.equal(after.worlds[name].world.params.seed,before.worlds[name].world.params.seed);
+   assert.deepEqual(after.worlds[name].world.regions,before.worlds[name].world.regions);
+   assert.deepEqual(after.worlds[name].world.blocks,before.worlds[name].world.blocks);
+  }
+  console.log('12 -> 13 same-origin IndexedDB migration, regional and lava worlds, clock and controls passed');
+  root=resolve(previous);
+  await migration.reload({waitUntil:'domcontentloaded'});await active('Regional 12 fixture');
+  await play();await switchTo('Lava 12 fixture');await play();
+  console.log('13 -> 12 rollback with the same saves passed');healthy();
+  await migration.close();
+ }
 }finally{
  await browser?.close();
  await new Promise(r=>server.close(r));

@@ -1244,3 +1244,9 @@ test('format 30 reads format 28 and persists connected magma source marker',asyn
  assert.deepEqual(x.saves.decode(imported).world.hydrology.regionalLavaSources,raw.world.hydrology.regionalLavaSources);
  raw.world.hydrology.regionalLavaSources[0][5]=2;assert.throws(()=>x.saves.decode(raw));
 });
+
+ test('optional safe respawn hint cannot invalidate a saved world',()=>{
+ const {saves}=fixture();const raw=saves.createSnapshot();
+ for(const hint of [undefined,null,[],[1,2],['1',2,3],[1,2,1000001],{}]){raw.player.lastSafePosition=hint;assert.equal(saves.decode(raw).player.lastSafePosition,undefined);}
+ raw.player.lastSafePosition=[10,20,30];assert.deepEqual(saves.decode(raw).player.lastSafePosition,[10,20,30]);
+ });

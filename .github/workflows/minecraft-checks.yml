@@ -32,7 +32,10 @@ jobs:
       - name: Smoke test in Chromium
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
-          node benchmarks/browserStartup.mjs
+          git fetch --depth=1 origin 0da021f35f59fe5867f2b669f72975b3e6b69a79
+          mkdir -p "$RUNNER_TEMP/minecraft-v12"
+          git archive 0da021f35f59fe5867f2b669f72975b3e6b69a79 minecraft | tar -xf - -C "$RUNNER_TEMP/minecraft-v12"
+          MINECRAFT_PREVIOUS_DIST="$RUNNER_TEMP/minecraft-v12/minecraft" node benchmarks/browserStartup.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: minecraft-11.8.2-preview
