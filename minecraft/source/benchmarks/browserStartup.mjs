@@ -87,10 +87,19 @@ try{
    throw Error('Create '+name+' did not start; storage busy or menu unavailable');
   };
   const play=async()=>{
-   for(let attempt=0;attempt<8;attempt++){
-    await migration.locator('#start-game').click();
-    try{await migration.waitForFunction(()=>document.querySelector('#overlay')?.hidden===true,{},{timeout:2000});break;}catch(e){if(attempt===7)throw e;}
+   // The pointer-lock request completes asynchronously in Chromium. A
+   // delayed success can hide the menu between attempts. Never click it
+   // again once gameplay has started, and verify real pointer lock.
+   const playing=()=>migration.evaluate(()=>!!document.pointerLockElement&&document.querySelector('#overlay')?.hidden===true);
+   for(let attempt=0;attempt<5;attempt++){
+    if(await playing())break;
+    try{
+     if(await migration.locator('#start-game').isVisible())await migration.locator('#start-game').click({timeout:3000});
+     await migration.waitForFunction(()=>!!document.pointerLockElement&&document.querySelector('#overlay')?.hidden===true,{},{timeout:15000});
+     break;
+    }catch(e){if(await playing())break;if(attempt===4)throw e;}
    }
+   assert.ok(await playing(),'gameplay must have pointer lock and a hidden menu');
    const elapsed=await migration.locator('#timer-session').innerText();
    await migration.keyboard.down('w');
    await migration.waitForFunction(t=>document.querySelector('#timer-session')?.textContent!==t,elapsed,{timeout:60000});
