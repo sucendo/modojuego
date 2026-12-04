@@ -2,7 +2,7 @@
 
 ## Estado actual
 
-**v0.15.3 · PRE-RELEASE**
+**v0.15.4 · PRE-RELEASE**
 
 APEX todavía no se considera una versión pública estable. Mientras el proyecto siga en esta fase, todas las versiones permanecerán bajo la rama mayor `0.x`.
 
@@ -20,7 +20,7 @@ Los identificadores históricos largos anteriores se conservan únicamente en el
 
 La versión visible y el build interno son conceptos separados. `APP_VERSION` identifica la versión funcional; `APP_BUILD` identifica una compilación concreta para diagnóstico y telemetría.
 
-Build actual: `2026.11.14.153` (v0.15.3).
+Build actual: `2026.12.04.154` (v0.15.4).
 
 El index público carga el simulador mantenido en `apex.html` con una única serie de fragmentos en `parts/`. La copia estable 6A se abre desde `perf6a-preview.html` y congela los archivos del commit `765d0b2` dentro de `stable/6a/`. Esta carpeta es una instantánea de la versión publicada. El desarrollo continúa en los archivos de la raíz de APEX.
 
