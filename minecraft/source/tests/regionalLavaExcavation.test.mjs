@@ -148,3 +148,15 @@ test('deep falls cross a chunk boundary and keep their finite supply while the r
  assert.ok(volume(r,32,10,1.5)>first);assert.ok(Math.abs(r.balanceError())<1e-9);
  assert.ok(r.cells.get('32,10,1.5').fallTop>10.5);
 });
+
+test('hot basal layer becomes one standard rock voxel while liquid remains above, without creating mass',()=>{
+ const {world,r,edits}=fixture();isolate(edits);r.hotChamber=()=>false;
+ world.addBlock=(x,y,z,id)=>{if(r.crustAt(x,y,z)&&!r.isSolidifyingAt(x,y,z))return false;if(world.getBlockId(x,y,z)!==0)return false;edits.set([x,y,z].join(','),id);return true;};
+ world.replaceBlock=(x,y,z,id)=>{edits.set([x,y,z].join(','),id);return true;};
+ r.add(10,10,10.5,2,5,1100);r.ledger.initial=2;r.cells.get('10,10,10.5').baseT=650;
+ r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
+ assert.equal(world.getBlockId(10,11,10),61);assert.ok(r.rockTemperatureAt(10,11,10)>=100);
+ assert.equal(volume(r,10,10,11.5),1);assert.ok(r.cells.get('10,10,11.5').temperature>700);assert.ok(Math.abs(r.balanceError())<1e-9);
+ r.cells.clear();r.rockHeat.clear();r.rockHeat.set('10,11,10',{x:10,y:11,z:10,temperature:99,formed:true});
+ r.updateRockHeat(.5,{});assert.equal(world.getBlockId(10,11,10),19);assert.equal(r.rockTemperatureAt(10,11,10),0);
+});

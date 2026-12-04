@@ -71,3 +71,11 @@ test('unobserved terrain stays closed and saved dam/bridge clearance survives un
  chunks.clear();for(let i=0;i<6;i++)r.update(.5,{x:1000,y:20,z:1000},{day:1,timeMs:i*500});
  assert.equal([...r.cells.values()].some(c=>c.x>=32),false);assert.equal(r.total(),2);assert.ok(r.terrain.misses>0);
 });
+
+test('adjacent molten columns share averaged edge heights without changing stored volumes',()=>{
+ const cells=new Map([[0,{bottom:10.5,top:11.1,kind:'lava'}],[1,{bottom:10.5,top:11.3,kind:'lava'}]]);
+ const a=regionalLavaGeometry(cells,2,()=>0,()=>null);
+ const shared=[];for(let i=0;i<a.length;i+=3)if(a[i]===.5&&a[i+1]>11)shared.push(a[i+1]);
+ assert.ok(shared.length>0);assert.ok(shared.every(y=>Math.abs(y-11.2)<1e-8));
+ assert.equal(cells.get(0).top,11.1);assert.equal(cells.get(1).top,11.3);
+});

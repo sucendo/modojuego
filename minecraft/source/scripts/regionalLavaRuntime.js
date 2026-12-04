@@ -77,7 +77,7 @@ export class RegionalLavaRuntime{
    }
    const old=s.temperature;s.temperature=rockThermalStep(old,Number.isFinite(ambient)?ambient:15,step,adjacent);changed||=old!==s.temperature;
    if(extractable(s.temperature)&&s.formed&&id===61){
-    if(this.world.replaceBlock?.(s.x,s.y,s.z,19,false)!==false){this.rockHeat.delete(k);changed=true;this.mark(s.x,s.z);}
+    if(this.world.replaceBlock?.(s.x,s.y,s.z,19,false)===true){this.rockHeat.delete(k);changed=true;this.mark(s.x,s.z);}
    }else if(!s.formed&&s.temperature<30){this.rockHeat.delete(k);changed=true;}
   }
   this.rockCursor+=Math.min(48,rocks.length);return changed;

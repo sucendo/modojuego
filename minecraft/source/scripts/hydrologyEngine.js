@@ -878,7 +878,7 @@ export class HydrologyEngine {
     const lavaState={
         ...(this.regionalLava.cells.size?{regionalLava:this.regionalLava.snapshot()}:{}),
         regionalLavaActivation:[...this.regionalLava.activation],regionalLavaTerrain:this.regionalLava.terrain.snapshot(),regionalLavaSeeds:[...this.regionalLava.seededChunks],regionalLavaSources:[...this.regionalLava.sources].map(([k,v])=>[...k.split(',').map(Number),v.remaining,v.pending||0,v.lastTime??null,...(v.connected?[1]:[])]),
-        ...(this.regionalLava.rockHeat.size?{regionalLavaRockHeat:this.regionalLava.rockHeatSnapshot()}:{}),regionalLavaBasalHeat:this.regionalLava.basalSnapshot(),
+        ...(this.regionalLava.rockHeat.size?{regionalLavaRockHeat:this.regionalLava.rockHeatSnapshot()}:{}),...(this.regionalLava.cells.size?{regionalLavaBasalHeat:this.regionalLava.basalSnapshot()}:{}),
         ...(this.regionalLava.skins.size?{regionalLavaSkins:this.regionalLava.skinSnapshot(),regionalLavaSkinTemperatures:this.regionalLava.skinTemperatureSnapshot()}:{}),
     };
     if (this.world?.hybrid?.hydrographyVersion >= 1)
