@@ -131,7 +131,7 @@ test('real generated active magma chamber stays hot even if an old save marked i
  r.update(.5,pos,{day:1,timeMs:0});assert.ok(cell.cool<25);assert.ok(Math.abs(r.balanceError())<1e-8);world.disposeChunks();
 });
 
-test('seed 2397 old volcanic profile can resume feeding without changing generated terrain',()=>{
+test('seed 2397 old volcanic profile migrates the saved reserve into a real chamber',()=>{
  const world=new World();world.params.seed=2397;world.drawDistance=0;world.asyncLoading=false;world.chunkSize.height=80;world.terrainVersion=6;
  Object.assign(world.params.terrain,{scale:115,magnitude:11,offset:9,waterOffset:3});
  world.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};world.hybridProtectedSet=new Set(['1,1']);
@@ -140,10 +140,21 @@ test('seed 2397 old volcanic profile can resume feeding without changing generat
  const cx=Math.floor(site.x/32),cz=Math.floor(site.z/32);world.generateChunk(cx,cz,true);
  const chunk=world.getChunk(cx,cz),r=world.hydrology.regionalLava;assert.ok(chunk.regionalLavaColumns?.size);
  const id=Math.round(site.x)+','+Math.round(site.z);r.seededChunks.add(cx+','+cz);chunk.regionalLavaRuntimeOwned=true;
- const before=chunk.voxels.ids.slice(),clock={day:41,timeMs:736188};
- r.supply({x:site.x,y:65,z:site.z},clock,.5);
- assert.ok(r.sources.has(id));assert.ok(r.cells.size>0);assert.deepEqual(chunk.voxels.ids,before);
+ const clock={day:45,timeMs:524321};
+ const now=(clock.day-1)*1200+clock.timeMs/1000;
+ r.sources.set(id,{remaining:18.962250609495765,pending:231.00951946457002,lastTime:now});
+ r.ledger.initial=231.00951946457002;
+ const port=r.chamberPort(site);assert.ok(port);assert.ok(port.bottom<17);
+ const before=chunk.voxels.ids.slice();
+ r.supply({x:-278.84,y:7.25,z:963.29},clock,.5);
+ assert.ok(r.sources.get(id).connected);
+ assert.ok(r.cells.get(id+','+port.bottom)?.volume>=2.99);
+ assert.ok(r.hotChamber(r.cells.get(id+','+port.bottom),port));
+ assert.deepEqual(chunk.voxels.ids,before);
+ const total=r.total(),initial=r.ledger.initial;
+ r.supply({x:-278.84,y:7.25,z:963.29},clock,.5);
+ assert.ok(Math.abs(r.total()-total)<1e-8);assert.equal(r.ledger.initial,initial);
  assert.ok(Math.abs(r.balanceError())<1e-8);
- const state=JSON.parse(JSON.stringify(world.hydrology.snapshot()));world.hydrology.restore(state);assert.ok(r.sources.has(id));assert.ok(Math.abs(r.balanceError())<1e-8);
+ const state=JSON.parse(JSON.stringify(world.hydrology.snapshot()));world.hydrology.restore(state);assert.ok(r.sources.get(id).connected);assert.ok(Math.abs(r.total()-total)<1e-8);assert.ok(Math.abs(r.balanceError())<1e-8);
  world.disposeChunks();
 });
