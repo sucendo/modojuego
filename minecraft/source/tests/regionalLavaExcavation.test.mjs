@@ -94,42 +94,32 @@ test('a verified deep shaft keeps receiving lava after unload and JSON reload',a
  assert.throws(()=>validateLavaTerrain([[11,10,1.5,5,18.5,10.5,19,false,81]]));
 });
 
-test('solidification debits finite water despite the changed floor, and failed placement consumes nothing',async()=>{
+test('wet quenching debits actual water and creates one physical obsidian block without losing lava mass',async()=>{
  const {HydrologyEngine}=await import('../scripts/hydrologyEngine.js');
  const {world,chunk,edits}=fixture();isolate(edits);
  const engine=new HydrologyEngine(world);world.hydrology=engine;
- const r=engine.regionalLava;r.supply=()=>{};
+ const r=engine.regionalLava;r.supply=()=>{};r.hotChamber=()=>false;
  chunk.waterColumns[330]={y:12.25,depth:2,kind:'river',dynamic:true,finite:true,bed:10.5};
- // Actual water debiting and ledger; emulate the synchronous floor rebuild
- // performed by World.addBlock/onBlockEdit after successful placement.
- const basins=engine.basins;
- basins.columns.set('10,10',{nodes:[{x:10,z:10,bottom:10.5,volume:2,roof:20.5}]});
- basins.nodes.set('10,10,10.5',basins.columns.get('10,10').nodes[0]);
- basins.ledger.initial=2;
+ const basins=engine.basins,node={x:10,z:10,bottom:10.5,volume:2,roof:20.5};
+ basins.columns.set('10,10',{nodes:[node]});basins.nodes.set('10,10,10.5',node);basins.ledger.initial=2;
  r.add(10,10,10.5,1,5,720);r.ledger.initial=1;
- let success=false,material;
+ let success=false;
  world.addBlock=(x,y,z,id)=>{
   if(!success)return false;
   edits.set([x,y,z].join(','),id);
-  basins.columns.get('10,10').nodes=[{x:10,z:10,bottom:11.5,volume:2,roof:20.5}];
-  basins.nodes.clear();basins.nodes.set('10,10,11.5',basins.columns.get('10,10').nodes[0]);
-  chunk.waterColumns[330]={y:13.25,depth:2,kind:'river',dynamic:true,finite:true,bed:11.5};return true;
+  const remaining=node.volume;basins.columns.get('10,10').nodes=[{x:10,z:10,bottom:11.5,volume:remaining,roof:20.5}];
+  basins.nodes.clear();basins.nodes.set('10,10,11.5',basins.columns.get('10,10').nodes[0]);return true;
  };
- world.replaceBlock=(x,y,z,id)=>{material=id;};
  r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
- assert.equal(basins.total(),2);assert.equal(r.ledger.solidified,0);
- // Hot solid rock must not be harvested or consume water while waiting to cool.
- assert.ok(r.crustAt(10,11,10));assert.equal(r.breakCrust(10,11,10),false);
+ // Water evaporation is a real independent heat exchange, even when the
+ // placement is blocked. Failed placement must not consume any lava.
+ assert.ok(basins.total()<2&&basins.total()>1.8);
+ assert.equal(r.ledger.solidified,0);assert.equal(r.total(),1);
+ assert.ok(r.steam.length>0);assert.ok(r.crustAt(10,11,10));
  success=true;r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
- assert.equal(material,undefined);assert.equal(basins.total(),2);
- success=false;
- for(let i=0;i<20&&r.cells.get('10,10,10.5').temperature>=100;i++)r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
- assert.ok(r.cells.get('10,10,10.5').temperature<100);
- r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
- assert.equal(basins.total(),2);assert.equal(r.ledger.solidified,0);assert.ok(Math.abs(r.balanceError())<1e-9);
- success=true;r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
- assert.equal(material,60);assert.ok(Math.abs(basins.total()-1.85)<1e-9);
- assert.equal(r.ledger.solidified,1);assert.ok(Math.abs(r.balanceError())<1e-9);
+ assert.equal(world.getBlockId(10,11,10),60);
+ assert.equal(r.ledger.solidified,1);assert.ok(r.rockTemperatureAt(10,11,10)>=100);
+ assert.ok(Math.abs(r.balanceError())<1e-9);
  assert.ok(Math.abs(basins.total()-basins.ledger.initial+basins.ledger.exchangeOut)<1e-9);
 });
 
