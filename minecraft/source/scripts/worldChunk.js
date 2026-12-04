@@ -1194,6 +1194,7 @@ export class WorldChunk extends THREE.Group {
       // Standard worlds do not track exposed water banks; avoid a redundant
       // voxel read for every block generated in those older terrain versions.
       const before=this.hydrologyGround?this.voxels.id(x,y,z):null;
+      if(this.rockHeatTints?.size&&this.voxels.id(x,y,z)!==id)this.rockHeatTints.delete(this.voxels.index(x,y,z));
       this.voxels.setId(x,y,z,id);
       if(id!==blocks.empty.id && y>this.maxFilledY)this.maxFilledY=y;
       if(this.hydrologyGround && before!==id){
