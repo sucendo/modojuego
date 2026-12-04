@@ -150,11 +150,25 @@ test('seed 2397 old volcanic profile migrates the saved reserve into a real cham
  assert.ok(r.sources.get(id).connected);
  assert.ok(r.cells.get(id+','+port.bottom)?.volume>=2.99);
  assert.ok(r.hotChamber(r.cells.get(id+','+port.bottom),port));
+ const chamberCells=[...r.cells.values()].filter(c=>c.bottom<17);
+ assert.ok(chamberCells.length>=8,'legacy migration must fill a visible pool, not just the port');
+ assert.ok(chamberCells.reduce((v,c)=>v+c.volume,0)>=15);
+ assert.ok(chamberCells.every(c=>c.temperature>=1000));
  assert.deepEqual(chunk.voxels.ids,before);
  const total=r.total(),initial=r.ledger.initial;
  r.supply({x:-278.84,y:7.25,z:963.29},clock,.5);
  assert.ok(Math.abs(r.total()-total)<1e-8);assert.equal(r.ledger.initial,initial);
  assert.ok(Math.abs(r.balanceError())<1e-8);
  const state=JSON.parse(JSON.stringify(world.hydrology.snapshot()));world.hydrology.restore(state);assert.ok(r.sources.get(id).connected);assert.ok(Math.abs(r.total()-total)<1e-8);assert.ok(Math.abs(r.balanceError())<1e-8);
+ // Simulate a v15.6.18 save with only three units in the central port.
+ const sparse={...state,regionalLava:state.regionalLava.filter(c=>c[0]===Math.round(site.x)&&c[1]===Math.round(site.z)&&c[2]===port.bottom).map(c=>{const row=[...c];row[3]=3;return row;}),regionalLavaSources:[[Math.round(site.x),Math.round(site.z),18.962250609495765,231.00951946457002,now,1]]};
+ world.hydrology.restore(sparse);
+ assert.equal(r.cells.size,1);
+ const sparseTotal=r.total();
+ r.supply({x:-278.84,y:7.25,z:963.29},{day:45,timeMs:526321},.5);
+ assert.ok(r.cells.size>1,'already connected save must receive distributed magma');
+ assert.ok(Math.abs(r.total()-sparseTotal-r.ledger.deepGenerated)<1e-8);
+ assert.ok(Math.abs(r.balanceError())<1e-8);
+ assert.deepEqual(chunk.voxels.ids,before);
  world.disposeChunks();
 });
