@@ -947,6 +947,11 @@ export class WorldChunk extends THREE.Group {
       if(positions.length)mesh.instanceMatrix.needsUpdate=true;
       this.add(mesh);
     }
+    // Restore existing hot-rock tints after a mesh rebuild.
+    for(const [encoded,rgb] of this.rockHeatTints??[]){
+      const z=encoded%this.size.width,t=(encoded-z)/this.size.width,y=t%this.size.height,x=(t-y)/this.size.height;
+      this.setRockHeatTint(x,y,z,rgb);
+    }
     // One lookup per column, not per voxel, and only on mesh generation.
     if(this.soilLookup)for(let x=0;x<this.size.width;x++)for(let z=0;z<this.size.width;z++){
       const r=this.soilLookup(this.position.x+x,this.position.z+z);
@@ -954,6 +959,19 @@ export class WorldChunk extends THREE.Group {
     }
   }
 
+  setRockHeatTint(x,y,z,rgb){
+    const id=this.getBlockId(x,y,z);
+    if(![3,19,57,58,59,60,61].includes(id))return false;
+    const r=this.soilLookup?.(this.position.x+x,this.position.z+z);
+    const moisture=r?.y===y&&this.getBlockId(x,y+1,z)===0?r.tint:1;
+    this.rockHeatTints??=new Map();
+    const k=this.voxels.index(x,y,z);
+    if(rgb.every(v=>v===1))this.rockHeatTints.delete(k);else this.rockHeatTints.set(k,rgb);
+    const index=this.getBlock(x,y,z)?.instanceId;
+    if(!Number.isInteger(index)||index<0)return false;
+    const mesh=this.children.find(m=>m.isInstancedMesh&&Number(m.name)===id);
+    return mesh&&index<mesh.count?setInstanceTint(mesh,index,rgb.map(v=>v*moisture),soilColorAttribute):false;
+  }
   setSoilTint(x,y,z,tint){
     const id=this.getBlockId(x,y,z);
     if(!moistureSupported(id))return false;
@@ -961,7 +979,8 @@ export class WorldChunk extends THREE.Group {
     if(!Number.isInteger(index)||index<0)return false;
     const mesh=this.children.find(m=>m.isInstancedMesh&&Number(m.name)===id);
     if(!mesh||index>=mesh.count)return false;
-    return setInstanceTint(mesh,index,tint,soilColorAttribute);
+    const rgb=this.rockHeatTints?.get(this.voxels.index(x,y,z));
+    return setInstanceTint(mesh,index,rgb?rgb.map(v=>v*tint):tint,soilColorAttribute);
   }
 
   /** Natural ice is in the same voxel as its actual geometry and hitbox.
@@ -1152,10 +1171,11 @@ export class WorldChunk extends THREE.Group {
       this.setBlockMatrix(matrix,x,y,z,block.id);
       mesh.setMatrixAt(instanceId, matrix);
       // Reset a recycled slot and restore tint only for its actual surface.
-      if(mesh.instanceColor||this.soilLookup){
+      if(mesh.instanceColor||this.soilLookup||this.rockHeatTints?.has(this.voxels.index(x,y,z))){
         const r=this.soilLookup?.(this.position.x+x,this.position.z+z);
         const value=r?.y===y&&this.getBlockId(x,y+1,z)===0?r.tint:1;
-        if(mesh.instanceColor||value!==1&&moistureSupported(block.id))setInstanceTint(mesh,instanceId,value,soilColorAttribute);
+        const rgb=[3,19,57,58,59,60,61].includes(block.id)?this.rockHeatTints?.get(this.voxels.index(x,y,z)):null;
+        if(mesh.instanceColor||rgb||value!==1&&moistureSupported(block.id))setInstanceTint(mesh,instanceId,rgb?rgb.map(v=>v*value):value,soilColorAttribute);
       }
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
