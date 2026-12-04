@@ -1,7 +1,7 @@
 import {advanceMagmaTransit,admitMagmaTransit,transitVolume} from '../scripts/magmaTransit.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {magmaPressure,magmaRecharge,magmaDischarge} from '../scripts/magmaPressure.js';
+import {magmaPressure,magmaRecharge,magmaDischarge,chamberState} from '../scripts/magmaPressure.js';
 import {RegionalLavaRuntime,validateLavaMemory} from '../scripts/regionalLavaRuntime.js';
 const args={volume:4,capacity:5,activity:.9,head:96,requiredHead:25,free:2,elapsed:2,eruptionIntegral:2};
 test('empty chambers cannot erupt; pressure falls as the chamber is drained',()=>{
@@ -120,4 +120,21 @@ test('verified conduit keeps evolving across unloaded chunks; cached obstruction
  const copy=fixture().r;copy.restoreTransit(saved.regionalMagmaTransit);assert.ok(copy.transit.get(id).closed.has('10,18,10'));
  const before=route.segments.map(s=>s.volume);chunk.loaded=false;r.connectedSupply(id,site,source,{x:500,y:40,z:500},{day:7,timeMs:422000},now+2,1);
  assert.deepEqual(route.segments.map(s=>s.volume),before);assert.equal(source.outflow,0);assert.equal(source.blocked,true);assert.ok(Math.abs(r.balanceError())<1e-8);
+});
+
+test('chamber volume, capacity and heat derive from actual connected liquid spans',()=>{
+ const s=chamberState([{capacity:5,volume:4,temperature:1200},{capacity:3,volume:2,temperature:600}]);
+ assert.equal(s.capacity,8);assert.equal(s.volume,6);assert.equal(s.molten,4);assert.equal(s.temperature,1000);assert.equal(s.fill,.75);
+ const {r,site,chunk,blocks}=fixture();const port=r.chamberPort(site);
+ chunk.magmaticInitialColumns.set(331,{bottom:7.5,top:9.5,kind:'lava'});
+ for(let y=8;y<=12;y++)blocks.set('11,'+y+',10',0);
+ r.add(10,10,7.5,4);r.add(11,10,7.5,2,5,900);
+ const actual=r.chamberStateAt(port);assert.equal(actual.volume,6);assert.equal(actual.capacity,10);assert.equal(actual.temperature,1100);
+});
+test('a cold or obstructed verified path never invents remote magma after reload',()=>{
+ const {r,site}=fixture(),clock={day:7,timeMs:420000};r.add(10,10,7.5,4);r.ledger.initial=4;
+ r.connectedSupply('10,10',site,undefined,{x:20,y:40,z:20},clock,7620,1);
+ const rows=r.transitSnapshot();const copy=fixture();copy.r.restoreTransit(validateLavaMemory({regionalMagmaTransit:rows}).regionalMagmaTransit);copy.chunk.loaded=false;
+ const route=copy.r.transit.get('10,10'),before=copy.r.total();copy.r.advanceTransit('10,10',route,1,0);
+ assert.equal(copy.r.total(),before);assert.equal(copy.r.balanceError(),0);
 });

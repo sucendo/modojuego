@@ -27,3 +27,11 @@ export function deepMagmaRefill(site,remaining,pending,elapsed){
 export function craterFeedQuota(site,elapsed,eruptionIntegral){
  return site.state==='extinct'?0:(site.state==='active'?.008:0)*Math.max(0,elapsed)+.35*Math.max(0,eruptionIntegral);
 }
+
+// A chamber is a connected group of real liquid-bearing spans, not just
+// the central port. Reserve is separate; empty capacity stores no magma.
+export function chamberState(spans){
+ let capacity=0,volume=0,molten=0,energy=0;
+ for(const c of spans){const cap=Math.max(0,c.capacity),v=clamp(c.volume,0,cap),t=clamp(c.temperature,0,1200);capacity+=cap;volume+=v;energy+=v*t;if(t>700)molten+=v;}
+ return {capacity,volume,molten,temperature:volume>0?energy/volume:0,fill:capacity>0?volume/capacity:0};
+}

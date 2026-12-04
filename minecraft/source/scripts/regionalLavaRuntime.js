@@ -8,7 +8,7 @@ import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
 import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable,basalThermalStep,rockThermalStep} from './lavaThermal.js';
-import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota} from './magmaPressure.js';
+import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota,chamberState} from './magmaPressure.js';
 export const REGIONAL_LAVA_LIMIT=4096, LAVA_DEPTH=5;
 const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
 const coords=k=>k.split(',').map(Number);
@@ -64,7 +64,18 @@ export class RegionalLavaRuntime{
   const rocks=[...this.rockHeat.values()];let changed=false;
   for(let i=0;i<Math.min(48,rocks.length);i++){
    const s=rocks[(this.rockCursor+i)%rocks.length],k=s.x+','+s.y+','+s.z;
-   if(this.rockHeat.get(k)!==s||!this.loaded(s.x,s.z))continue;
+   if(this.rockHeat.get(k)!==s)continue;
+   if(!this.loaded(s.x,s.z)){
+    // Thermal memory cools gradually even while its mesh is absent. Only
+    // change the actual block when the chunk can be inspected again.
+    const old=s.temperature;let heat=0;
+    for(const [dx,dy,dz] of [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]){
+     const x=s.x+dx,y=s.y+dy,z=s.z+dz,c=this.transitIndex.get(x+','+y+','+z);
+     heat=Math.max(heat,this.rockTemperatureAt(x,y,z)*.8,c?.volume>0?c.temperature*.85:0);
+    }
+    s.temperature=rockThermalStep(old,15,step,heat);changed||=old!==s.temperature;
+    continue;
+   }
    const id=this.world.getBlockId(s.x,s.y,s.z);
    if(![3,19,57,58,59,60,61].includes(id)){this.rockHeat.delete(k);changed=true;continue;}
    const ambient=(weather.localWeatherAt?.(s.x,s.z,s.y)??weather).temperature??15;
@@ -74,6 +85,7 @@ export class RegionalLavaRuntime{
     adjacent=Math.max(adjacent,this.rockTemperatureAt(nx,ny,nz)*.8);
     const c=this.cells.get(key(nx,nz)+','+(ny-.5));
     if(c)adjacent=Math.max(adjacent,lavaTemperature(c)*.85);
+    const magma=this.transitIndex.get(nx+','+ny+','+nz);if(magma?.volume>0)adjacent=Math.max(adjacent,magma.temperature*.85);
     if(s.temperature>180&&this.warmRock(nx,ny,nz,s.temperature*.75,step))changed=true;
    }
    const old=s.temperature;s.temperature=rockThermalStep(old,Number.isFinite(ambient)?ambient:15,step,adjacent);changed||=old!==s.temperature;
@@ -156,7 +168,10 @@ export class RegionalLavaRuntime{
   const connected=this.routeConnected(route);
   const old=route.segments.map(s=>s.volume);
   const result=advanceMagmaTransit(route,{open,capacity:s=>this.transitCapacity(s,route),mix:mixTemperature,
-   cool:(s,d)=>thermalStep(s.temperature,d,{volume:s.volume,covered:true,insulated:true}),
+   cool:(s,d)=>{
+    let wall=15;for(const [dx,dz] of SIDE)wall=Math.max(wall,this.rockTemperatureAt(s.x+dx,s.y,s.z+dz));
+    return thermalStep(s.temperature,d,{volume:s.volume,ambient:wall,covered:true,insulated:true});
+   },
    mobility,dt:step,canMove:(a,b)=>connected&&(b.y<=a.y||b.y-.5<headY),
    deliver:(o,amount,t)=>{const col=this.column(o.x,o.z,false,o.bottom);return col?.floorId?this.add(o.x,o.z,o.bottom,amount,col.cap,t):0;}});
   for(let i=0;i<route.segments.length;i++){
@@ -373,6 +388,31 @@ export class RegionalLavaRuntime{
    if(!port||port.bottom>initial.bottom||!port.floorId)return null;
    return {...port,x,z,initial};
   }
+  chamberStateAt(port){
+   // A bounded central cavity sample. Follow only open, overlapping spans
+   // of the generated chamber; remote spans require a cached observation.
+   const rows=[],queue=[port],seen=new Set([key(port.x,port.z)+','+port.bottom]);
+   for(let i=0;i<queue.length&&i<25;i++){
+    const c=queue[i],cell=this.cells.get(key(c.x,c.z)+','+c.bottom);
+    rows.push({capacity:c.cap,volume:cell?.volume??0,temperature:cell?lavaTemperature(cell):0});
+    for(const [dx,dz] of SIDE){
+     if(queue.length>=25)break;
+     const x=c.x+dx,z=c.z+dz;if(Math.abs(x-port.x)+Math.abs(z-port.z)>3)continue;
+     let target=null;const chunk=this.loaded(x,z);
+     if(chunk){
+      const initial=chunk.magmaticInitialColumns?.get((z-chunk.position.z)*32+x-chunk.position.x);
+      if(initial)target=this.column(x,z,false,initial.bottom);
+     }else{
+      // Check only cached chamber-height openings, never invent a void.
+      const candidate=this.terrain.openingAt(x,z,c.bottom,c.bottom+c.cap);
+      if(candidate&&candidate.bottom<=17&&candidate.floorId&&!candidate.wet)target=candidate;
+     }
+     if(!target?.floorId||target.cap<=0||Math.min(c.bottom+c.cap,target.bottom+target.cap)<=Math.max(c.bottom,target.bottom)+.001)continue;
+     const k=key(x,z)+','+target.bottom;if(seen.has(k))continue;seen.add(k);queue.push({...target,x,z});
+    }
+   }
+   return chamberState(rows);
+  }
   // The shaft was generated up to the underside of the crater. Only the
   // original two natural cap voxels may be opened; an edited plug or a
   // structure is never removed. All other unknown/solid routes stay shut.
@@ -511,7 +551,11 @@ export class RegionalLavaRuntime{
    const activity=eruptionPhase(site,clock),volume=cell&&lavaTemperature(cell)>SOLIDUS?cell.volume:0;
    // Maximum pressure head is a gameplay coefficient. A drained port has
    // zero pressure; the reserve can only feed it at the slow recharge rate.
-   source.pressure=magmaPressure(volume,port.cap,activity.pressure);
+   const chamber=this.chamberStateAt(port);source.chamber=chamber;
+   // The connected chamber supports the port, but an empty or frozen port
+   // cannot admit new magma even if its neighbors are still hot.
+   const pressureVolume=Math.max(volume,Math.min(port.cap,chamber.fill*port.cap));
+   source.pressure=magmaPressure(pressureVolume,port.cap,activity.pressure);
    const integral=eruptionOutputBetween(site,from,now);
    source.blocked=true;source.outflow=0;source.admitted=0;
    let route=this.transit.get(id);
