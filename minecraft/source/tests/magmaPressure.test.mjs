@@ -1,5 +1,5 @@
 import {volcanicStress,relieveVolcanicStress,validateVolcanicCycles} from '../scripts/volcanicCycle.js';
-import {advanceMagmaTransit,admitMagmaTransit,transitVolume} from '../scripts/magmaTransit.js';
+import {advanceMagmaTransit,admitMagmaTransit,exchangeMagmaHeat,transitVolume} from '../scripts/magmaTransit.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {magmaPressure,magmaRecharge,magmaDischarge,chamberState} from '../scripts/magmaPressure.js';
@@ -167,4 +167,10 @@ test('natural fracture opens only verified intrusion and never a player edit or 
  world.dataStore.get=()=>undefined;
  assert.equal(r.fractureNaturalRoute(site,port,null,{x:20,y:40,z:20},stress),true);assert.equal(world.getBlockId(11,12,10),0);
  chunk.loaded=false;assert.equal(r.fractureNaturalRoute(site,port,null,{x:20,y:40,z:20},stress),false);
+});
+
+test('hot magma transfers heat to a frozen plug without increasing total energy or mass',()=>{
+ const hot={volume:1,temperature:1200},plug={volume:.5,temperature:680};const energy=hot.volume*hot.temperature+plug.volume*plug.temperature;
+ for(let i=0;i<10;i++)exchangeMagmaHeat(hot,plug,1);
+ assert.ok(plug.temperature>700);assert.ok(hot.temperature<1200);assert.ok(Math.abs(hot.volume*hot.temperature+plug.volume*plug.temperature-energy)<1e-8);assert.equal(hot.volume+plug.volume,1.5);
 });

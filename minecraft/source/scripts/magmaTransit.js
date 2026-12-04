@@ -3,9 +3,18 @@
 // Occupied segments retain their mass when the route becomes unavailable.
 export const MAX_TRANSIT_PATH=128,MAX_TRANSIT_SOURCES=1024,MAX_TRANSIT_SEGMENTS=8192;
 export const transitVolume=route=>route?.segments.reduce((n,s)=>n+s.volume,0)??0;
+// Conservative contact heat exchange (equal specific heat). A frozen plug
+// may thaw through contact with hot magma; no new mass or free heat.
+export function exchangeMagmaHeat(a,b,dt){
+ if(!(a.volume>0&&b.volume>0&&dt>0))return false;
+ const q=(a.temperature-b.temperature)*Math.min(.25,dt*.08)*Math.min(a.volume,b.volume);
+ if(Math.abs(q)<1e-10)return false;
+ a.temperature-=q/a.volume;b.temperature+=q/b.volume;return true;
+}
 export function advanceMagmaTransit(route,{open,capacity,deliver,mix,cool,mobility,dt,canMove=()=>true}){
  let out=0,changed=false;
  const segments=route.segments;
+ for(let i=1;i<segments.length;i++){const a=segments[i-1],b=segments[i];if(open(a.x,a.y,a.z)&&open(b.x,b.y,b.z))changed=exchangeMagmaHeat(a,b,dt)||changed;}
  // Move downstream first, so a newly admitted parcel cannot reach the end
  // in the same step. Cooling happens even while a loaded conduit is blocked.
  for(let i=segments.length-1;i>=0;i--){

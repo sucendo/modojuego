@@ -1,4 +1,4 @@
-import {advanceMagmaTransit,admitMagmaTransit,transitVolume,validateMagmaTransit,MAX_TRANSIT_PATH,MAX_TRANSIT_SEGMENTS} from './magmaTransit.js';
+import {advanceMagmaTransit,admitMagmaTransit,exchangeMagmaHeat,transitVolume,validateMagmaTransit,MAX_TRANSIT_PATH,MAX_TRANSIT_SEGMENTS} from './magmaTransit.js';
 import {volcanicStress,relieveVolcanicStress,validateVolcanicCycles} from './volcanicCycle.js';
 import {RegionalLavaTerrain} from './regionalLavaTerrain.js';
 import {LAVA_PROFILE} from './liquidProfiles.js';
@@ -613,6 +613,8 @@ export class RegionalLavaRuntime{
    // Existing parcels advance before new magma is admitted. Unknown chunks
    // and plugged passages park their exact mass; never teleport to an outlet.
    if(route){
+    const first=route.segments[0];
+    if(cell&&first.volume>0&&this.routeConnected(route)&&lavaTemperature(cell)>SOLIDUS){cell.temperature=lavaTemperature(cell);if(exchangeMagmaHeat(cell,first,Math.min(2,Math.max(dt,elapsed)))){cell.cool=coolingIndex(cell.temperature);this.mark(cell.x,cell.z);this.engine.onChange();}}
     const moved=this.advanceTransit(id,route,Math.min(2,Math.max(dt,elapsed)),port.bottom+source.pressure*96);
     source.outflow=moved.out;
     if(moved.out>0){stress=relieveVolcanicStress(stress,moved.out,chamber.capacity);this.cycles.set(id,stress);}
@@ -638,7 +640,7 @@ export class RegionalLavaRuntime{
       const first=route.segments[0],free=Math.max(0,this.transitCapacity(first,route)-first.volume);
       const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free,elapsed,eruptionIntegral:integral,pressureOverride:source.pressure});
       const sent=admitMagmaTransit(route,amount*mobility(lavaTemperature(cell)),lavaTemperature(cell),s=>this.transitCapacity(s,route),mixTemperature);
-      if(sent>0){cell.volume-=sent;this.mark(cell.x,cell.z);this.mark(first.x,first.z);source.pressure=magmaPressure(Math.max(cell.volume,Math.max(0,chamber.volume-sent)/Math.max(1,chamber.capacity)*port.cap),port.cap,activity.pressure);source.admitted=sent;if(cell.volume<=1e-10)this.cells.delete(k);this.engine.onChange();}
+      if(sent>0){cell.volume-=sent;this.mark(cell.x,cell.z);this.mark(first.x,first.z);source.pressure=magmaPressure(Math.max(cell.volume,Math.max(0,chamber.volume-sent)/Math.max(1,chamber.capacity)*port.cap),port.cap,Math.max(activity.pressure,stress.gas));source.admitted=sent;if(cell.volume<=1e-10)this.cells.delete(k);this.engine.onChange();}
       source.blocked=route.segments.some(s=>s.volume>0&&s.temperature<=SOLIDUS);
      }
     }
