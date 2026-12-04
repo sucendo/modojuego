@@ -408,11 +408,8 @@ export class SaveManager {
     const spawn=[32,height,32];
     this.player.position.fromArray(spawn);
     this.player.respawnPoint=[...spawn];
-    this.player.lastSafePosition=null;
-    this.player.recentSafePositions=[];
-    this.player.safePositionElapsed=0;
     this.progress.resetMovement(this.player.position);
-    if(snapshot){snapshot.player.position=[...spawn];snapshot.player.respawnPoint=[...spawn];delete snapshot.player.lastSafePosition;}
+    if(snapshot){snapshot.player.position=[...spawn];snapshot.player.respawnPoint=[...spawn];}
   }
 
   markDirty() { this.dirty = true; }
@@ -444,7 +441,7 @@ export class SaveManager {
         stations: clone(world.stations||{}), removedAnimals:[...(world.removedAnimals||[])], landmarksEnabled:!!world.landmarksEnabled },
       player: {
         position: player.position.toArray(), quaternion: player.camera.quaternion.toArray(),
-        respawnPoint: player.respawnPoint || [32,32,32], ...(Array.isArray(player.lastSafePosition)?{lastSafePosition:[...player.lastSafePosition]}:{}), mineMode: player.mineMode, 
+        respawnPoint: player.respawnPoint || [32,32,32], mineMode: player.mineMode, 
         activeBlockId: player.activeBlockId, equippedToolId:player.equippedToolId || 'basic_pickaxe',
         rightObjectId:player.rightObjectId ?? 21, maxSpeed: player.maxSpeed, jumpSpeed: player.jumpSpeed,
         inventory: player.inventory?.snapshot() ?? { mode: 'creative', items: {} }
@@ -505,8 +502,7 @@ export class SaveManager {
       const rightObjectId = player.rightObjectId === undefined ? 21 : player.rightObjectId;
       if(!['basic_pickaxe','wood_pickaxe','stone_pickaxe','iron_pickaxe','saw','sword','broom','spear'].includes(equippedToolId) ||
          ![18,21,22,23,24,25,26,null].includes(rightObjectId))invalidFile();
-      const lastSafePosition=player.lastSafePosition==null?null:validateVector(player.lastSafePosition,3,-1000000,1000000);
-      normalized.player = { position, quaternion, respawnPoint, ...(lastSafePosition?{lastSafePosition}:{}), mineMode: player.mineMode===undefined ? player.activeBlockId===0 : player.mineMode, activeBlockId: player.activeBlockId, equippedToolId, rightObjectId,
+      normalized.player = { position, quaternion, respawnPoint, mineMode: player.mineMode===undefined ? player.activeBlockId===0 : player.mineMode, activeBlockId: player.activeBlockId, equippedToolId, rightObjectId,
         maxSpeed: player.maxSpeed, jumpSpeed: player.jumpSpeed, inventory: validateInventory(player.inventory) };
     }
     return normalized;
@@ -645,9 +641,6 @@ export class SaveManager {
         });
       }
     } else if (player.inventory) { player.inventory.restore(); player.respawnPoint=[32,32,32]; player.mineMode=true;player.equippedToolId='basic_pickaxe';player.rightObjectId=21;player.refreshToolModel?.(); }
-    player.lastSafePosition=normalized.player?.lastSafePosition??null;
-    player.recentSafePositions=[];
-    player.safePositionElapsed=0;
     player.velocity.set(0,0,0);
     player.input.set(0,0,0);
     player.sprinting = false;
@@ -875,7 +868,6 @@ export class SaveManager {
       snapshot.world.landmarksEnabled = true;
       snapshot.player.position = [32,72,32];
       snapshot.player.respawnPoint = [32,72,32];
-      delete snapshot.player.lastSafePosition;
       snapshot.player.quaternion = [0,0,0,1];
       snapshot.player.activeBlockId = 0;
       snapshot.player.mineMode = true;
@@ -1291,7 +1283,6 @@ export class IndexedSaveManager extends SaveManager {
       snapshot.world.landmarksEnabled = true;
       snapshot.player.position = [32,72,32];
       snapshot.player.respawnPoint = [32,72,32];
-      delete snapshot.player.lastSafePosition;
       snapshot.player.quaternion = [0,0,0,1];
       snapshot.player.activeBlockId = 0;
       snapshot.player.mineMode = true;
