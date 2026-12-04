@@ -32,6 +32,19 @@ jobs:
           cache: npm
           cache-dependency-path: minecraft/source/package-lock.json
 
+      - name: Check Pages publishing source
+        id: pages_mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mode=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || echo unknown)
+          case "$mode" in
+            workflow) echo "Single Actions publishing source confirmed." ;;
+            *) echo "::warning::Pages source is $mode. Select GitHub Actions in Settings > Pages to prevent branch deployments overwriting the verified site." ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
       - name: Build and verify Minecraft
         working-directory: minecraft/source
         run: |
@@ -47,11 +60,12 @@ jobs:
           git archive HEAD | tar -xf - -C "$site"
           cp -a minecraft/source/dist/. "$site/minecraft/"
           version=$(node -p "require('./minecraft/source/package.json').version.replace('-patch.', '.')")
-          grep -F "v$version" "$site/minecraft/index.html"
+          node minecraft/source/scripts/verifyPublishedRelease.mjs "$site/minecraft" "$version"
           cmp minecraft/source/dist/index.html "$site/minecraft/index.html"
           echo "Publishing Minecraft.js v$version"
 
-      - name: Save verified build on a separate branch
+      - name: Save verified build for legacy Pages recovery
+        if: steps.pages_mode.outputs.mode != 'workflow'
         shell: bash
         run: |
           set -euo pipefail
@@ -68,6 +82,13 @@ jobs:
             echo "Verified build commit: $(git rev-parse HEAD)"
           fi
 
+      - name: Refuse to deploy an outdated main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          test "$latest" = "$GITHUB_SHA" || { echo "::error::main advanced during build; a newer release must publish instead."; exit 1; }
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
@@ -82,3 +103,12 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify the actual published Minecraft release
+        env:
+          PAGES_URL: ${{ steps.deployment.outputs.page_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./minecraft/source/package.json').version.replace('-patch.', '.')")
+          node minecraft/source/scripts/verifyPublishedRelease.mjs "$RUNNER_TEMP/pages-site/minecraft" "$version" "${PAGES_URL%/}/minecraft/"
