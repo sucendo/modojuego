@@ -470,7 +470,9 @@ export class Player {
     const block=this.world.getBlock(x,y,z);
     if(!block?.id){
       const lava=this.world.hydrology?.regionalLava;
-      if(!lava?.crustAt?.(x,y,z))return false;
+      const crust=lava?.crustAt?.(x,y,z);
+      if(!crust)return false;
+      if(crust.temperature>=100||crust.pendingBlock){this.onFeedback('lavaTooHot',true);return false;}
       if(TOOL_PROFILES[this.equippedToolId]?.kind!=='pickaxe'){this.onFeedback('wrongTool',true);return false;}
       const changed=lava.breakCrust(x,y,z);
       if(changed)this.progress?.increment('blocksBroken');

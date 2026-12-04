@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {thermalStep,mobility,mixTemperature,skinThickness} from '../scripts/lavaThermal.js';
+import {thermalStep,mobility,mixTemperature,skinThickness,skinThermalStep,surfaceTemperature,extractable} from '../scripts/lavaThermal.js';
 import {RegionalLavaRuntime,validateRegionalLava,validateLavaMemory} from '../scripts/regionalLavaRuntime.js';
 test('thermal model: thick lava and shelter cool slower; water and cold air cool faster',()=>{
  const t=thermalStep(1200,1,{volume:1});assert.ok(thermalStep(1200,1,{volume:4})>t);assert.ok(thermalStep(1200,1,{covered:true})>t);assert.ok(thermalStep(1200,1,{wet:true})<t);assert.ok(thermalStep(1200,1,{ambient:-20})<t);assert.equal(thermalStep(1200,1,{hot:true}),1200);assert.ok(mobility(800)<mobility(1100));assert.equal(mixTemperature(1000,1,1200,1),1100);
@@ -16,7 +16,7 @@ test('anchored skin reserves finite volume, survives draining and reload, breaks
  assert.ok(Math.abs(r.balanceError())<1e-8);const before=c.volume;
  assert.ok(r.crustAt(10,13,10)?.skin);
  const copy=fixture();copy.restore(validateRegionalLava(JSON.parse(JSON.stringify(r.snapshot()))));copy.restoreSkins(validateLavaMemory({regionalLavaSkins:r.skinSnapshot()}).regionalLavaSkins);
- assert.equal(copy.cells.get('10,10,10.5').temperature,950);assert.ok(copy.breakCrust(10,13,10));assert.equal(copy.cells.get('10,10,10.5').volume,before);assert.ok(Math.abs(copy.balanceError())<1e-8);
+ assert.equal(copy.cells.get('10,10,10.5').temperature,950);assert.equal(copy.breakCrust(10,13,10),false);copy.skins.get('10,10').temperature=80;assert.ok(copy.breakCrust(10,13,10));assert.equal(copy.cells.get('10,10,10.5').volume,before);assert.ok(Math.abs(copy.balanceError())<1e-8);
 });
 test('legacy rows remain compatible, invalid thermal and skin rows rejected',()=>{
  assert.deepEqual(validateRegionalLava([[10,10,10.5,.4,26]]),[[10,10,10.5,.4,26]]);
@@ -35,4 +35,12 @@ test('anchored roof stays fixed while molten material leaves beneath it',()=>{
 });
 test('heat reaches an adjacent exposed surface, not one behind a solid block',()=>{
  const r=fixture();r.add(10,10,10.5,2);assert.ok(r.surfaceHeatAt(9,10,10)>0);assert.equal(r.surfaceHeatAt(11,10,10),0);
+});
+
+test('solid lava is not mobile or extractable until below 100 C; independent skin heat persists',()=>{
+ assert.equal(mobility(700),0);assert.equal(extractable(100),false);assert.equal(extractable(99),true);
+ assert.ok(surfaceTemperature(950)<700);assert.ok(skinThermalStep(600,1200,1)>600);
+ const r=fixture();r.add(10,10,10.5,2.4,5,950);const c=r.cells.get('10,10,10.5');assert.ok(r.formSkin(c,r.column(10,10,true,10.5)));
+ const raw=validateLavaMemory({regionalLavaSkins:r.skinSnapshot(),regionalLavaSkinTemperatures:r.skinTemperatureSnapshot()});const copy=fixture();copy.restoreSkins(raw.regionalLavaSkins,raw.regionalLavaSkinTemperatures);assert.deepEqual(copy.skinTemperatureSnapshot(),r.skinTemperatureSnapshot());
+ const full=fixture();full.add(10,10,10.5,2,5,500);assert.equal(full.crustAt(10,11,10).temperature,500);assert.equal(full.breakCrust(10,11,10),false);
 });
