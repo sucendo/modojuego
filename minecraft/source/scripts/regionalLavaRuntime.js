@@ -439,6 +439,47 @@ export class RegionalLavaRuntime{
    if(!port||port.bottom>initial.bottom||!port.floorId)return null;
    return {...port,x,z,initial};
   }
+  // Legacy saves may have a connected port but an almost empty chamber.
+  // Admit finite reserve across a verified, contiguous natural cavity, not
+  // into arbitrary air, player-dug voids or unknown/unloaded terrain.
+  chargeLegacyChamber(port,source,budget){
+   if(port.remote||!(budget>0)||!(source.remaining+(source.pending||0)>0))return 0;
+   if(port.bottom!==port.initial?.bottom)return 0; // a dug floor drains normally
+   const queue=[port],seen=new Set([key(port.x,port.z)]);
+   for(let i=0;i<queue.length&&queue.length<25;i++){
+    const c=queue[i];
+    for(const [dx,dz] of SIDE){
+     if(queue.length>=25)break;
+     const x=c.x+dx,z=c.z+dz,k=key(x,z);
+     if(seen.has(k)||Math.abs(x-port.x)+Math.abs(z-port.z)>3)continue;
+     seen.add(k);
+     const chunk=this.loaded(x,z);if(!chunk||!this.allowed(x,z))continue;
+     const initial=chunk.magmaticInitialColumns?.get((z-chunk.position.z)*32+x-chunk.position.x);
+     if(!initial||initial.bottom>=17)continue;
+     const col=this.spanAt(x,z,Math.floor(initial.bottom+.5),false);
+     if(!col?.floorId||col.bottom!==initial.bottom||
+        Math.min(c.bottom+c.cap,col.bottom+col.cap)<=Math.max(c.bottom,col.bottom)+.001)continue;
+     queue.push({...col,x,z,initial});
+    }
+   }
+   const level=port.bottom+3;
+   // Prefer shallower filled spans so an empty chamber develops a broad
+   // coherent pool instead of a tall isolated column. All mass is debited.
+   const candidates=queue.map(c=>({c,volume:this.cells.get(key(c.x,c.z)+','+c.bottom)?.volume??0}))
+    .sort((a,b)=>(a.c.bottom+a.volume)-(b.c.bottom+b.volume));
+   let total=0;
+   for(const {c,volume} of candidates){
+    const target=Math.min(c.cap,Math.max(0,level-c.bottom));
+    const requested=Math.max(0,Math.min(target-volume,budget-total,source.remaining+(source.pending||0)));
+    if(requested<=0)continue;
+    const added=this.add(c.x,c.z,c.bottom,requested,c.cap);
+    const buffered=Math.min(source.pending||0,added);
+    source.pending=(source.pending||0)-buffered;source.remaining-=added-buffered;total+=added;
+    if(total>=budget-1e-8)break;
+   }
+   if(total>0)this.engine.onChange();
+   return total;
+  }
   chamberStateAt(port){
    // A bounded central cavity sample. Follow only open, overlapping spans
    // of the generated chamber; remote spans require a cached observation.
@@ -588,12 +629,9 @@ export class RegionalLavaRuntime{
     source.connected=true;this.ledger.initial+=source.remaining;
    }
    if(migrating){
-    // One-time transfer from the existing buffer/reserve, not new mass.
-    const cell=this.cells.get(key(port.x,port.z)+','+port.bottom);
-    const amount=Math.max(0,Math.min(3-(cell?.volume??0),port.cap-(cell?.volume??0),source.remaining+(source.pending||0)));
-    const admitted=this.add(port.x,port.z,port.bottom,amount,port.cap);
-    const buffered=Math.min(source.pending||0,admitted);
-    source.pending=(source.pending||0)-buffered;source.remaining-=admitted-buffered;
+    // Initial charge comes from the existing reserve, with a bounded 25
+    // column/64 volume budget. No new mass and no repeated initialization.
+    this.chargeLegacyChamber(port,source,64);
     source.portBottom=port.bottom;this.engine.onChange();
    }
    if(now===null)return;
@@ -602,6 +640,9 @@ export class RegionalLavaRuntime{
    const generated=deepMagmaRefill(site,source.remaining,source.pending||0,elapsed);
    source.remaining+=generated;this.ledger.supplied+=generated;this.ledger.deepGenerated+=generated;
    if(!port){source.blocked=true;source.outflow=0;if(elapsed)this.engine.onChange();return;}
+   // Also recover worlds already connected by 15.6.18. Advance only with
+   // the game clock, and cap catch-up after unloading to avoid a sudden flood.
+   if(legacy&&!migrating&&elapsed>0)this.chargeLegacyChamber(port,source,Math.min(4,elapsed*1.5));
    const k=key(port.x,port.z)+','+port.bottom;
    let cell=this.cells.get(k);
    const refill=magmaRecharge(source.remaining,source.pending||0,Math.max(0,port.cap-(cell?.volume??0)),elapsed);
