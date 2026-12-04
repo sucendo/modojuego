@@ -1,5 +1,4 @@
 import {RegionalLavaTerrain} from './regionalLavaTerrain.js';
-import {LAVA_PROFILE} from './liquidProfiles.js';
 // Bounded, separate surface lava domain. Water solver never receives lava.
 // Remote volumes are parked, and are restored by chunk without reseeding.
 import {regionalVolcanoAt,eruptionOutputBetween,magmaVoid,eruptionPhase} from './regionalVolcanism.js';
@@ -13,17 +12,9 @@ const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
 const coords=k=>k.split(',').map(Number);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function lavaTransfer(a,b,dt){
- // Match the hydraulic basin model: physical opening, head difference and
- // finite capacity. The temperature controls mobility, not the mesh.
  const head=a.bottom+a.volume,other=b.bottom+b.volume;
- const sill=Math.max(a.bottom,b.bottom);
- const difference=head-Math.max(other,sill);
- const opening=Math.min(head,b.openTop??(b.bottom+(b.cap??2.5)))-sill;
- const temperature=lavaTemperature(a);
- if(difference<=.001||opening<=.001||a.volume<=0||temperature<=SOLIDUS||!(dt>0))return 0;
- const visc=mobility(temperature);
- return Math.max(0,Math.min(a.volume*.25,(b.cap??2.5)-b.volume,difference*.5,
-  difference*LAVA_PROFILE.flow*5*dt*visc,LAVA_PROFILE.opening*opening*Math.sqrt(difference)*dt*visc));
+ if(head<=other+.025||a.volume<=0)return 0;
+ return Math.max(0,Math.min(a.volume*.25,(b.cap??2.5)-b.volume,(head-other)*.12*dt*(Number.isFinite(a.temperature)?mobility(a.temperature):1)));
 }
 export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegionalLava');}){
  if(rows===undefined)return [];
@@ -154,7 +145,7 @@ export class RegionalLavaRuntime{
    for(let y=low;y<=high;y++){
     if(Math.min(c.bottom+c.volume,c.bottom+col.cap,y+.5)<=Math.max(c.bottom,y-.5)+.001)continue;
     const dest=this.spanAt(x,z,y);
-    if(dest&&dest.floorId!==0)return {...dest,openTop:Math.max(dest.bottom+dest.cap,y+.5)};
+    if(dest&&dest.floorId!==0)return dest;
    }
    return null;
   }
@@ -258,43 +249,6 @@ export class RegionalLavaRuntime{
    }
    return null;
   }
-  pressureGalleryOutlet(port,maxLift){
-   // Bounded aggregate conduit lookup, not a voxel-by-voxel momentum solver.
-   // The existing chamber ledger funds the outlet; no mass is added in the
-   // transit path. Unknown chunks, solid blocks and wet spans remain closed.
-   const w=this.world,startY=Math.floor(port.bottom+.5),limit=192,radius=12;
-   if(!(maxLift>1)||!Number.isFinite(maxLift))return null;
-   const queue=[[port.x,startY,port.z]],seen=new Set([port.x+','+startY+','+port.z]);
-   const columns=new Map();
-   const open=(x,y,z)=>{
-    if(y<startY||y>=w.chunkSize.height||y-.5-port.bottom>=maxLift||
-      Math.abs(x-port.x)+Math.abs(z-port.z)>radius)return false;
-    const k=key(x,z);
-    if(!columns.has(k))columns.set(k,this.loaded(x,z)&&this.allowed(x,z)?{water:surfaceWater(w,x,z)}:null);
-    const col=columns.get(k);
-    if(!col)return false;
-    const water=col.water;
-    return (!water||water.top<=y-.5||water.bottom>=y+.5)&&w.getBlockId(x,y,z)===0;
-   };
-   if(!open(port.x,startY,port.z))return null;
-   for(let i=0;i<queue.length;i++){
-    const [x,y,z]=queue[i];
-    if(y>startY&&w.getBlockId(x,y-1,z)!==0){
-     const target=this.spanAt(x,z,y);
-     if(target&&target.floorId&&target.bottom>port.bottom&&target.bottom-port.bottom<maxLift){
-      const existing=this.cells.get(key(x,z)+','+target.bottom);
-      if((existing?.volume??0)<target.cap-.001)return {...target,x,z,gallery:true};
-     }
-    }
-    for(const [dx,dy,dz] of [[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,-1,0]]){
-     if(queue.length>=limit)break;
-     const nx=x+dx,ny=y+dy,nz=z+dz,k=nx+','+ny+','+nz;
-     if(seen.has(k))continue;seen.add(k);
-     if(open(nx,ny,nz))queue.push([nx,ny,nz]);
-    }
-   }
-   return null;
-  }
   fissureOpen(port,x,z,y){
    const w=this.world;let px=port.x,pz=port.z;
    const steps=Math.max(Math.abs(x-px),Math.abs(z-pz));
@@ -376,15 +330,12 @@ export class RegionalLavaRuntime{
    const integral=eruptionOutputBetween(site,from,now);
    source.blocked=true;source.outflow=0;
    if(cell&&volume>.001&&source.pressure>.2&&integral>0){
-    // A crater outlet and an underground pocket are different hydraulic
-    // endpoints. Keep the crater connectivity contract intact.
-    const outlet=this.pressureOutlet(site,port,position,true,source.pressure*96)
-      ??this.pressureGalleryOutlet(port,source.pressure*96);
+    const outlet=this.pressureOutlet(site,port,position,true,source.pressure*96);
     if(outlet){
      const existing=this.cells.get(key(outlet.x,outlet.z)+','+outlet.bottom);
      const amount=magmaDischarge({volume,capacity:port.cap,activity:activity.pressure,head:96,requiredHead:Math.max(1,outlet.bottom-port.bottom),free:Math.max(0,outlet.cap-(existing?.volume??0)),elapsed,eruptionIntegral:integral});
-     const delivered=this.add(outlet.x,outlet.z,outlet.bottom,amount*mobility(lavaTemperature(cell)),outlet.cap,lavaTemperature(cell));
-     if(delivered){cell.volume-=delivered;source.outflow=delivered;this.mark(cell.x,cell.z);
+     const delivered=this.add(outlet.x,outlet.z,outlet.bottom,amount,outlet.cap);
+     if(delivered){cell.volume-=delivered;cell.temperature=MAGMA_T;cell.cool=0;source.outflow=delivered;this.mark(cell.x,cell.z);
       // A render-only transport column does not enter the mass balance or
       // invent stored magma. It expires when no magma is being emitted.
       if(outlet.shaftX===port.x&&outlet.shaftZ===port.z){cell.riseTop=outlet.shaftTop;cell.riseUntil=this.simulationSeconds+1.5;}
@@ -538,7 +489,6 @@ export class RegionalLavaRuntime{
    // A reduced capacity limits the actual wetted height. Excess volume stays
    // accounted for and may leave through the remaining open lateral route.
    let moved=0,water=col.water;
-   const proposals=[],available=Math.min(c.volume,col.cap);
    for(const [dx,dz] of SIDE){
     const x=c.x+dx,z=c.z+dz,neighbor=surfaceWater(w,x,z);
     if(neighbor&&neighbor.top>=c.bottom&&neighbor.bottom<=c.bottom+c.volume){water??=neighbor;continue;}
@@ -557,18 +507,10 @@ export class RegionalLavaRuntime{
     const target=this.cells.get(key(x,z)+','+dest.bottom)??{bottom:dest.bottom,volume:0};
     if(target.bottom!==dest.bottom)continue;
     if(Math.min(c.bottom+c.volume,dest.bottom+dest.cap)<=Math.max(c.bottom,dest.bottom)+.001&&dest.bottom>=c.bottom)continue;
-    const amount=lavaTransfer({...c,volume:available},{...target,cap:dest.cap,openTop:dest.openTop},step);
-    if(amount>0)proposals.push({x,z,dest,amount});
-   }
-   // All four sides use the same donor snapshot; prevent direction bias
-   // and overdraw when several openings compete for the same liquid.
-   const wanted=proposals.reduce((sum,p)=>sum+p.amount,0);
-   const scale=wanted>0?Math.min(1,available*.25/wanted):0;
-   for(const {x,z,dest,amount} of proposals){
-    const accepted=this.add(x,z,dest.bottom,amount*scale,dest.cap,lavaTemperature(c));
-    c.volume-=accepted;moved+=accepted;
-    const receiver=this.cells.get(key(x,z)+','+dest.bottom);
-    if(receiver&&c.bottom>dest.bottom+.6&&accepted>.0005){receiver.fallTop=c.bottom+c.volume;receiver.fallUntil=(this.simulationSeconds||0)+1.5;this.mark(x,z);}
+    const amount=lavaTransfer({...c,volume:Math.min(c.volume,col.cap)},{...target,cap:dest.cap},step);
+    if(amount>.0005){const accepted=this.add(x,z,dest.bottom,amount,dest.cap,lavaTemperature(c));c.volume-=accepted;moved+=accepted;
+     const receiver=this.cells.get(key(x,z)+','+dest.bottom);
+     if(receiver&&c.bottom>dest.bottom+.6&&accepted>.0005){receiver.fallTop=c.bottom+c.volume;receiver.fallUntil=(this.simulationSeconds||0)+1.5;this.mark(x,z);}}
    }
    if(moved>0){this.mark(c.x,c.z);changed=true;}
    if(c.volume>0){

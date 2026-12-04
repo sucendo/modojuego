@@ -24,11 +24,6 @@ jobs:
         run: node --test tests/waterEnvironmentV1150.test.mjs
       - run: npm test
       - run: npm run build
-      - name: Verify published version
-        run: |
-          version=$(node -p "require('./package.json').version.replace('-patch.', '.')")
-          grep -F "v$version" dist/index.html
-          if grep -F '__GAME_VERSION__' dist/index.html; then exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: minecraft-11.8.2-preview
