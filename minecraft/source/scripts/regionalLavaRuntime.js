@@ -4,7 +4,7 @@ import {RegionalLavaTerrain} from './regionalLavaTerrain.js';
 import {LAVA_PROFILE} from './liquidProfiles.js';
 // Bounded, separate surface lava domain. Water solver never receives lava.
 // Remote volumes are parked, and are restored by chunk without reseeding.
-import {regionalVolcanoAt,eruptionOutputBetween,magmaVoid,magmaIntrusion,eruptionPhase} from './regionalVolcanism.js';
+import {legacyMagmaEnabled,regionalVolcanoAt,eruptionOutputBetween,magmaVoid,magmaIntrusion,eruptionPhase} from './regionalVolcanism.js';
 import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
@@ -282,7 +282,7 @@ export class RegionalLavaRuntime{
  hotChamber(c,col){
   if(c.bottom>=17||!col||col.water)return false;
   const w=this.world,site=regionalVolcanoAt(w.regions,w.params.seed,c.x,c.z);
-  if(!site||site.state==='extinct'||!(naturalProfileAt(w.regions,c.x,c.z)?.processVersion>=2))return false;
+  if(!site||site.state==='extinct'||!(naturalProfileAt(w.regions,c.x,c.z)?.processVersion>=2||site.state==='active'&&legacyMagmaEnabled(w.regions,c.x,c.z)))return false;
   return magmaVoid(site,c.x,c.z,Math.floor(c.bottom+.5),col.ground);
  }
  column(x,z,allowWet=false,preferredBottom=null){
@@ -408,8 +408,10 @@ export class RegionalLavaRuntime{
   seedChunk(chunk,id){
     if(this.seededChunks.has(id)){chunk.regionalLavaRuntimeOwned=true;this.dirty.add(id);return true;}
     if(this.seededChunks.size>=4096)return false;
-    const initial=[...(chunk.magmaticInitialColumns??[]),...(chunk.regionalLavaColumns??[])].filter(([,c])=>c.top>c.bottom);
-    if(!initial.length||this.cells.size+initial.length>REGIONAL_LAVA_LIMIT)return false;
+    // Legacy chambers are charged from finite reserves, not freshly seeded.
+    const magma=[...(chunk.magmaticInitialColumns??[])].filter(([i])=>!legacyMagmaEnabled(this.world.regions,chunk.position.x+i%32,chunk.position.z+Math.floor(i/32)));
+    const initial=[...magma,...(chunk.regionalLavaColumns??[])].filter(([,c])=>c.top>c.bottom);
+    if((!initial.length&&!chunk.magmaticInitialColumns?.size)||this.cells.size+initial.length>REGIONAL_LAVA_LIMIT)return false;
     const amounts=new Map();
     for(const [i,c] of initial){
       const x=chunk.position.x+i%32,z=chunk.position.z+Math.floor(i/32);
@@ -567,7 +569,7 @@ export class RegionalLavaRuntime{
    }
    return null;
   }
-  connectedSupply(id,site,source,position,clock,now,dt){
+  connectedSupply(id,site,source,position,clock,now,dt,legacy=false){
    const x=Math.round(site.x),z=Math.round(site.z);
    let port=this.chamberPort(site);
    if(port&&source)source.portBottom=port.bottom;
@@ -575,6 +577,7 @@ export class RegionalLavaRuntime{
     const cached=this.column(x,z,false,source.portBottom);
     if(cached?.floorId&&cached.cap>0)port={...cached,x,z};
    }
+   const migrating=legacy&&port&&!source?.connected;
    if(!source){
     if(!port||this.sources.size>=1024)return;
     source={remaining:DEEP_MAGMA_RESERVE,pending:0,lastTime:now===null?null:Math.max(0,now-dt),connected:true};
@@ -583,6 +586,15 @@ export class RegionalLavaRuntime{
     // Migration: the old un-emitted reserve was not part of total(). Keep
     // both it and already buffered lava, without reinitializing any cell.
     source.connected=true;this.ledger.initial+=source.remaining;
+   }
+   if(migrating){
+    // One-time transfer from the existing buffer/reserve, not new mass.
+    const cell=this.cells.get(key(port.x,port.z)+','+port.bottom);
+    const amount=Math.max(0,Math.min(3-(cell?.volume??0),port.cap-(cell?.volume??0),source.remaining+(source.pending||0)));
+    const admitted=this.add(port.x,port.z,port.bottom,amount,port.cap);
+    const buffered=Math.min(source.pending||0,admitted);
+    source.pending=(source.pending||0)-buffered;source.remaining-=admitted-buffered;
+    source.portBottom=port.bottom;this.engine.onChange();
    }
    if(now===null)return;
    const from=Number.isFinite(source.lastTime)?source.lastTime:Math.max(0,now-dt);
@@ -736,7 +748,20 @@ export class RegionalLavaRuntime{
    if(regionalProcessEnabled(profile,site.x,site.z)&&(selected?.processVersion>=3||this.sources.get(id)?.connected)){
     this.connectedSupply(id,site,this.sources.get(id),position,clock,now,dt);continue;
    }
-   if(!regionalProcessEnabled(profile,site.x,site.z)){this.legacyCraterSupply(id,site,this.sources.get(id),position,now,dt);continue;}
+   if(!regionalProcessEnabled(profile,site.x,site.z)){
+     const source=this.sources.get(id);
+     if(site.state==='active'&&legacyMagmaEnabled(profile,site.x,site.z)){
+      const x=Math.round(site.x),z=Math.round(site.z),chunk=this.loaded(x,z);
+      if(chunk&&this.allowed(x,z)&&chunk.magmaticInitialColumns?.size&&!chunk.regionalLavaRuntimeOwned)
+       this.seedChunk(chunk,key(Math.floor(x/32),Math.floor(z/32)));
+      // Keep old crater supply until a real port exists; an already
+      // connected source remains connected if the port unloads or blocks.
+      if(source?.connected||this.chamberPort(site)){
+       this.connectedSupply(id,site,source,position,clock,now,dt,true);continue;
+      }
+     }
+     this.legacyCraterSupply(id,site,source,position,now,dt);continue;
+    }
    const angle=site.activity*2*Math.PI,x=Math.round(site.x+Math.cos(angle)*site.radius*.36),z=Math.round(site.z+Math.sin(angle)*site.radius*.36);
    if(!regionalProcessEnabled(profile,x,z)||!regionalVolcanoAt(profile,seed,x,z))continue;
    const col=this.column(x,z);let source=this.sources.get(id);
