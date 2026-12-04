@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {thermalStep,mobility,mixTemperature,skinThickness,skinThermalStep,surfaceTemperature,extractable,basalThermalStep,rockThermalStep} from '../scripts/lavaThermal.js';
+import {thermalStep,mobility,mixTemperature,skinThickness,skinThermalStep,surfaceTemperature,extractable,basalThermalStep,rockThermalStep,rockHeatTint,thermalSteamStrength} from '../scripts/lavaThermal.js';
 import {RegionalLavaRuntime,validateRegionalLava,validateLavaMemory} from '../scripts/regionalLavaRuntime.js';
 test('thermal model: thick lava and shelter cool slower; water and cold air cool faster',()=>{
  const t=thermalStep(1200,1,{volume:1});assert.ok(thermalStep(1200,1,{volume:4})>t);assert.ok(thermalStep(1200,1,{covered:true})>t);assert.ok(thermalStep(1200,1,{wet:true})<t);assert.ok(thermalStep(1200,1,{ambient:-20})<t);assert.equal(thermalStep(1200,1,{hot:true}),1200);assert.ok(mobility(800)<mobility(1100));assert.equal(mixTemperature(1000,1,1200,1),1100);
@@ -56,4 +56,23 @@ test('thermal metadata survives reload without changing liquid volume or legacy 
  const c=fixture();c.restore(validateRegionalLava(r.snapshot()));c.restoreThermal(raw.regionalLavaRockHeat,raw.regionalLavaBasalHeat);
  assert.equal(c.total(),2);assert.equal(c.cells.get('10,10,10.5').baseT,650);assert.equal(c.rockTemperatureAt(10,10,10),450);
  assert.deepEqual(validateLavaMemory({regionalLavaRockHeat:[[1,2,3,2000,1]]}).regionalLavaRockHeat,[]);
+});
+
+test('heated rock tints are reversible, quantized and proportional to heat',()=>{
+ assert.deepEqual(rockHeatTint(15),[1,1,1]);
+ assert.ok(rockHeatTint(900)[1]<rockHeatTint(350)[1]);
+ assert.deepEqual(rockHeatTint(99),[1,1,1]);
+ assert.equal(thermalSteamStrength(1200,0),0);
+ assert.ok(thermalSteamStrength(1200,.12)>thermalSteamStrength(1200,.02));
+});
+test('steam renews existing contact without unbounded emitter creation',()=>{
+ const r=fixture();r.emitSteam(10,11,10,.2);r.emitSteam(10,11.1,10,.8);
+ assert.equal(r.steam.length,1);assert.equal(r.steam[0].strength,.8);
+ for(let i=0;i<200;i++)r.emitSteam(i,12,10,.5);
+ assert.equal(r.steam.length,128);
+});
+test('lava contact selects only water overlapping the actual underground height',()=>{
+ const r=fixture();r.engine.environment.lavaWaterAt=(x,z,bottom,top)=>top>12&&bottom<14?{x,z,bottom:12,top:14,lavaDomain:'cave'}:null;
+ assert.equal(r.contactWater(10,10,5,8),null);
+ assert.equal(r.contactWater(10,10,11,13)?.lavaDomain,'cave');
 });
