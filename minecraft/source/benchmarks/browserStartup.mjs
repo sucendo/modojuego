@@ -55,6 +55,7 @@ try{
   migration.setDefaultTimeout(120000);
   const failures=[];
   migration.on('pageerror',e=>{failures.push(e.message);console.error('MIGRATION PAGE ERROR',e.stack);});
+  migration.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.error('MIGRATION BROWSER',m.text());});
   migration.on('response',r=>{if(r.status()>=400&&/\.(js|css)$/.test(r.url()))failures.push('HTTP '+r.status()+': '+r.url());});
   const healthy=()=>assert.equal(failures.length,0,failures.join('\n'));
   const active=async name=>migration.waitForFunction(n=>document.querySelector('#active-world-name')?.textContent.includes(n),name,{timeout:120000});
@@ -85,9 +86,35 @@ try{
    await migration.waitForFunction(()=>!document.querySelector('#overlay')?.hidden);
    healthy();
   };
+  const status=()=>migration.locator('#status').innerText();
+  const busy=/A save operation is in progress|Hay una operación de guardado en curso|Une sauvegarde est en cours/;
+  // A click can coincide with the 15-second autosave. Retry only the explicit
+  // transient busy response, never a validation, storage or loading error.
+  const action=async(label,click,success)=>{
+   for(let attempt=0;attempt<5;attempt++){
+    await migration.locator('#status').evaluate(e=>{e.textContent='';e.classList.remove('error');});
+    await click();
+    const outcome=await migration.waitForFunction(({name,saved})=>{
+     const node=document.querySelector('#status'),text=node?.textContent||'';
+     if(node?.classList.contains('error')&&text)return {error:text};
+     if(name&&document.querySelector('#active-world-name')?.textContent.includes(name))return {ok:true};
+     if(saved&&/Game saved in this browser|Partida guardada en este navegador|Partie sauvegardée dans ce navigateur/.test(text))return {ok:true};
+     return false;
+    },success,{timeout:120000}).then(h=>h.jsonValue()).catch(async e=>{
+     console.error('TIMEOUT',label,'status:',await status(),'health:',await migration.locator('#world-save-health').innerText());
+     throw e;
+    });
+    if(outcome.ok){healthy();console.log(label,'passed');return;}
+    console.error(label,'attempt',attempt+1,outcome.error);
+    if(!busy.test(outcome.error))throw Error(label+': '+outcome.error);
+    await migration.waitForTimeout(1200);
+   }
+   throw Error(label+': storage remained busy after bounded retries');
+  };
+  const save=()=>action('Explicit save',()=>migration.locator('#save-game').click(),{saved:true});
   const switchTo=async name=>{
    const row=migration.locator('.world-row').filter({has:migration.locator('strong',{hasText:name})});
-   if(!await row.evaluate(e=>e.classList.contains('active')))await row.locator('.world-actions button').first().click();
+   if(!await row.evaluate(e=>e.classList.contains('active')))await action('Switch to '+name,()=>row.locator('.world-actions button').first().click(),{name});
    await active(name);healthy();
   };
   await page.close();
@@ -133,8 +160,10 @@ try{
    assert.deepEqual(after.worlds[name].world.blocks,before.worlds[name].world.blocks);
   }
   console.log('12 -> 13 same-origin IndexedDB migration, regional and lava worlds, clock and controls passed');
+  await save();
   root=resolve(previous);
   await migration.reload({waitUntil:'domcontentloaded'});await active('Regional 12 fixture');
+  console.log('Rollback opened regional world; verifying switch to lava');
   await play();await switchTo('Lava 12 fixture');await play();
   console.log('13 -> 12 rollback with the same saves passed');healthy();
   await migration.close();
