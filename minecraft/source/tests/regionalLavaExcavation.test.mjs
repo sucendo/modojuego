@@ -106,7 +106,7 @@ test('solidification debits finite water despite the changed floor, and failed p
  basins.columns.set('10,10',{nodes:[{x:10,z:10,bottom:10.5,volume:2,roof:20.5}]});
  basins.nodes.set('10,10,10.5',basins.columns.get('10,10').nodes[0]);
  basins.ledger.initial=2;
- r.add(10,10,10.5,1);r.ledger.initial=1;r.cells.get('10,10,10.5').cool=24;
+ r.add(10,10,10.5,1,5,720);r.ledger.initial=1;
  let success=false,material;
  world.addBlock=(x,y,z,id)=>{
   if(!success)return false;
@@ -118,6 +118,15 @@ test('solidification debits finite water despite the changed floor, and failed p
  world.replaceBlock=(x,y,z,id)=>{material=id;};
  r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
  assert.equal(basins.total(),2);assert.equal(r.ledger.solidified,0);
+ // Hot solid rock must not be harvested or consume water while waiting to cool.
+ assert.ok(r.crustAt(10,11,10));assert.equal(r.breakCrust(10,11,10),false);
+ success=true;r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
+ assert.equal(material,undefined);assert.equal(basins.total(),2);
+ success=false;
+ for(let i=0;i<20&&r.cells.get('10,10,10.5').temperature>=100;i++)r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
+ assert.ok(r.cells.get('10,10,10.5').temperature<100);
+ r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
+ assert.equal(basins.total(),2);assert.equal(r.ledger.solidified,0);assert.ok(Math.abs(r.balanceError())<1e-9);
  success=true;r.update(.5,{x:20,y:25,z:20},{day:1,timeMs:0});
  assert.equal(material,60);assert.ok(Math.abs(basins.total()-1.85)<1e-9);
  assert.equal(r.ledger.solidified,1);assert.ok(Math.abs(r.balanceError())<1e-9);

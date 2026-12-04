@@ -6,7 +6,7 @@ import {regionalVolcanoAt,eruptionOutputBetween,magmaVoid,eruptionPhase} from '.
 import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
-import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness} from './lavaThermal.js';
+import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable} from './lavaThermal.js';
 import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota} from './magmaPressure.js';
 export const REGIONAL_LAVA_LIMIT=4096, LAVA_DEPTH=5;
 const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
@@ -37,7 +37,7 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
+ clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
  total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const skin of this.skins.values())volume+=skin.volume;for(const s of this.sources.values())volume+=(s.pending||0)+(s.connected?s.remaining:0);return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
@@ -46,17 +46,18 @@ export class RegionalLavaRuntime{
  restore(rows){for(const [x,z,bottom,volume,cool,fallTop,temperature] of rows??[]){this.cells.set(key(x,z)+','+bottom,{x,z,bottom,volume,cool,...(Number.isFinite(temperature)?{temperature}:{}),...(Number.isFinite(fallTop)&&fallTop>bottom?{fallTop,fallUntil:1.5}:{})});this.ledger.initial+=volume;this.mark(x,z);}}
  mark(x,z){this.dirty.add(key(Math.floor(x/32),Math.floor(z/32)));}
  skinSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.bottom,s.volume]);}
- restoreSkins(rows){for(const [x,z,bottom,volume] of rows??[]){this.skins.set(key(x,z),{x,z,bottom,volume});this.ledger.initial+=volume;this.mark(x,z);}}
+ skinTemperatureSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.temperature??SOLIDUS]);}
+ restoreSkins(rows,temperatures){const byKey=new Map((temperatures??[]).map(([x,z,t])=>[key(x,z),t]));for(const [x,z,bottom,volume] of rows??[]){this.skins.set(key(x,z),{x,z,bottom,volume,temperature:byKey.get(key(x,z))??SOLIDUS});this.ledger.initial+=volume;this.mark(x,z);}}
  skinCap(x,z,bottom,cap){const s=this.skins.get(key(x,z));return s&&s.bottom+s.volume>bottom?Math.max(0,Math.min(cap,s.bottom-bottom)):cap;}
  skinSupported(s){
   const y=Math.ceil(s.bottom+s.volume-.5-1e-8);
   return SIDE.some(([dx,dz])=>this.loaded(s.x+dx,s.z+dz)&&this.world.getBlockId(s.x+dx,y,s.z+dz)!==0);
  }
- formSkin(c,col){
-  if(col.remote||this.skins.size>=4096||this.skins.has(key(c.x,c.z))||c.volume<1.25||c.volume>col.cap||lavaTemperature(c)>SKIN_T||lavaTemperature(c)<=SOLIDUS)return false;
+ formSkin(c,col,weather={}){
+  if(col.remote||this.skins.size>=4096||this.skins.has(key(c.x,c.z))||c.volume<1.25||c.volume>col.cap||surfaceTemperature(lavaTemperature(c),weather)>SOLIDUS||lavaTemperature(c)<=SOLIDUS)return false;
   const top=c.bottom+c.volume,volume=skinThickness(top,c.volume);
   if(volume<.05)return false;
-  const skin={x:c.x,z:c.z,bottom:top-volume,volume};
+  const skin={x:c.x,z:c.z,bottom:top-volume,volume,temperature:surfaceTemperature(lavaTemperature(c),weather)};
   if(!this.skinSupported(skin))return false;
   this.skins.set(key(c.x,c.z),skin);c.volume-=volume;this.mark(c.x,c.z);return true;
  }
@@ -64,13 +65,18 @@ export class RegionalLavaRuntime{
  // but remain in the existing save rows to preserve their exact thickness.
  crustAt(x,y,z){
   const skin=this.skins.get(key(x,z));
-  if(skin&&skin.bottom<y+.5&&skin.bottom+skin.volume>y-.5&&this.loaded(x,z)&&!this.world.getBlockId(x,y,z))return {id:19,skin:true,volume:skin.volume,halfX:.5,halfY:skin.volume/2,halfZ:.5,offsetY:skin.bottom+skin.volume/2-y,offsetX:0,offsetZ:0};
-  const c=this.cells.get(key(x,z)+','+(y-.5));
-  if(!c||c.cool<25||c.volume>=1||c.volume<=0||!this.loaded(x,z)||this.world.getBlockId(x,y,z)!==0||!this.world.getBlockId(x,y-1,z))return null;
-  return {id:19,volume:c.volume,halfX:.5,halfY:c.volume/2,halfZ:.5,offsetY:-.5+c.volume/2,offsetX:0,offsetZ:0};
+  if(skin&&skin.bottom<y+.5&&skin.bottom+skin.volume>y-.5&&this.loaded(x,z)&&!this.world.getBlockId(x,y,z))return {id:19,skin:true,temperature:skin.temperature??SOLIDUS,volume:skin.volume,halfX:.5,halfY:skin.volume/2,halfZ:.5,offsetY:skin.bottom+skin.volume/2-y,offsetX:0,offsetZ:0};
+  if(!this.loaded(x,z)||this.world.getBlockId(x,y,z)!==0)return null;
+  for(let offset=0;offset<LAVA_DEPTH;offset++){
+   const c=this.cells.get(key(x,z)+','+(y-.5-offset));
+   if(!c||lavaTemperature(c)>SOLIDUS||c.volume<=offset||!this.world.getBlockId(x,Math.floor(c.bottom-.5),z))continue;
+   const volume=Math.min(1,c.volume-offset);
+   return {id:19,temperature:lavaTemperature(c),pendingBlock:c.volume>=1,volume,halfX:.5,halfY:volume/2,halfZ:.5,offsetY:-.5+volume/2,offsetX:0,offsetZ:0};
+  }
+  return null;
  }
  breakCrust(x,y,z){
-  const crust=this.crustAt(x,y,z);if(!crust)return false;
+  const crust=this.crustAt(x,y,z);if(!crust||!extractable(crust.temperature)||crust.pendingBlock)return false;
   if(crust.skin)this.skins.delete(key(x,z));else this.cells.delete(key(x,z)+','+(y-.5));
   this.ledger.solidified+=crust.volume;this.mark(x,z);
   this.onBlockEdit(x,y,z);this.engine.onChange();
@@ -529,10 +535,7 @@ export class RegionalLavaRuntime{
    this.urgent.delete(key(c.x,c.z));
    if(Number.isFinite(c.fallTop)&&c.fallUntil!==undefined&&c.fallUntil<this.simulationSeconds){delete c.fallTop;this.mark(c.x,c.z);changed=true;}
    if(Number.isFinite(c.riseTop)&&c.riseUntil<this.simulationSeconds){delete c.riseTop;this.mark(c.x,c.z);changed=true;}
-   if(c.cool>=25&&c.volume<1){
-    const col=this.column(c.x,c.z,true,c.bottom);
-    if(this.hotChamber(c,col)){c.temperature=MAGMA_T;c.cool=0;this.mark(c.x,c.z);changed=true;}else continue;
-   }
+
    if(lavaTemperature(c)>SOLIDUS&&this.settleDown(c)){changed=true;continue;}
    const col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom||!col.floorId)continue;
    // A reduced capacity limits the actual wetted height. Excess volume stays
@@ -582,9 +585,9 @@ export class RegionalLavaRuntime{
     if(!col.remote&&oldT>900&&this.steam.length<128&&(water||snowContact||(local.rain||0)>.55&&col.ground<=c.bottom+.01)&&!this.steam.some(e=>e.x===c.x&&e.z===c.z))this.steam.push({x:c.x,y:c.bottom+Math.min(c.volume,col.cap),z:c.z,life:2,strength:.1});
     c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0,wet:!!water,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
     c.cool=coolingIndex(c.temperature);changed||=c.cool!==before;
-    if(thermalBand(oldT)!==thermalBand(c.temperature)||before<25&&c.cool>=25)this.mark(c.x,c.z);
-    if(!hot&&!water&&this.formSkin(c,col))changed=true;
-    if(!col.remote&&c.cool>=25&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
+    if(thermalBand(oldT)!==thermalBand(c.temperature)||before<25&&c.cool>=25||extractable(oldT)!==extractable(c.temperature))this.mark(c.x,c.z);
+    if(!hot&&!water&&this.formSkin(c,col,{covered:col.ground>c.bottom+1,rain:local.rain||0}))changed=true;
+    if(!col.remote&&extractable(c.temperature)&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
      const nextKey=key(c.x,c.z)+','+(c.bottom+1),above=this.cells.get(nextKey);
      if(!near&&w.getBlockId(c.x,y,c.z)===0&&(!above||above.volume+c.volume-1<=LAVA_DEPTH)){
@@ -605,6 +608,27 @@ export class RegionalLavaRuntime{
    }
    if(c.volume<=1e-10){this.cells.delete(key(c.x,c.z)+','+c.bottom);this.mark(c.x,c.z);}
   }
+  // Independent skin cooling and heat exchange, bounded independently of
+  // the liquid work list. Re-melting returns precisely the reserved volume.
+  const skins=[...this.skins.values()];
+  for(let i=0;i<Math.min(32,skins.length);i++){
+   const s=skins[(this.skinCursor+i)%skins.length],k=key(s.x,s.z);
+   if(this.skins.get(k)!==s)continue;
+   let core=null;
+   for(let y=Math.floor(s.bottom-.5);y>=Math.max(0,Math.floor(s.bottom-.5)-LAVA_DEPTH);y--){
+    const c=this.cells.get(k+','+(y+.5));
+    if(c&&Math.abs(c.bottom+c.volume-s.bottom)<.18){core=c;break;}
+   }
+   const local=weather.localWeatherAt?.(s.x,s.z,Math.floor(s.bottom))??weather;
+   const old=s.temperature??SOLIDUS;
+   s.temperature=skinThermalStep(old,core?lavaTemperature(core):null,step,{ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0});
+   if(s.temperature!==old){changed=true;if(extractable(old)!==extractable(s.temperature))this.mark(s.x,s.z);}
+   if(core&&s.temperature>SOLIDUS&&core.volume+s.volume<=LAVA_DEPTH){
+    this.skins.delete(k);core.temperature=mixTemperature(lavaTemperature(core),core.volume,s.temperature,s.volume);
+    core.volume+=s.volume;core.cool=coolingIndex(core.temperature);this.mark(s.x,s.z);changed=true;
+   }
+  }
+  this.skinCursor+=Math.min(32,skins.length);
   this.cursor+=nearVisited;this.remoteCursor+=remoteVisited;this.lastNearCells=nearVisited;this.lastRemoteCells=remoteVisited;
   // A reloaded chunk receives the saved dynamic cells, even if it is now cold.
   for(const c of this.cells.values()){
@@ -617,16 +641,15 @@ export class RegionalLavaRuntime{
   for(const id of this.dirty){
    const [cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);if(!chunk?.loaded){this.dirty.delete(id);continue;}
    if(budget--<=0)break;
-   const layers=[new Map()],hotTop=new Map();for(const c of this.cells.values())if(Math.floor(c.x/32)===cx&&Math.floor(c.z/32)===cz){
+   const layers=[new Map()];for(const c of this.cells.values())if(Math.floor(c.x/32)===cx&&Math.floor(c.z/32)===cz){
     const idx=(c.z-chunk.position.z)*32+c.x-chunk.position.x;
     const col=this.column(c.x,c.z,true,c.bottom);
     if(col&&col.floorId){
-      if(lavaTemperature(c)>SOLIDUS&&c.volume>.001)hotTop.set(idx,Math.max(hotTop.get(idx)??-Infinity,c.bottom+Math.min(c.volume,col.cap)));
       let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}
-      layer.set(idx,{bottom:c.bottom,top:c.bottom+Math.min(c.volume,col.cap),kind:'lava',crust:c.cool>=25&&c.volume<1,thermalBand:thermalBand(lavaTemperature(c)),fallTop:c.fallTop,riseTop:c.riseTop});
+      layer.set(idx,{bottom:c.bottom,top:c.bottom+Math.min(c.volume,col.cap),kind:'lava',crust:lavaTemperature(c)<=SOLIDUS,hotSkin:!extractable(lavaTemperature(c)),thermalBand:thermalBand(lavaTemperature(c)),fallTop:c.fallTop,riseTop:c.riseTop});
     }
    }
-   for(const skin of this.skins.values())if(Math.floor(skin.x/32)===cx&&Math.floor(skin.z/32)===cz){const idx=(skin.z-chunk.position.z)*32+skin.x-chunk.position.x;let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}layer.set(idx,{bottom:skin.bottom,top:skin.bottom+skin.volume,kind:'lava',crust:true,hotSkin:Math.abs((hotTop.get(idx)??-Infinity)-skin.bottom)<.18});}
+   for(const skin of this.skins.values())if(Math.floor(skin.x/32)===cx&&Math.floor(skin.z/32)===cz){const idx=(skin.z-chunk.position.z)*32+skin.x-chunk.position.x;let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}layer.set(idx,{bottom:skin.bottom,top:skin.bottom+skin.volume,kind:'lava',crust:true,hotSkin:!extractable(skin.temperature??SOLIDUS)});}
    chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);
   }
   this.lastUpdateMs=performance.now()-started;this.maxUpdateMs=Math.max(this.maxUpdateMs||0,this.lastUpdateMs);
@@ -639,6 +662,13 @@ export function validateLavaMemory(raw,invalid=()=>{throw Error('invalidRegional
  if(raw.regionalLavaSkins!==undefined){
   const rows=raw.regionalLavaSkins,seen=new Set();if(!Array.isArray(rows)||rows.length>4096)return invalid();
   result.regionalLavaSkins=rows.map(r=>{if(!Array.isArray(r)||r.length!==4||!r.every(Number.isFinite)||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||r[2]<.5||r[3]<=0||r[3]>.16+1e-8||r[2]+r[3]>79.5||Math.ceil(r[2]+r[3]-.5-1e-8)-.5>r[2]+1e-8||seen.has(key(r[0],r[1])))return invalid();seen.add(key(r[0],r[1]));return [...r];});
+ }
+ if(Array.isArray(raw.regionalLavaSkinTemperatures)&&raw.regionalLavaSkinTemperatures.length<=4096){
+  const valid=new Set((result.regionalLavaSkins??[]).map(r=>key(r[0],r[1]))),seen=new Set();
+  result.regionalLavaSkinTemperatures=raw.regionalLavaSkinTemperatures.filter(r=>{
+   if(!Array.isArray(r)||r.length!==3||!r.every(Number.isFinite)||r[2]<0||r[2]>MAGMA_T)return false;
+   const id=key(r[0],r[1]);if(!valid.has(id)||seen.has(id))return false;seen.add(id);return true;
+  }).map(r=>[...r]);
  }
  if(raw.regionalLavaSeeds!==undefined){
   const rows=raw.regionalLavaSeeds;

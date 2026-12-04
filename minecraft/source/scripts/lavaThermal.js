@@ -1,9 +1,9 @@
 // Calibrated gameplay thermal model (accelerated time, not geological CFD).
-export const MAGMA_T=1200,SOLIDUS=700,SKIN_T=1000;
+export const MAGMA_T=1200,SOLIDUS=700,SKIN_T=1000,EXTRACTION_T=100;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const lavaTemperature=c=>Number.isFinite(c.temperature)?c.temperature:clamp(MAGMA_T-20*(c.cool||0),0,MAGMA_T);
 export const coolingIndex=t=>clamp((MAGMA_T-t)/20,0,60);
-export const mobility=t=>clamp(Math.pow(clamp((t-SOLIDUS)/(MAGMA_T-SOLIDUS),0,1),2),.04,1);
+export const mobility=t=>t<=SOLIDUS?0:Math.pow(clamp((t-SOLIDUS)/(MAGMA_T-SOLIDUS),0,1),2);
 export function mixTemperature(a,av,b,bv){return av+bv>0?(a*av+b*bv)/(av+bv):MAGMA_T;}
 export function thermalStep(t,dt,{volume=1,ambient=15,rain=0,wet=false,covered=false,hot=false,insulated=false}={}){
  if(hot&&!wet)return Math.min(MAGMA_T,t+40*dt);
@@ -17,3 +17,14 @@ export function skinThickness(top,volume){
  const y=Math.ceil(top-.5-1e-8),bottom=y-.5;
  return Math.max(0,Math.min(.16,top-bottom,volume*.15));
 }
+
+// Surface temperature is a gameplay approximation. Thin exposed films lose
+// heat faster than the interior; the skin then has its own stored temperature.
+export function surfaceTemperature(core,{covered=false,wet=false,rain=0}={}){
+ return Math.max(0,core-(wet?400:covered?120:300+50*clamp(rain,0,1)));
+}
+export function skinThermalStep(t,core,dt,weather={}){
+ const cooled=thermalStep(t,dt,{...weather,volume:.15,hot:false,insulated:false});
+ return Number.isFinite(core)?clamp(cooled+(core-cooled)*Math.min(1,dt*.22),0,MAGMA_T):cooled;
+}
+export const extractable=t=>Number.isFinite(t)&&t<EXTRACTION_T;

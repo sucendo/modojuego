@@ -4,6 +4,7 @@ import { readFile,stat } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
 import assert from 'node:assert/strict';
 const candidate=resolve('dist');
+const expectedVersion='v'+JSON.parse(await readFile('package.json','utf8')).version.replace('-patch.','.');
 const previous=process.env.MINECRAFT_PREVIOUS_DIST;
 let root=candidate;
 const mount='/modojuego/minecraft/';
@@ -73,11 +74,23 @@ try{
    if(type!=='custom')await migration.locator('#new-world-type').selectOption(type);
    await migration.locator('#new-world-name').fill(name);
    await migration.locator('#new-world-seed').fill('2397');
-   await migration.locator('#create-world').click();await active(name);healthy();
+   // Old menu silently ignores clicks during a save. Retry only when the
+   // click did not start creation; actual creation errors are fatal.
+   const button=migration.locator('#create-world'),result=migration.locator('#create-world-result');
+   for(let attempt=0;attempt<8;attempt++){
+    await result.evaluate(e=>{e.textContent='';e.dataset.error='false';});
+    await button.click();
+    const started=await migration.evaluate(()=>document.getElementById('create-world').disabled||!!document.getElementById('create-world-result').textContent);
+    if(started){await migration.waitForFunction(()=>!document.getElementById('create-world').disabled);if(await result.getAttribute('data-error')==='true')throw Error('Create '+name+': '+await result.innerText());await active(name);healthy();return;}
+    await migration.waitForTimeout(1000);
+   }
+   throw Error('Create '+name+' did not start; storage busy or menu unavailable');
   };
   const play=async()=>{
-   await migration.locator('#start-game').click();
-   await migration.waitForFunction(()=>document.querySelector('#overlay')?.hidden===true);
+   for(let attempt=0;attempt<8;attempt++){
+    await migration.locator('#start-game').click();
+    try{await migration.waitForFunction(()=>document.querySelector('#overlay')?.hidden===true,{},{timeout:2000});break;}catch(e){if(attempt===7)throw e;}
+   }
    const elapsed=await migration.locator('#timer-session').innerText();
    await migration.keyboard.down('w');
    await migration.waitForFunction(t=>document.querySelector('#timer-session')?.textContent!==t,elapsed,{timeout:60000});
@@ -147,7 +160,7 @@ try{
   const damaged=await read();
   root=candidate;
   await migration.reload({waitUntil:'domcontentloaded'});await active('Regional 12 fixture');
-  assert.match(await migration.locator('.menu-edition').innerText(),/15\.6\.13\.1$/);
+  assert.equal((await migration.locator('.menu-edition').innerText()).trim(),expectedVersion);
   const restored=await read();
   assert.deepEqual(restored.worlds['Regional 12 fixture'].world.hydrology,damaged.worlds['Regional 12 fixture'].world.hydrology,'startup must not overwrite original raw save');
   await play();
@@ -159,13 +172,13 @@ try{
    assert.deepEqual(after.worlds[name].world.regions,before.worlds[name].world.regions);
    assert.deepEqual(after.worlds[name].world.blocks,before.worlds[name].world.blocks);
   }
-  console.log('12 -> 13 same-origin IndexedDB migration, regional and lava worlds, clock and controls passed');
+  console.log('12.1 -> candidate same-origin IndexedDB migration, regional and lava worlds, clock and controls passed');
   await save();
   root=resolve(previous);
   await migration.reload({waitUntil:'domcontentloaded'});await active('Regional 12 fixture');
   console.log('Rollback opened regional world; verifying switch to lava');
   await play();await switchTo('Lava 12 fixture');await play();
-  console.log('13 -> 12 rollback with the same saves passed');healthy();
+  console.log('candidate -> 12.1 rollback with the same saves passed');healthy();
   await migration.close();
  }
 }finally{

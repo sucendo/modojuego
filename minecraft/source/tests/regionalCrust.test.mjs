@@ -17,7 +17,12 @@ test('saved fractional crust is picked at its exact height and not through empty
  assert.equal(pickVoxel(world,{x:9,y:42.4,z:20},{x:1,y:0,z:0},4),null);
 });
 test('breaking existing crust removes only its stored volume and never respawns it from a save',()=>{
- const {r}=fixture();assert.ok(r.breakCrust(11,42,20));assert.equal(r.crustAt(11,42,20),null);assert.equal(r.breakCrust(11,42,20),false);assert.equal(r.snapshot().length,0);assert.ok(Math.abs(r.balanceError())<1e-9);
+ const {r}=fixture();assert.equal(r.breakCrust(11,42,20),false);assert.equal(r.snapshot().length,1);assert.ok(Math.abs(r.balanceError())<1e-9);
+ // The old record (cool=26) represents 680 C, not cold rock.
+ const c=r.cells.get('11,20,41.5');c.temperature=80;c.cool=56;
+ const restored=fixture().r;restored.clear();restored.restore(validateRegionalLava(r.snapshot()));
+ assert.ok(restored.breakCrust(11,42,20));assert.ok(Math.abs(restored.balanceError())<1e-9);
+ assert.ok(r.breakCrust(11,42,20));assert.equal(r.crustAt(11,42,20),null);assert.equal(r.breakCrust(11,42,20),false);assert.equal(r.snapshot().length,0);assert.ok(Math.abs(r.balanceError())<1e-9);
 });
 test('hot liquid is not a selectable solid crust',()=>{
  const {r,world}=fixture();r.cells.get('11,20,41.5').cool=0;
