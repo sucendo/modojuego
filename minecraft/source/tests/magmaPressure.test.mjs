@@ -107,3 +107,17 @@ test('frozen conduit plug is not extractable until cold; extraction debits only 
  r.restoreTransit(validateLavaMemory({regionalMagmaTransit:rows}).regionalMagmaTransit);assert.ok(r.crustAt(10,19,10)?.transit);assert.equal(r.breakCrust(10,19,10),false);
  r.transitIndex.get('10,19,10').temperature=80;assert.ok(r.breakCrust(10,19,10));assert.equal(r.total(),0);assert.ok(Math.abs(r.balanceError())<1e-9);
 });
+
+test('verified conduit keeps evolving across unloaded chunks; cached obstruction is respected',()=>{
+ const {r,site,chunk,blocks}=fixture(),id='10,10',clock={day:7,timeMs:420000},now=7620;
+ r.add(10,10,7.5,4);r.ledger.initial=4;
+ r.connectedSupply(id,site,undefined,{x:20,y:40,z:20},clock,now,1);
+ const source=r.sources.get(id),route=r.transit.get(id);assert.ok(route.prefix.length);const first=route.segments[0],second=route.segments[1];assert.ok(first.volume>0);assert.equal(second.volume,0);
+ chunk.loaded=false;r.connectedSupply(id,site,source,{x:500,y:40,z:500},{day:7,timeMs:421000},now+1,1);
+ assert.ok(second.volume>0);assert.ok(Math.abs(r.balanceError())<1e-8);
+ chunk.loaded=true;blocks.set('10,18,10',19);r.onBlockEdit(10,18,10);assert.ok(route.closed.has('10,18,10'));
+ const saved=validateLavaMemory({regionalMagmaTransit:r.transitSnapshot(),regionalMagmaPorts:[[10,10,source.portBottom]]});
+ const copy=fixture().r;copy.restoreTransit(saved.regionalMagmaTransit);assert.ok(copy.transit.get(id).closed.has('10,18,10'));
+ const before=route.segments.map(s=>s.volume);chunk.loaded=false;r.connectedSupply(id,site,source,{x:500,y:40,z:500},{day:7,timeMs:422000},now+2,1);
+ assert.deepEqual(route.segments.map(s=>s.volume),before);assert.equal(source.outflow,0);assert.equal(source.blocked,true);assert.ok(Math.abs(r.balanceError())<1e-8);
+});

@@ -42,8 +42,8 @@ export function validateMagmaTransit(rows,invalid=()=>{throw Error('invalidMagma
  const point=(x,y,z)=>Number.isSafeInteger(x)&&Number.isSafeInteger(y)&&Number.isSafeInteger(z)&&Math.abs(x)<=100000&&Math.abs(z)<=100000&&y>=1&&y<80;
  const adjacent=(a,b)=>Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])+Math.abs(a[2]-b[2])===1;
  return rows.map(row=>{
-  if(!Array.isArray(row)||row.length!==4)return invalid();
-  const [sx,sz,outlet,segments]=row,id=sx+','+sz;
+  if(!Array.isArray(row)||![4,5].includes(row.length))return invalid();
+  const [sx,sz,outlet,segments,cache]=row,id=sx+','+sz;
   if(!Number.isSafeInteger(sx)||!Number.isSafeInteger(sz)||Math.abs(sx)>100000||Math.abs(sz)>100000||sources.has(id)||!Array.isArray(outlet)||outlet.length!==3||!point(...outlet)||outlet[1]>76||!Array.isArray(segments)||!segments.length||segments.length>MAX_TRANSIT_PATH||(count+=segments.length)>MAX_TRANSIT_SEGMENTS)return invalid();
   sources.add(id);const seen=new Set();let last=null;
   for(const s of segments){
@@ -51,6 +51,16 @@ export function validateMagmaTransit(rows,invalid=()=>{throw Error('invalidMagma
    const k=s.slice(0,3).join(',');if(seen.has(k)||occupied.has(k))return invalid();seen.add(k);occupied.add(k);last=s;
   }
   if(!adjacent(last,outlet)||seen.has(outlet.join(',')))return invalid();
-  return [sx,sz,[...outlet],segments.map(s=>[...s])];
+  const result=[sx,sz,[...outlet],segments.map(s=>[...s])];
+  // Route cache is optional geometry metadata, not mass. Invalid cache
+  // disables remote advancement without rejecting a valid liquid record.
+  if(Array.isArray(cache)&&cache.length===2){
+   const [prefix,closed]=cache;
+   if(Array.isArray(prefix)&&prefix.length>0&&prefix.length+segments.length<=MAX_TRANSIT_PATH&&Array.isArray(closed)&&closed.length<=MAX_TRANSIT_PATH+1&&prefix.every(p=>Array.isArray(p)&&p.length===3&&point(...p))&&prefix.every((p,i)=>i===0||adjacent(prefix[i-1],p))&&adjacent(prefix.at(-1),segments[0])){
+    const full=[...prefix,...segments.map(s=>s.slice(0,3)),outlet],keys=new Set(full.map(p=>p.join(',')));
+    if(keys.size===full.length&&closed.every(p=>Array.isArray(p)&&p.length===3&&keys.has(p.join(',')))&&new Set(closed.map(p=>p.join(','))).size===closed.length)result.push([prefix.map(p=>[...p]),closed.map(p=>[...p])]);
+   }
+  }
+  return result;
  });
 }
