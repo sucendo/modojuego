@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {thermalStep,mobility,mixTemperature,skinThickness,skinThermalStep,surfaceTemperature,extractable} from '../scripts/lavaThermal.js';
+import {thermalStep,mobility,mixTemperature,skinThickness,skinThermalStep,surfaceTemperature,extractable,basalThermalStep,rockThermalStep} from '../scripts/lavaThermal.js';
 import {RegionalLavaRuntime,validateRegionalLava,validateLavaMemory} from '../scripts/regionalLavaRuntime.js';
 test('thermal model: thick lava and shelter cool slower; water and cold air cool faster',()=>{
  const t=thermalStep(1200,1,{volume:1});assert.ok(thermalStep(1200,1,{volume:4})>t);assert.ok(thermalStep(1200,1,{covered:true})>t);assert.ok(thermalStep(1200,1,{wet:true})<t);assert.ok(thermalStep(1200,1,{ambient:-20})<t);assert.equal(thermalStep(1200,1,{hot:true}),1200);assert.ok(mobility(800)<mobility(1100));assert.equal(mixTemperature(1000,1,1200,1),1100);
@@ -43,4 +43,17 @@ test('solid lava is not mobile or extractable until below 100 C; independent ski
  const r=fixture();r.add(10,10,10.5,2.4,5,950);const c=r.cells.get('10,10,10.5');assert.ok(r.formSkin(c,r.column(10,10,true,10.5)));
  const raw=validateLavaMemory({regionalLavaSkins:r.skinSnapshot(),regionalLavaSkinTemperatures:r.skinTemperatureSnapshot()});const copy=fixture();copy.restoreSkins(raw.regionalLavaSkins,raw.regionalLavaSkinTemperatures);assert.deepEqual(copy.skinTemperatureSnapshot(),r.skinTemperatureSnapshot());
  const full=fixture();full.add(10,10,10.5,2,5,500);assert.equal(full.crustAt(10,11,10).temperature,500);assert.equal(full.breakCrust(10,11,10),false);
+});
+
+test('basal temperature cools against cold terrain, and remains warmer over hot rock',()=>{
+ assert.ok(basalThermalStep(950,1100,15,.5,2)<950);
+ assert.ok(basalThermalStep(950,1100,1000,.5,2)>950);
+ assert.ok(rockThermalStep(30,15,1,1000)>30);
+});
+test('thermal metadata survives reload without changing liquid volume or legacy save rows',()=>{
+ const r=fixture();r.add(10,10,10.5,2,5,1000);r.cells.get('10,10,10.5').baseT=650;r.rockHeat.set('10,10,10',{x:10,y:10,z:10,temperature:450,formed:true});
+ const raw=validateLavaMemory({regionalLavaBasalHeat:r.basalSnapshot(),regionalLavaRockHeat:r.rockHeatSnapshot()});
+ const c=fixture();c.restore(validateRegionalLava(r.snapshot()));c.restoreThermal(raw.regionalLavaRockHeat,raw.regionalLavaBasalHeat);
+ assert.equal(c.total(),2);assert.equal(c.cells.get('10,10,10.5').baseT,650);assert.equal(c.rockTemperatureAt(10,10,10),450);
+ assert.deepEqual(validateLavaMemory({regionalLavaRockHeat:[[1,2,3,2000,1]]}).regionalLavaRockHeat,[]);
 });

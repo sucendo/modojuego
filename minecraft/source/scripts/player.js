@@ -479,6 +479,7 @@ export class Player {
       // Thin fragments do not yield a whole cubic metre of material.
       return changed;
     }
+    if((this.world.hydrology?.regionalLava?.rockTemperatureAt?.(x,y,z)??0)>=100){this.onFeedback('lavaTooHot',true);return false;}
     if (!canBreakStation(this.world,x,y,z,block.id,this.inventory)) {
       this.onFeedback('emptyStationFirst',true);return false;
     }

@@ -6,7 +6,7 @@ import {regionalVolcanoAt,eruptionOutputBetween,magmaVoid,eruptionPhase} from '.
 import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
-import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable} from './lavaThermal.js';
+import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable,basalThermalStep,rockThermalStep} from './lavaThermal.js';
 import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota} from './magmaPressure.js';
 export const REGIONAL_LAVA_LIMIT=4096, LAVA_DEPTH=5;
 const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
@@ -37,7 +37,7 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
 }
 export class RegionalLavaRuntime{
  constructor(engine){this.engine=engine;this.clear();}
- clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
+ clear(){this.terrain=new RegionalLavaTerrain();this.sourceCursor=0;this.skinCursor=0;this.rockCursor=0;this.rockHeat=new Map();this.convertingBlock=null;this.sourceNearCursor=0;this.remoteCursor=0;this.seededChunks=new Set();this.activation=new Set();this.urgent=new Set();this.sources=new Map();this.legacyOutlets=new Map();this.steam=[];this.cells=new Map();this.skins=new Map();this.dirty=new Set();this.presented=new Map();this.simulationSeconds=0;this.elapsed=0;this.cursor=0;this.lastSupplied=0;this.ledger={initial:0,supplied:0,solidified:0,vaporized:0,deepGenerated:0};}
  total(){let volume=0;for(const c of this.cells.values())volume+=c.volume;for(const skin of this.skins.values())volume+=skin.volume;for(const s of this.sources.values())volume+=(s.pending||0)+(s.connected?s.remaining:0);return volume;}
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
@@ -45,6 +45,43 @@ export class RegionalLavaRuntime{
  snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool,...(Number.isFinite(c.temperature)?[Math.max(c.bottom,c.fallTop??c.bottom),c.temperature]:Number.isFinite(c.fallTop)?[c.fallTop]:[])]);}
  restore(rows){for(const [x,z,bottom,volume,cool,fallTop,temperature] of rows??[]){this.cells.set(key(x,z)+','+bottom,{x,z,bottom,volume,cool,...(Number.isFinite(temperature)?{temperature}:{}),...(Number.isFinite(fallTop)&&fallTop>bottom?{fallTop,fallUntil:1.5}:{})});this.ledger.initial+=volume;this.mark(x,z);}}
  mark(x,z){this.dirty.add(key(Math.floor(x/32),Math.floor(z/32)));}
+ isSolidifyingAt(x,y,z){return this.convertingBlock===x+','+y+','+z;}
+ rockTemperatureAt(x,y,z){return this.rockHeat.get(x+','+y+','+z)?.temperature??0;}
+ rockHeatSnapshot(){return [...this.rockHeat.values()].map(s=>[s.x,s.y,s.z,s.temperature,s.formed?1:0]);}
+ basalSnapshot(){return [...this.cells.values()].filter(c=>Number.isFinite(c.baseT)).map(c=>[c.x,c.z,c.bottom,c.baseT]);}
+ restoreThermal(rocks,bases){
+  for(const [x,y,z,temperature,formed] of rocks??[])this.rockHeat.set(x+','+y+','+z,{x,y,z,temperature,formed:formed===1});
+  for(const [x,z,bottom,t] of bases??[]){const c=this.cells.get(key(x,z)+','+bottom);if(c)c.baseT=t;}
+ }
+ warmRock(x,y,z,heat,dt){
+  if(!this.loaded(x,z)||y<0||y>=this.world.chunkSize.height||![3,19,57,58,59,60,61].includes(this.world.getBlockId(x,y,z)))return false;
+  const k=x+','+y+','+z;let s=this.rockHeat.get(k);
+  if(!s){if(this.rockHeat.size>=8192||heat<110)return false;s={x,y,z,temperature:15,formed:false};this.rockHeat.set(k,s);}
+  const old=s.temperature;s.temperature=Math.max(old,rockThermalStep(old,15,dt,heat));return s.temperature!==old;
+ }
+ updateRockHeat(step,weather){
+  const rocks=[...this.rockHeat.values()];let changed=false;
+  for(let i=0;i<Math.min(48,rocks.length);i++){
+   const s=rocks[(this.rockCursor+i)%rocks.length],k=s.x+','+s.y+','+s.z;
+   if(this.rockHeat.get(k)!==s||!this.loaded(s.x,s.z))continue;
+   const id=this.world.getBlockId(s.x,s.y,s.z);
+   if(![3,19,57,58,59,60,61].includes(id)){this.rockHeat.delete(k);changed=true;continue;}
+   const ambient=(weather.localWeatherAt?.(s.x,s.z,s.y)??weather).temperature??15;
+   let adjacent=0;
+   for(const [dx,dy,dz] of [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]){
+    const nx=s.x+dx,ny=s.y+dy,nz=s.z+dz;
+    adjacent=Math.max(adjacent,this.rockTemperatureAt(nx,ny,nz)*.8);
+    const c=this.cells.get(key(nx,nz)+','+(ny-.5));
+    if(c)adjacent=Math.max(adjacent,lavaTemperature(c)*.85);
+    if(s.temperature>180&&this.warmRock(nx,ny,nz,s.temperature*.75,step))changed=true;
+   }
+   const old=s.temperature;s.temperature=rockThermalStep(old,Number.isFinite(ambient)?ambient:15,step,adjacent);changed||=old!==s.temperature;
+   if(extractable(s.temperature)&&s.formed&&id===61){
+    if(this.world.replaceBlock?.(s.x,s.y,s.z,19,false)!==false){this.rockHeat.delete(k);changed=true;this.mark(s.x,s.z);}
+   }else if(!s.formed&&s.temperature<30){this.rockHeat.delete(k);changed=true;}
+  }
+  this.rockCursor+=Math.min(48,rocks.length);return changed;
+ }
  skinSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.bottom,s.volume]);}
  skinTemperatureSnapshot(){return [...this.skins.values()].map(s=>[s.x,s.z,s.temperature??SOLIDUS]);}
  restoreSkins(rows,temperatures){const byKey=new Map((temperatures??[]).map(([x,z,t])=>[key(x,z),t]));for(const [x,z,bottom,volume] of rows??[]){this.skins.set(key(x,z),{x,z,bottom,volume,temperature:byKey.get(key(x,z))??SOLIDUS});this.ledger.initial+=volume;this.mark(x,z);}}
@@ -191,7 +228,7 @@ export class RegionalLavaRuntime{
   if(!c){if(this.cells.size>=REGIONAL_LAVA_LIMIT)return 0;c={x,z,bottom,volume:0,cool:0};this.cells.set(k,c);}
   if(c.bottom!==bottom)return 0;
   const accepted=Math.max(0,Math.min(volume,cap-c.volume));
-  if(accepted>0){const t=mixTemperature(lavaTemperature(c),c.volume,temperature,accepted);c.volume+=accepted;c.temperature=t;c.cool=coolingIndex(t);this.mark(x,z);}
+  if(accepted>0){if(Number.isFinite(c.baseT))c.baseT=mixTemperature(c.baseT,Math.min(1,c.volume),temperature,Math.min(1,accepted)*.25);const t=mixTemperature(lavaTemperature(c),c.volume,temperature,accepted);c.volume+=accepted;c.temperature=t;c.cool=coolingIndex(t);this.mark(x,z);}
   return accepted;
  }
   seedChambers(position){
@@ -393,7 +430,10 @@ export class RegionalLavaRuntime{
      if(delivered){cell.volume-=delivered;source.outflow=delivered;this.mark(cell.x,cell.z);
       // A render-only transport column does not enter the mass balance or
       // invent stored magma. It expires when no magma is being emitted.
-      if(outlet.shaftX===port.x&&outlet.shaftZ===port.z){cell.riseTop=outlet.shaftTop;cell.riseUntil=this.simulationSeconds+1.5;}
+      if(outlet.shaftX===port.x&&outlet.shaftZ===port.z){cell.riseTop=outlet.shaftTop;cell.riseUntil=this.simulationSeconds+1.5;
+       // Heat the real shaft walls only while magma is passing through it.
+       for(let y=Math.ceil(port.bottom+.5);y<=outlet.shaftTop;y+=2)for(const [dx,dz] of SIDE)this.warmRock(port.x+dx,y,port.z+dz,lavaTemperature(cell),dt);
+      }
       source.pressure=magmaPressure(cell.volume,port.cap,activity.pressure);
       if(cell.volume<=1e-10)this.cells.delete(k);
      }
@@ -585,20 +625,31 @@ export class RegionalLavaRuntime{
     if(!col.remote&&oldT>900&&this.steam.length<128&&(water||snowContact||(local.rain||0)>.55&&col.ground<=c.bottom+.01)&&!this.steam.some(e=>e.x===c.x&&e.z===c.z))this.steam.push({x:c.x,y:c.bottom+Math.min(c.volume,col.cap),z:c.z,life:2,strength:.1});
     c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0,wet:!!water,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
     c.cool=coolingIndex(c.temperature);changed||=c.cool!==before;
+    if(!col.remote){const floorY=Math.floor(c.bottom-.5),floorT=this.rockTemperatureAt(c.x,floorY,c.z)|| (Number.isFinite(local.temperature)?local.temperature:15);
+     const oldBase=c.baseT??t0;c.baseT=hot?c.temperature:basalThermalStep(oldBase,c.temperature,floorT,step,c.volume,!!water);
+     changed||=oldBase!==c.baseT;
+     if(this.warmRock(c.x,floorY,c.z,Math.max(c.baseT,c.temperature*.7),step))changed=true;
+     for(const [dx,dz] of SIDE)if(this.warmRock(c.x+dx,Math.floor(c.bottom+.5),c.z+dz,c.temperature*.8,step))changed=true;
+    }
     if(thermalBand(oldT)!==thermalBand(c.temperature)||before<25&&c.cool>=25||extractable(oldT)!==extractable(c.temperature))this.mark(c.x,c.z);
     if(!hot&&!water&&this.formSkin(c,col,{covered:col.ground>c.bottom+1,rain:local.rain||0}))changed=true;
-    if(!col.remote&&extractable(c.temperature)&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
+    const cold=extractable(c.temperature),basalSolid=!hot&&!water&&c.volume>=1&&(c.baseT??c.temperature)<=SOLIDUS;
+    if(!col.remote&&(cold||basalSolid&&this.rockHeat.size<8192)&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
      const nextKey=key(c.x,c.z)+','+(c.bottom+1),above=this.cells.get(nextKey);
      if(!near&&w.getBlockId(c.x,y,c.z)===0&&(!above||above.volume+c.volume-1<=LAVA_DEPTH)){
       // Game rule: contact with a supplied water column produces obsidian.
       // Debit finite water through the existing conservative water API.
-      if(w.addBlock(c.x,y,c.z,19)){
+      const hotRock=!cold;
+      this.convertingBlock=c.x+','+y+','+c.z;
+      let placed=false;try{placed=w.addBlock(c.x,y,c.z,hotRock?61:19);}finally{this.convertingBlock=null;}
+      if(placed){
+       if(hotRock)this.rockHeat.set(c.x+','+y+','+c.z,{x:c.x,y,z:c.z,temperature:Math.max(100,Math.min(SOLIDUS,c.baseT??c.temperature)),formed:true});
        const basins=this.engine.basins;
        const remapped=water&&water.x===c.x&&water.z===c.z&&basins?.ownsColumn(c.x,c.z);
        const wet=water?(remapped?basins.takeAfterSolidification(c.x,c.z,.15):this.engine.environment.takeSurface(water,.15)):0;
        if(wet>0){w.replaceBlock?.(c.x,y,c.z,60,false);this.ledger.vaporized+=wet;if(this.steam.length<128)this.steam.push({x:c.x,y:y+1,z:c.z,life:3,strength:wet});}
-       this.cells.delete(key(c.x,c.z)+','+c.bottom);c.volume-=1;this.ledger.solidified++;c.bottom+=1;
+       this.cells.delete(key(c.x,c.z)+','+c.bottom);c.volume-=1;this.ledger.solidified++;c.bottom+=1;delete c.baseT;
        if(above){above.temperature=mixTemperature(lavaTemperature(above),above.volume,lavaTemperature(c),c.volume);above.volume+=c.volume;above.cool=coolingIndex(above.temperature);}else if(c.volume>1e-10){this.cells.set(nextKey,c);}
        conversions++;this.mark(c.x,c.z);changed=true;
        continue;
@@ -629,6 +680,7 @@ export class RegionalLavaRuntime{
    }
   }
   this.skinCursor+=Math.min(32,skins.length);
+  if(this.updateRockHeat(step,weather))changed=true;
   this.cursor+=nearVisited;this.remoteCursor+=remoteVisited;this.lastNearCells=nearVisited;this.lastRemoteCells=remoteVisited;
   // A reloaded chunk receives the saved dynamic cells, even if it is now cold.
   for(const c of this.cells.values()){
@@ -669,6 +721,18 @@ export function validateLavaMemory(raw,invalid=()=>{throw Error('invalidRegional
    if(!Array.isArray(r)||r.length!==3||!r.every(Number.isFinite)||r[2]<0||r[2]>MAGMA_T)return false;
    const id=key(r[0],r[1]);if(!valid.has(id)||seen.has(id))return false;seen.add(id);return true;
   }).map(r=>[...r]);
+ }
+ // New thermal fields are optional metadata; malformed entries are dropped,
+ // never reject an otherwise valid old save or discard its liquid volume.
+ for(const [name,max,length] of [['regionalLavaRockHeat',8192,5],['regionalLavaBasalHeat',4096,4]]){
+  const rows=raw[name];if(!Array.isArray(rows)||rows.length>max)continue;
+  const seen=new Set();result[name]=rows.filter(row=>{
+   if(!Array.isArray(row)||row.length!==length||!row.every(Number.isFinite))return false;
+   const [x,a,b,t,formed]=row;
+   if(!Number.isSafeInteger(x)||Math.abs(x)>100000||t<0||t>MAGMA_T)return false;
+   if(length===5?(!Number.isSafeInteger(a)||a<0||a>=80||!Number.isSafeInteger(b)||Math.abs(b)>100000||![0,1].includes(formed)):(!Number.isSafeInteger(a)||Math.abs(a)>100000||b<.5||b>75.5||b%1!==.5))return false;
+   const id=row.slice(0,3).join(',');if(seen.has(id))return false;seen.add(id);return true;
+  }).map(row=>[...row]);
  }
  if(raw.regionalLavaSeeds!==undefined){
   const rows=raw.regionalLavaSeeds;
