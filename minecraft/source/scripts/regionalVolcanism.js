@@ -7,6 +7,11 @@ const clamp=v=>Math.max(0,Math.min(1,v));
 const smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
 const distance=(b,x,z)=>b?Math.max(b[0]-x,0,x-b[2],b[1]-z,0,z-b[3]):Infinity;
 const protectedDistance=(p,x,z)=>Math.min(...[p.protectedBounds,p.reliefProtectedBounds,p.geologyProtectedBounds,p.cavesProtectedBounds,p.volcanoProtectedBounds].map(b=>distance(b,x,z)));
+// Volcanic-only compatibility: leave river and relief generation unchanged.
+export function legacyMagmaEnabled(profile,x,z){
+ const p=naturalProfileAt(profile,x,z);
+ return p?.volcanoVersion===1&&p.hydrologyVersion!==1;
+}
 export const volcanoState=activity=>activity<.4?'active':activity<.75?'dormant':'extinct';
 export function regionalVolcanoAt(profile,seed,x,z){
  profile=naturalProfileAt(profile,x,z);
