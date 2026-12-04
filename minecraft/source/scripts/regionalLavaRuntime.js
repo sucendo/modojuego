@@ -641,11 +641,10 @@ export class RegionalLavaRuntime{
   for(const id of this.dirty){
    const [cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);if(!chunk?.loaded){this.dirty.delete(id);continue;}
    if(budget--<=0)break;
-   const layers=[new Map()],hotTop=new Map();for(const c of this.cells.values())if(Math.floor(c.x/32)===cx&&Math.floor(c.z/32)===cz){
+   const layers=[new Map()];for(const c of this.cells.values())if(Math.floor(c.x/32)===cx&&Math.floor(c.z/32)===cz){
     const idx=(c.z-chunk.position.z)*32+c.x-chunk.position.x;
     const col=this.column(c.x,c.z,true,c.bottom);
     if(col&&col.floorId){
-      if(lavaTemperature(c)>SOLIDUS&&c.volume>.001)hotTop.set(idx,Math.max(hotTop.get(idx)??-Infinity,c.bottom+Math.min(c.volume,col.cap)));
       let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}
       layer.set(idx,{bottom:c.bottom,top:c.bottom+Math.min(c.volume,col.cap),kind:'lava',crust:lavaTemperature(c)<=SOLIDUS,hotSkin:!extractable(lavaTemperature(c)),thermalBand:thermalBand(lavaTemperature(c)),fallTop:c.fallTop,riseTop:c.riseTop});
     }
