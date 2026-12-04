@@ -8,7 +8,7 @@ const n=c.apexBarrierJointNormals([[0,0],[4,0],[4,3]]);
 assert.ok(Math.abs(n[1][0]+1)<1e-9&&Math.abs(n[1][1]-1)<1e-9);
 const sg={q:[[0,0,0],[4,1,0],[4,2,0],[0,1,0]],n0:n[0],n1:n[1],station:0,first:true,last:false};
 const counts={};
-for(const kind of ['CONCRETE','TECPRO','SAFER','TYRE','GUARDRAIL','PIT_WALL']){
+for(const kind of ['CONCRETE','TECPRO','SAFER','TYRE','GUARDRAIL','PIT_WALL','PIT_WALL_STAND','IMPACT_ATTENUATOR']){
  const f=c.apexBarrierVisualFaces(sg,{barrierKind:kind,width:.8});
  assert.ok(f.length>2,kind);
  assert.ok(f.every(x=>x.q.length===4&&x.q.flat().every(Number.isFinite)),kind+' finite');
@@ -17,6 +17,14 @@ for(const kind of ['CONCRETE','TECPRO','SAFER','TYRE','GUARDRAIL','PIT_WALL']){
 assert.ok(counts.GUARDRAIL>counts.PIT_WALL);
 assert.ok(counts.TYRE>counts.PIT_WALL);
 assert.equal(c.apexBarrierVisualFaces({...sg,q:[sg.q[0],sg.q[0],sg.q[3],sg.q[3]]},{width:.8}).length,0);
-assert.match(core,/sg\.visualFaces=apexBarrierVisualFaces\(sg,it\)/);
-assert.match(gl,/sg\.visualFaces=apexBarrierVisualFaces\(sg,it\)/);
+assert.match(core,/apexBarrierFacesForView\(sg,it,/);
+assert.match(gl,/apexBarrierFacesForView\(sg,it,/);
+const tyre={barrierKind:'TYRE',width:.8},seg={...sg};
+const near=c.apexBarrierFacesForView(seg,tyre,12,false),mid=c.apexBarrierFacesForView(seg,tyre,60,false);
+assert.ok(near.length>mid.length&&mid.length<30);
+assert.equal(c.apexBarrierFacesForView(seg,tyre,12,false),near);
+assert.equal(c.apexBarrierFacesForView(seg,tyre,250,false).length,0);
+assert.match(core,/node\.collision=!furniture/);
+assert.match(core,/function apexExactWallVolume\(/);
+assert.match(gl,/item\.volume/);
 console.log(JSON.stringify({ok:true,counts}));

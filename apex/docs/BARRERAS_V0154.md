@@ -1,6 +1,7 @@
-# Apex v0.15.4 — Barreras 3D (primera fase)
-- Geometría visual compartida para Canvas y WebGL2; no se modifican los SVG, JSON ni colisiones existentes.
-- Hormigón con grosor y juntas; Tecpro con módulos; SAFER con perfiles metálicos; guardarraíl con tres perfiles y soportes; neumáticos con bandas y juntas estilizadas; PIT_WALL con cuerpo de hormigón sin juntas modulares.
-- Los perfiles se generan cerca de cámara (110 m móvil / 190 m escritorio) y se cachean por tramo; a distancia permanece la representación ligera. Las uniones siguen normales de las polilíneas.
-- PIT_WALL puede indicarse con data-apex-type="barrier" y data-apex-barrier="PIT_WALL". No se inventan ubicaciones. Las estructuras pit wall stand y los neumáticos cilíndricos detallados quedan pendientes.
-- Prueba: node apex/tests/barrier-profiles-v154.cjs. Pendiente comprobar render real, FPS, reversión de contexto WebGL y coherencia de colisiones/anchura visual. No es una certificación de protecciones reales.
+# Apex v0.15.4 — Barreras 3D y pit wall
+- Perfiles volumétricos compartidos por Canvas y WebGL2: hormigón, Tecpro, SAFER, Armco, neumáticos apilados con anillos huecos, PIT_WALL, PIT_WALL_STAND e IMPACT_ATTENUATOR.
+- Muros WALL existentes: coronación y cara posterior de medio espesor hacia el exterior, sin mover el plano de publicidad ni la colisión.
+- Detalle hasta 110 m móvil / 190 m escritorio; neumáticos anulares sólo hasta 24/42 m, después bandas de bajo coste. Caché independiente por detalle. Culling con margen de volumen.
+- Roles SVG: pit-wall, pit-wall-stand e impact-attenuator. Los puestos son decorativos; las protecciones de morro añadidas sobre el muro existente no cambian su colisión. Los SVG de Melbourne y Madrid contienen elementos modelados a partir de sus muros y carriles, no levantamientos topográficos. Se omiten stands sin margen estimado; no se generan en zonas sin geometría autorizada.
+- La física, guardados, datos JSON y trazados originales se conservan. Se añaden únicamente elementos SVG decorativos.
+- Prueba: node apex/tests/barrier-profiles-v154.cjs. Se ejecutaron comprobaciones aisladas sobre funciones reales de geometría, caché/LOD y volumen de WALL. Falta validación en navegador, FPS y comprobación visual en los circuitos. No equivale a homologación real.
