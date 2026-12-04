@@ -4,6 +4,7 @@ import {makeRegionProfile} from './worldRegions.js';
 import {validateRegionalLava,validateLavaMemory} from './regionalLavaRuntime.js';
 import { BASIN_SAVED_COLUMNS, BASIN_SAVED_NODES, BASIN_COLUMNS, BASIN_NODES, RIVER_FRONTIER_LIMIT } from './basinHydrology.js';
 import { resources } from './blocks.js';
+import {recoverBasinContinuity} from './basinContinuityRecovery.js';
 import { migrateFogPreferences } from './fogAtmosphere.js';
 import { t } from './i18n.js';
 import { ITEM_CATALOG, createStartingInventory } from './inventory.js';
@@ -167,26 +168,9 @@ function validateHydrology(raw) {
     let continuity;
     if(b.continuity!==undefined){
       if(!Array.isArray(b.continuity)||b.continuity.length>BASIN_COLUMNS)invalidFile();
-      const byColumn=new Map(columns.map(c=>[c.slice(0,2).join(','),c[2]])),seen=new Set();let nodes=0;
-      continuity=b.continuity.map(row=>{
-        if(!Array.isArray(row)||row.length!==3||!Array.isArray(row[2]))invalidFile();
-        const [x,z,spans]=row,id=[x,z].join(','),records=byColumn.get(id);
-        if(!Number.isSafeInteger(x)||!Number.isSafeInteger(z)||seen.has(id)||!records||records.length!==spans.length)invalidFile();
-        seen.add(id);const floors=new Map(records.map(r=>[r[0],r[1]])),checked=new Set();
-        for(const n of spans){
-          if(!Array.isArray(n)||n.length!==9||++nodes>BASIN_NODES)invalidFile();
-          const [bottom,roof,outdoor,perm,seepTo,seepRate,oceanHead,springHead,links]=n;
-          if(!floors.has(bottom)||checked.has(bottom)||!validNumber(roof,bottom,255)||roof<=bottom||roof-bottom+1e-8<floors.get(bottom)||typeof outdoor!=='boolean'||!validNumber(perm,0,.002)||!validNumber(seepRate,0,.03)||
-            !(seepTo===null||floors.has(seepTo)&&seepTo<bottom)||!(oceanHead===null||validNumber(oceanHead,bottom,255))||!(springHead===null||validNumber(springHead,bottom,256))||!Array.isArray(links)||links.length>4)invalidFile();
-          const sides=new Set();
-          for(const link of links){
-            if(!Array.isArray(link)||link.length!==3||!Number.isInteger(link[0])||!Number.isInteger(link[1])||Math.abs(link[0])+Math.abs(link[1])!==1||!validNumber(link[2],bottom,255))invalidFile();
-            const side=link.slice(0,2).join(',');if(sides.has(side))invalidFile();sides.add(side);
-          }
-          checked.add(bottom);
-        }
-        return [x,z,spans];
-      });
+      // Continuity is derived topology, not stored liquid. Recover only this
+      // cache; keep validated columns/displaced volumes strictly intact.
+      continuity=recoverBasinContinuity(columns,b.continuity,BASIN_COLUMNS,BASIN_NODES);
     }
     let riverFrontier;
     if(b.riverFrontier!==undefined){

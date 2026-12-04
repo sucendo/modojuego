@@ -1,4 +1,5 @@
 import {MapTerrain} from './mapTerrain.js';
+import {recoverBasinContinuity} from './basinContinuityRecovery.js';
 import { waterFlowVector, waterFlowChanged } from './waterFlow.js';
 import {recordCaveFall} from './caveFalls.js';
 import {stabilizeFalls,freeFallRoute,visualFallSignature,FALL_MIN_RATE} from './fallContinuity.js';
@@ -943,7 +944,7 @@ export class BasinHydrology {
     this.dirty.add(ck(x,z));return moved;
   }
   detachedColumns(){let count=0;for(const c of this.columns.values())if(!c.chunk)count++;return count;}
-  snapshot(){const cooling=this.isLava?this.coolingRecords():[];return {...(cooling.length?{cooling}:{}),...(this.focus?{focus:[this.focus.x,this.focus.z]}:{}),columns:[...this.columns.values()].map(c=>[c.x,c.z,c.nodes.map(n=>[n.bottom,n.volume,n.kind])]).concat([...this.restored].map(([id,nodes])=>[...id.split(',').map(Number),nodes.map(n=>[n.bottom,n.volume,n.kind||'river'])])),displaced:[...this.displaced].map(([id,v])=>[...id.split(',').map(Number),v]),...(this.riverFrontier.size?{riverFrontier:[...this.riverFrontier.values()]}:{}),...(this.supported()?{continuity:[...this.columns.values()].map(c=>[c.x,c.z,c.nodes.map(n=>[n.bottom,n.roof,!!n.outdoor,n.permeability||0,n.seepTo??null,n.seepRate||0,n.oceanHead??null,n.springHead??null,n.backgroundInlets||[]])])}:{})};}
+  snapshot(){const cooling=this.isLava?this.coolingRecords():[];const snapshot={...(cooling.length?{cooling}:{}),...(this.focus?{focus:[this.focus.x,this.focus.z]}:{}),columns:[...this.columns.values()].map(c=>[c.x,c.z,c.nodes.map(n=>[n.bottom,n.volume,n.kind])]).concat([...this.restored].map(([id,nodes])=>[...id.split(',').map(Number),nodes.map(n=>[n.bottom,n.volume,n.kind||'river'])])),displaced:[...this.displaced].map(([id,v])=>[...id.split(',').map(Number),v]),...(this.riverFrontier.size?{riverFrontier:[...this.riverFrontier.values()]}:{}),...(this.supported()?{continuity:[...this.columns.values()].map(c=>[c.x,c.z,c.nodes.map(n=>[n.bottom,n.roof,!!n.outdoor,n.permeability||0,n.seepTo??null,n.seepRate||0,n.oceanHead??null,n.springHead??null,n.backgroundInlets||[]])])}:{})};if(snapshot.continuity)snapshot.continuity=recoverBasinContinuity(snapshot.columns,snapshot.continuity,BASIN_COLUMNS,BASIN_NODES);return snapshot;}
   restore(raw){
     if(this.isLava)for(const [x,z,bottom,value] of raw?.cooling||[])this.cooling.set([x,z,bottom].join(','),value);
     for(const [x,z,nodes] of raw?.columns||[])this.restored.set(ck(x,z),nodes.map(([bottom,volume,kind])=>({bottom,volume,kind})));
