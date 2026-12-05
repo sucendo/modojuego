@@ -305,6 +305,15 @@ export class RegionalLavaRuntime{
   }
   return null;
  }
+ // Visual contact events have no persisted fields and no mass effect.
+ emitContactSteam(x,y,z,strength){
+  if(!(strength>0)||![x,y,z,strength].every(Number.isFinite))return;
+  strength=Math.min(1,strength);
+  const old=this.steam.find(e=>e.x===x&&e.z===z&&Math.abs(e.y-y)<.75);
+  const life=2+strength*3;
+  if(old){old.life=Math.max(old.life,life);old.strength=Math.max(old.strength,strength);return;}
+  if(this.steam.length<128)this.steam.push({x,y,z,life,strength});
+ }
  evaporateContact(source,requested){
   const env=this.engine.environment;
   if(!source||!(requested>0))return 0;
@@ -937,8 +946,13 @@ export class RegionalLavaRuntime{
      }
      this.ledger.vaporized+=melted;
     }
-    // Keep the existing renderer and emission budget in phase 2.
-    if(!col.remote&&this.steam.length<128&&(wet||melted>0||oldT>900&&(local.rain||0)>.55&&col.ground<=c.bottom+.01)&&!this.steam.some(e=>e.x===c.x&&e.z===c.z))this.steam.push({x:c.x,y:c.bottom+Math.min(c.volume,col.cap),z:c.z,life:2,strength:Math.min(1,Math.max(.1,(evaporated+melted)*8))});
+    // Emit where the real reaction happened, not above an unrelated column.
+    if(!col.remote){
+     const top=c.bottom+Math.min(c.volume,col.cap);
+     if(wet)this.emitContactSteam(water.x,Math.min(top,water.top)+.02,water.z,Math.max(.12,evaporated*12));
+     if(melted>0)this.emitContactSteam(c.x,top+.02,c.z,Math.max(.1,melted*10));
+     if(oldT>900&&(local.rain||0)>.55&&col.ground<=c.bottom+.01)this.emitContactSteam(c.x,top+.02,c.z,.1);
+    }
     c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0,wet:wet||melted>0,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
     c.cool=coolingIndex(c.temperature);changed||=c.cool!==before;
     if(!col.remote){const floorY=Math.floor(c.bottom-.5),floorT=this.rockTemperatureAt(c.x,floorY,c.z)|| (Number.isFinite(local.temperature)?local.temperature:15);
