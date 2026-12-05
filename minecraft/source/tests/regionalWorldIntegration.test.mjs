@@ -172,3 +172,30 @@ test('seed 2397 old volcanic profile migrates the saved reserve into a real cham
  assert.deepEqual(chunk.voxels.ids,before);
  world.disposeChunks();
 });
+
+test('real rock meshes show saved heat, cool reversibly and reload without changing voxel IDs',async()=>{
+ const {rockHeatTint}=await import('../scripts/lavaThermal.js');
+ const w=new World();w.drawDistance=0;w.asyncLoading=false;w.params.seed=2397;
+ // Thermal state is intentionally not persisted by non-volcanic legacy worlds.
+ w.terrainVersion=6;w.chunkSize.height=80;
+ w.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};
+ w.hybridProtectedSet=new Set(['1,1']);
+ w.regions=validateRegionProfile({...makeRegionProfile('custom',2397,[{id:'volcanic',weight:100}]),hydrologyVersion:1,processVersion:2});
+ w.generateChunk(0,0,true);
+ const c=w.getChunk(0,0),r=w.hydrology.regionalLava;
+ let p;
+ outer:for(let x=0;x<32;x++)for(let y=1;y<Math.min(79,c.size.height);y++)for(let z=0;z<32;z++){
+  const b=c.getBlock(x,y,z);
+  if([3,19,57,58,59,60,61].includes(b?.id)&&Number.isInteger(b.instanceId)){p={x,y,z,id:b.id};break outer;}
+ }
+ assert.ok(p,'expected a visible natural rock');
+ const {x,y,z,id}=p,k=[x,y,z].join(','),before=c.voxels.ids.slice();
+ const colors=ch=>{const b=ch.getBlock(x,y,z),m=ch.children.find(m=>m.isInstancedMesh&&Number(m.name)===id);return [...(m.instanceColor?.array.slice(b.instanceId*3,b.instanceId*3+3)??[1,1,1])];};
+ r.restoreThermal([[x,y,z,900,0]],[]);r.updateRockHeat(.5,{});
+ assert.ok(colors(c)[1]<.5);assert.deepEqual(c.voxels.ids,before);
+ const snap=w.hydrology.snapshot();w.disposeChunks();w.hydrology.restore(snap);w.generateChunk(0,0,true);
+ const next=w.getChunk(0,0);r.updateRockHeat(.5,{});assert.ok(colors(next)[1]<.6);
+ r.rockHeat.get(k).temperature=20;r.updateRockHeat(.5,{});
+ assert.deepEqual(colors(next),[1,1,1]);assert.deepEqual(next.voxels.ids,before);
+ assert.equal(rockHeatTint(20)[1],1);w.disposeChunks();
+});
