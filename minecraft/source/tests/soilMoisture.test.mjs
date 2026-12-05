@@ -37,3 +37,15 @@ test('tint buffer is lazy, does not upload unchanged values, survives swapping a
  growInstanceTint(mesh,grown,attr);assert.equal(grown.instanceColor.array[0],.75);assert.equal(grown.instanceColor.array[21],1);
  setInstanceTint(grown,0,1,attr);assert.equal(grown.instanceColor.array[0],1);
 });
+
+test('RGB heat tint preserves all channels across instance swaps, growth and cooling',()=>{
+ const mesh={count:3,instanceMatrix:{count:4},instanceColor:null};
+ assert.equal(setInstanceTint(mesh,0,[1,1,1],attr),false);
+ const hot=[1,.5,.25];assert.equal(setInstanceTint(mesh,2,hot,attr),true);
+ assert.equal(setInstanceTint(mesh,2,hot,attr),false);
+ copyInstanceTint(mesh,0,2,attr);assert.deepEqual([...mesh.instanceColor.array.slice(0,3)],hot);
+ const grown={count:3,instanceMatrix:{count:8}};growInstanceTint(mesh,grown,attr);
+ assert.deepEqual([...grown.instanceColor.array.slice(0,3)],hot);
+ setInstanceTint(grown,0,[1,1,1],attr);assert.deepEqual([...grown.instanceColor.array.slice(0,3)],[1,1,1]);
+ assert.deepEqual([...grown.instanceColor.array.slice(6,9)],hot);
+});
