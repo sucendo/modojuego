@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {lavaSparkOffset,volcanicPlumeOffset,volcanicPlumeStrength} from './lavaVisuals.js';
+import {lavaSparkOffset,volcanicPlumeOffset,volcanicPlumeStrength,hotRockLightCandidate} from './lavaVisuals.js';
 export class LavaLighting{
  constructor(scene,world){
   this.world=world;this.next=0;this.emitters=[];this.plumes=[];
@@ -43,11 +43,17 @@ export class LavaLighting{
    }
    if(w.type==='lava')for(let i=0;i<(chunk.waterColumns?.length??0);i++){const c=chunk.waterColumns[i];if(c?.kind==='lava'&&c.depth>.025&&(c.coolingStage??0)<2)consider(chunk.position.x+i%n,c.y+.40,chunk.position.z+Math.floor(i/n),3);}
   }
+  // Reuse the same two shadowless lights, never create one per rock.
+  const runtime=w.hydrology?.regionalLava;
+  const isOpen=(x,y,z)=>y>=0&&y<w.chunkSize.height&&!!w.getChunk(Math.floor(x/n),Math.floor(z/n))?.loaded&&w.getBlockId(x,y,z)===0;
+  for(const s of runtime?.rockHeat.values()??[]){
+   const p=hotRockLightCandidate(s,position,isOpen);if(p)consider(p.x,p.y,p.z,p.band);
+  }
   const picked=[];
   for(const p of nearest){if(picked.every(q=>(q.x-p.x)**2+(q.y-p.y)**2+(q.z-p.z)**2>9))picked.push(p);if(picked.length>=limit)break;}
   this.lights.forEach((l,i)=>{const p=picked[i];l.visible=!!p;if(p){l.position.set(p.x,p.y,p.z);l.intensity=p.band===3?1.8:1.05;}});
   this.emitters=impacts.slice(0,quality==='medium'?3:8);this.updateSparks(position,now,quality);
-  const runtime=w.hydrology?.regionalLava;this.plumes=[];
+  this.plumes=[];
   for(const [id,source] of runtime?.sources??[]){
    const strength=volcanicPlumeStrength(runtime.cycles.get(id),source.outflow);if(strength<=.02)continue;
    const route=runtime.transit.get(id);if(!route||source.blocked||source.outflow<=0)continue;
