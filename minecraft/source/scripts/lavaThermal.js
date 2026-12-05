@@ -39,3 +39,10 @@ export function basalThermalStep(base,core,floor,dt,volume,wet=false){
 export function rockThermalStep(temperature,ambient,dt,neighborHeat=0){
  const target=Math.max(ambient,neighborHeat);return clamp(temperature+(target-temperature)*Math.min(.25,dt*.045),0,MAGMA_T);
 }
+
+// Pure, quantized visual states; the original rock texture remains visible.
+// No new block types, shader, mesh or persisted fields.
+const ROCK_HEAT_TINTS=[[1,1,1],[1,.91,.85],[1,.76,.65],[1,.60,.42],[1,.46,.25],[1,.38,.16]];
+export function rockHeatTint(t){
+ return ROCK_HEAT_TINTS[t>=1000?5:t>=800?4:t>=550?3:t>=350?2:t>=100?1:0];
+}
