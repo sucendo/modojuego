@@ -43,14 +43,6 @@ export class LavaLighting{
    }
    if(w.type==='lava')for(let i=0;i<(chunk.waterColumns?.length??0);i++){const c=chunk.waterColumns[i];if(c?.kind==='lava'&&c.depth>.025&&(c.coolingStage??0)<2)consider(chunk.position.x+i%n,c.y+.40,chunk.position.z+Math.floor(i/n),3);}
   }
-  // Reuse the two existing shadowless lights for exposed incandescent rock.
-  for(const s of w.hydrology?.regionalLava?.rockHeat.values()??[]){
-   if(s.temperature<550||(s.x-position.x)**2+(s.y-position.y)**2+(s.z-position.z)**2>100)continue;
-   for(const [dx,dy,dz] of [[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,-1,0]]){
-    const x=s.x+dx,y=s.y+dy,z=s.z+dz;
-    if(w.getChunk(Math.floor(x/n),Math.floor(z/n))?.loaded&&w.getBlockId(x,y,z)===0){consider(x,y,z,s.temperature>=850?3:2);break;}
-   }
-  }
   const picked=[];
   for(const p of nearest){if(picked.every(q=>(q.x-p.x)**2+(q.y-p.y)**2+(q.z-p.z)**2>9))picked.push(p);if(picked.length>=limit)break;}
   this.lights.forEach((l,i)=>{const p=picked[i];l.visible=!!p;if(p){l.position.set(p.x,p.y,p.z);l.intensity=p.band===3?1.8:1.05;}});

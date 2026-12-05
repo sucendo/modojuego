@@ -77,14 +77,10 @@ export class EnvironmentVisuals {
     const gasGeometry=new THREE.BufferGeometry();gasGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(192*3),3));
     this.gasPoints=new THREE.Points(gasGeometry,new THREE.PointsMaterial({color:0xd9e4e6,size:.65,transparent:true,opacity:.38,depthWrite:false}));
     this.group.add(this.gasPoints);this.gasPoints.frustumCulled=false;
-    const steamGeo=new THREE.BufferGeometry();steamGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(384*3),3));
-    steamGeo.setDrawRange(0,0);
-    this.steamPoints=new THREE.Points(steamGeo,new THREE.PointsMaterial({color:0xe5edf0,size:1.05,transparent:true,opacity:.32,depthWrite:false}));
-    this.steamPoints.frustumCulled=false;this.steamPoints.visible=false;this.group.add(this.steamPoints);
 
   }
   updateGeothermal(model,position,time){
-    const events=model.geothermalEvents||[],attr=this.gasPoints.geometry.getAttribute('position');
+    const events=[...(model.geothermalEvents||[]),...(this.world.hydrology?.regionalLava?.steam||[])],attr=this.gasPoints.geometry.getAttribute('position');
     let n=0;
     for(const e of events){
       if(n>=192||Math.hypot(e.x-position.x,e.z-position.z)>96)continue;
@@ -94,19 +90,6 @@ export class EnvironmentVisuals {
       }
     }
     attr.needsUpdate=true;this.gasPoints.geometry.setDrawRange(0,n);this.gasPoints.visible=n>0;
-    const steam=this.steamPoints.geometry.getAttribute('position');let count=0;
-    for(const e of this.world.hydrology?.regionalLava?.steam??[]){
-      if(count>=384||Math.hypot(e.x-position.x,e.y-position.y,e.z-position.z)>40)continue;
-      const strength=Math.max(.08,Math.min(1,e.strength||0)),particles=Math.ceil(4+strength*26);
-      for(let j=0;j<particles&&count<384;j++){
-        const rise=((time*.65+j*.618)%1+1)%1,spread=rise*(.35+strength*1.6);
-        const x=e.x+Math.sin(j*2.399+time*.3)*spread,z=e.z+Math.cos(j*2.399+time*.3)*spread,y=e.y+rise*(1.2+strength*4);
-        // Keep visible particles out of solid voxels, especially in caves.
-        if(this.world.getBlockId(Math.round(x),Math.round(y),Math.round(z))!==0)continue;
-        steam.setXYZ(count++,x,y,z);
-      }
-    }
-    steam.needsUpdate=true;this.steamPoints.geometry.setDrawRange(0,count);this.steamPoints.visible=count>0;
   }
   invalidate(x,z){const ids=new Set();dirtyNeighbours(ids,x,z);this.cancelWork(j=>j.ids.some(id=>ids.has(id)));this.sectors.invalidate(x,z);}
   cancelWork(predicate){const pending=this.work.cancel(predicate);for(const id of pending.water)this.sectors.dirtyWater.add(id);for(const id of pending.snow)this.sectors.dirtySnow.add(id);}

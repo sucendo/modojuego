@@ -406,40 +406,6 @@ export class WaterEnvironment {
     }
     if(inflow||result.drained||before||visualChanged){this.revision++;if(inflow||result.drained||before)this.onChange();}
   }
-  lavaWaterAt(x,z,bottom,top){
-    const overlap=c=>Math.min(top,c.top)-Math.max(bottom,c.bottom)>.001;
-    const basins=this.world.hydrology?.basins;
-    if(basins?.ownsColumn(x,z)){
-      for(const c of basins.columns.get(key(x,z))?.nodes??[]){
-        const s={x,z,bottom:c.bottom,top:c.bottom+c.volume,lavaDomain:'basin'};
-        if(overlap(s))return s;
-      }
-      return null;
-    }
-    for(const c of this.columns.get(key(x,z))?.cavities??[]){
-      const volume=this.water.get(nodeKey(c))??0,s={x,z,bottom:c.bottom,top:c.bottom+Math.min(c.roof-c.bottom,volume),lavaDomain:'cave'};
-      if(overlap(s))return s;
-    }
-    return null;
-  }
-  takeLavaWater(source,requested){
-    if(!(requested>0))return 0;
-    let amount=0;
-    if(source.lavaDomain==='basin')amount=Math.max(0,-this.world.hydrology.basins.exchange(source.x,source.z,source.bottom,-requested));
-    else if(source.lavaDomain==='cave'){
-      const k=source.x+','+source.z+','+source.bottom,v=this.water.get(k)??0;
-      amount=Math.min(v,requested);if(amount){this.water.set(k,v-amount);this.ledger.drainage+=amount;this.revision++;this.onChange();}
-    }else amount=Math.max(0,this.takeSurface(source,requested));
-    this.regionalLedger.vaporized+=amount;return amount;
-  }
-  meltLavaSnow(snow,requested){
-    const k=key(snow.x,snow.z),current=this.snow.get(k);
-    if(!current||!(requested>0))return 0;
-    const amount=Math.min(current.depth,requested),depth=current.depth-amount;
-    if(depth<=1e-9)this.snow.delete(k);else this.snow.set(k,{...current,depth,ice:Math.min(current.ice||0,depth)});
-    if(amount){this.snowRevision++;this.regionalLedger.vaporized+=amount;this.onChange();}
-    return amount;
-  }
   takeSurface(source,requested){
     const engine=this.world.hydrology;
     if(!requested)return 0;
