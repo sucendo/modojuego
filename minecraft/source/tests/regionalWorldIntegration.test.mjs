@@ -175,7 +175,13 @@ test('seed 2397 old volcanic profile migrates the saved reserve into a real cham
 
 test('real rock meshes show saved heat, cool reversibly and reload without changing voxel IDs',async()=>{
  const {rockHeatTint}=await import('../scripts/lavaThermal.js');
- const w=new World();w.drawDistance=0;w.asyncLoading=false;w.generateChunk(0,0,true);
+ const w=new World();w.drawDistance=0;w.asyncLoading=false;w.params.seed=2397;
+ // Thermal state is intentionally not persisted by non-volcanic legacy worlds.
+ w.terrainVersion=6;w.chunkSize.height=80;
+ w.hybrid={sourceVersion:5,protectedChunks:['1,1'],blendBlocks:96,hydrographyVersion:3};
+ w.hybridProtectedSet=new Set(['1,1']);
+ w.regions=validateRegionProfile({...makeRegionProfile('custom',2397,[{id:'volcanic',weight:100}]),hydrologyVersion:1,processVersion:2});
+ w.generateChunk(0,0,true);
  const c=w.getChunk(0,0),r=w.hydrology.regionalLava;
  let p;
  outer:for(let x=0;x<32;x++)for(let y=1;y<Math.min(79,c.size.height);y++)for(let z=0;z<32;z++){
