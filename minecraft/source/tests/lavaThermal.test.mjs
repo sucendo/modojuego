@@ -57,3 +57,12 @@ test('thermal metadata survives reload without changing liquid volume or legacy 
  assert.equal(c.total(),2);assert.equal(c.cells.get('10,10,10.5').baseT,650);assert.equal(c.rockTemperatureAt(10,10,10),450);
  assert.deepEqual(validateLavaMemory({regionalLavaRockHeat:[[1,2,3,2000,1]]}).regionalLavaRockHeat,[]);
 });
+
+test('steam events refresh independently at different elevations and stay bounded',()=>{
+ const r=fixture();
+ r.emitContactSteam(1,10,1,.2);r.emitContactSteam(1,10.2,1,.8);
+ assert.equal(r.steam.length,1);assert.equal(r.steam[0].strength,.8);
+ r.emitContactSteam(1,20,1,.5);assert.equal(r.steam.length,2);
+ for(let i=0;i<200;i++)r.emitContactSteam(i+10,10,1,.5);
+ assert.equal(r.steam.length,128);
+});
