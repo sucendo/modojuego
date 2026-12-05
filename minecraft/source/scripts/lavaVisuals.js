@@ -89,3 +89,64 @@ export function volcanicPlumeOffset(index,time,strength=1,windX=0,windZ=0){
  return [Math.cos(angle)*radius+windX*age*3,age*(2+8*strength),Math.sin(angle)*radius+windZ*age*3];
 }
 export function volcanicPlumeStrength(cycle,outflow=0){return cycle?.stage==='eruption'?Math.min(1,.35+cycle.gas*.4+outflow*3):cycle?.stage==='blocked'?.25*cycle.gas:cycle?.stage==='pressure'?.12*cycle.gas:0;}
+
+// Steam is visual only: bounded emitters, nearest first, with no simulation
+// or chunk creation in the render pass. Low quality still shows contact.
+export const STEAM_MAX_PARTICLES=192;
+export function steamBudget(quality){
+ return quality==='low'?48:quality==='medium'?112:STEAM_MAX_PARTICLES;
+}
+export function nearbySteam(events,position,limit=12){
+ const nearest=[];
+ for(const e of events??[]){
+  if(![e.x,e.y,e.z,e.life,e.strength].every(Number.isFinite)||e.life<=0||e.strength<=0)continue;
+  const d=(e.x-position.x)**2+(e.y-position.y)**2+(e.z-position.z)**2;
+  if(d<=1600)nearest.push({event:e,d});
+ }
+ return nearest.sort((a,b)=>a.d-b.d).slice(0,limit).map(r=>r.event);
+}
+export function steamParticleCount(strength,quality){
+ const s=Math.max(0,Math.min(1,strength));
+ return Math.ceil((quality==='low'?4:quality==='medium'?8:12)*(1+s*2));
+}
+export function steamPuffOffset(index,time,strength){
+ const s=Math.max(0,Math.min(1,strength)),age=((time*.38+index*.61803398875)%1+1)%1;
+ const angle=index*2.399963+age*.9,radius=.08+age*(.28+1.5*s);
+ return [Math.cos(angle)*radius,age*(.8+3.2*s),Math.sin(angle)*radius];
+}
+// A generated 16px sprite preserves the pixel-art aesthetic and avoids a
+// texture request or a Canvas dependency during startup.
+export function steamSpritePixels(){
+ const pixels=new Uint8Array(16*16*4);
+ for(let y=0;y<16;y++)for(let x=0;x<16;x++){
+  const i=(y*16+x)*4,d=Math.hypot((x-7.5)/7.5,(y-7.5)/7.5);
+  pixels[i]=pixels[i+1]=pixels[i+2]=255;
+  pixels[i+3]=Math.round(255*Math.max(0,Math.min(1,(1-d)*2.1)));
+ }
+ return pixels;
+}
+export function visibleSteamPuff(e,offset,isOpen){
+ const [dx,dy,dz]=offset,x=e.x+dx,y=e.y+dy,z=e.z+dz;
+ // Test the path through the original column, then the spread. Checking
+ // only the endpoint would let puffs reappear above a solid cave roof.
+ const originY=Math.round(e.y);
+ for(let yy=originY;yy<=Math.round(y);yy++)
+  if(!isOpen(Math.round(e.x),yy,Math.round(e.z)))return null;
+ const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)*2));
+ for(let j=1;j<=steps;j++)
+  if(!isOpen(Math.round(e.x+dx*j/steps),Math.round(y),Math.round(e.z+dz*j/steps)))return null;
+ return [x,y,z];
+}
+export function hotRockLightCandidate(s,position,isOpen){
+ if(!Number.isFinite(s.temperature)||s.temperature<550)return null;
+ const d=(s.x-position.x)**2+(s.y-position.y)**2+(s.z-position.z)**2;
+ if(d>100)return null;
+ let best=null,dist=Infinity;
+ for(const [dx,dy,dz] of [[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,-1,0]]){
+  const x=s.x+dx,y=s.y+dy,z=s.z+dz;
+  if(!isOpen(x,y,z))continue;
+  const dd=(x-position.x)**2+(y-position.y)**2+(z-position.z)**2;
+  if(dd<dist){dist=dd;best={x,y,z,band:s.temperature>=850?3:2};}
+ }
+ return best;
+}
