@@ -8,7 +8,7 @@ import {legacyMagmaEnabled,regionalVolcanoAt,eruptionOutputBetween,magmaVoid,mag
 import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
-import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable,basalThermalStep,rockThermalStep} from './lavaThermal.js';
+import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable,basalThermalStep,rockThermalStep,rockHeatTint} from './lavaThermal.js';
 import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota,chamberState} from './magmaPressure.js';
 export const REGIONAL_LAVA_LIMIT=4096, LAVA_DEPTH=5;
 const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
@@ -61,6 +61,12 @@ export class RegionalLavaRuntime{
   if(!s){if(this.rockHeat.size>=8192||heat<110)return false;s={x,y,z,temperature:15,formed:false};this.rockHeat.set(k,s);}
   const old=s.temperature;s.temperature=Math.max(old,rockThermalStep(old,15,dt,heat));return s.temperature!==old;
  }
+ // Visual work stays inside the existing 48-rock thermal budget.
+ // Never paint on chunk generation or in the per-neighbour warmRock path.
+ paintRock(s){
+  const chunk=this.loaded(s.x,s.z);
+  chunk?.setRockHeatTint?.(s.x-chunk.position.x,s.y,s.z-chunk.position.z,rockHeatTint(s.temperature));
+ }
  updateRockHeat(step,weather){
   const rocks=[...this.rockHeat.values()];let changed=false;
   for(let i=0;i<Math.min(48,rocks.length);i++){
@@ -78,7 +84,7 @@ export class RegionalLavaRuntime{
     continue;
    }
    const id=this.world.getBlockId(s.x,s.y,s.z);
-   if(![3,19,57,58,59,60,61].includes(id)){this.rockHeat.delete(k);changed=true;continue;}
+   if(![3,19,57,58,59,60,61].includes(id)){this.paintRock({...s,temperature:0});this.rockHeat.delete(k);changed=true;continue;}
    const ambient=(weather.localWeatherAt?.(s.x,s.z,s.y)??weather).temperature??15;
    let adjacent=0;
    for(const [dx,dy,dz] of [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]){
@@ -90,6 +96,7 @@ export class RegionalLavaRuntime{
     if(s.temperature>180&&this.warmRock(nx,ny,nz,s.temperature*.75,step))changed=true;
    }
    const old=s.temperature;s.temperature=rockThermalStep(old,Number.isFinite(ambient)?ambient:15,step,adjacent);changed||=old!==s.temperature;
+   this.paintRock(s);
    if(extractable(s.temperature)&&s.formed&&id===61){
     if(this.world.replaceBlock?.(s.x,s.y,s.z,19,false)===true){this.rockHeat.delete(k);changed=true;this.mark(s.x,s.z);}
    }else if(!s.formed&&s.temperature<30){this.rockHeat.delete(k);changed=true;}
