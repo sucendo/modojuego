@@ -406,6 +406,50 @@ export class WaterEnvironment {
     }
     if(inflow||result.drained||before||visualChanged){this.revision++;if(inflow||result.drained||before)this.onChange();}
   }
+  // Basin nodes are authoritative, even when their last rendered surface
+  // has not yet been updated. Never seed or load a chunk to look for contact.
+  lavaWaterAt(x,z,bottom,top){
+    const chunk=this.world.getChunk?.(Math.floor(x/(this.world.chunkSize?.width??32)),Math.floor(z/(this.world.chunkSize?.width??32)));
+    if(!chunk?.loaded||!(top>bottom))return null;
+    const overlaps=s=>s&&s.kind!=='lava'&&Math.min(top,s.top)-Math.max(bottom,s.bottom)>.001;
+    const basins=this.world.hydrology?.basins;
+    if(basins?.ownsColumn(x,z)){
+      for(const c of basins.columns.get(key(x,z))?.nodes??[]){
+        const s={x,z,bottom:c.bottom,top:c.bottom+Math.min(c.volume,c.roof-c.bottom),kind:c.kind,lavaDomain:'basin'};
+        if(overlaps(s))return s;
+      }
+      return null;
+    }
+    const surface=surfaceWater(this.world,x,z);
+    if(overlaps(surface))return surface;
+    for(const c of this.columns.get(key(x,z))?.cavities??[]){
+      const s={x,z,bottom:c.bottom,top:c.bottom+Math.min(c.roof-c.bottom,this.water.get(nodeKey(c))??0),lavaDomain:'cave'};
+      if(overlaps(s))return s;
+    }
+    return null;
+  }
+  takeLavaWater(source,requested){
+    if(!(requested>0))return 0;
+    let amount=0;
+    if(source.lavaDomain==='basin'){
+      amount=Math.max(0,-this.world.hydrology.basins.exchange(source.x,source.z,source.bottom,-requested));
+    }else if(source.lavaDomain==='cave'){
+      const k=nodeKey(source),v=this.water.get(k)??0;
+      amount=Math.min(v,requested);
+      if(amount){this.water.set(k,v-amount);this.ledger.drainage+=amount;this.revision++;}
+    }else amount=Math.max(0,this.takeSurface(source,requested));
+    if(amount){this.regionalLedger.vaporized+=amount;this.onChange();}
+    return amount;
+  }
+  meltLavaSnow(x,z,requested){
+    const k=key(x,z),s=this.snow.get(k);
+    if(!s||!(requested>0))return 0;
+    const amount=Math.min(s.depth,requested),depth=s.depth-amount;
+    if(depth<=1e-9)this.snow.delete(k);
+    else this.snow.set(k,{...s,depth,ice:Math.min(s.ice||0,depth)});
+    if(amount){this.snowRevision++;this.regionalLedger.vaporized+=amount;this.onChange();}
+    return amount;
+  }
   takeSurface(source,requested){
     const engine=this.world.hydrology;
     if(!requested)return 0;
