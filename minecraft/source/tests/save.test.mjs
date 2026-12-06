@@ -1269,3 +1269,33 @@ test('format 30 reads format 28 and persists connected magma source marker',asyn
  for(const hint of [undefined,null,[],[1,2],['1',2,3],[1,2,1000001],{}]){raw.player.lastSafePosition=hint;assert.equal(saves.decode(raw).player.lastSafePosition,undefined);}
  raw.player.lastSafePosition=[10,20,30];assert.deepEqual(saves.decode(raw).player.lastSafePosition,[10,20,30]);
  });
+
+test('unreadable active slot does not prevent opening a healthy world or creating new worlds',async()=>{
+ local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
+ const healthy=x.saves.index.activeId;
+ assert.ok(await x.saves.run('createWorld','Bad',2397,'snow'));
+ const bad=x.saves.index.activeId,key=x.saves.slotKey(bad),raw=JSON.parse(await store.getItem(key));
+ raw.world.hydrology={version:2,cells:[],regionalLava:[[10,10,7.5,1,0,7.5,1400]]};
+ const original=JSON.stringify(raw);await store.setItem(key,original);
+ const y=asyncFixture(store);assert.ok(await y.saves.run('initialize'));
+ assert.equal(y.saves.index.activeId,healthy);assert.equal(await store.getItem(key),original);
+ assert.ok(await y.saves.run('createWorld','Independent new world',77,'classic'));
+ assert.equal(await store.getItem(key),original);
+ assert.equal(y.saves.listWorlds().length,3);
+});
+test('all unreadable stored worlds are preserved and an independent recovery slot permits creation',async()=>{
+ local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
+ const bad=x.saves.index.activeId,key=x.saves.slotKey(bad),original='{"format":"unreadable"}';
+ await store.setItem(key,original);
+ const y=asyncFixture(store);assert.ok(await y.saves.run('initialize'));
+ assert.notEqual(y.saves.index.activeId,bad);assert.equal(y.saves.listWorlds().length,2);
+ assert.equal(await store.getItem(key),original);
+ assert.ok(await y.saves.run('createWorld','Fresh',42,'classic'));assert.equal(await store.getItem(key),original);
+ const z=asyncFixture(store);assert.ok(await z.saves.run('initialize'));assert.equal(z.saves.listWorlds().length,3);
+});
+test('database read failure is not treated as an invalid save or replaced',async()=>{
+ local.clear();const store=memoryStore(),x=asyncFixture(store);assert.ok(await x.saves.run('initialize'));
+ const key=x.saves.slotKey(x.saves.index.activeId),before=JSON.stringify([...store.data]),get=store.getItem.bind(store);
+ store.getItem=async k=>{if(k===key)throw new Error('IO failure');return get(k);};
+ const y=asyncFixture(store);assert.equal(await y.saves.run('initialize'),false);assert.equal(JSON.stringify([...store.data]),before);
+});
