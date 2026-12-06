@@ -292,6 +292,26 @@ export class RegionalLavaRuntime{
   if(!site||site.state==='extinct'||!(naturalProfileAt(w.regions,c.x,c.z)?.processVersion>=2||site.state==='active'&&legacyMagmaEnabled(w.regions,c.x,c.z)))return false;
   return magmaVoid(site,c.x,c.z,Math.floor(c.bottom+.5),col.ground);
  }
+ // Height and solid geometry must agree before the two fluids react.
+ contactWater(x,z,bottom,top){
+  if(!this.loaded(x,z)||!(top>bottom))return null;
+  const env=this.engine.environment;
+  const s=typeof env?.lavaWaterAt==='function'?env.lavaWaterAt(x,z,bottom,top):surfaceWater(this.world,x,z);
+  if(!s||s.kind==='lava')return null;
+  const low=Math.max(bottom,s.bottom),high=Math.min(top,s.top);
+  if(high-low<=.001)return null;
+  for(let y=Math.floor(low+.5);y<=Math.ceil(high-.5);y++){
+   if(Math.min(high,y+.5)-Math.max(low,y-.5)>.001&&this.world.getBlockId(x,y,z)===0)return s;
+  }
+  return null;
+ }
+ evaporateContact(source,requested){
+  const env=this.engine.environment;
+  if(!source||!(requested>0))return 0;
+  const amount=env?.takeLavaWater?.(source,requested)??env?.takeSurface?.(source,requested)??0;
+  if(amount>0){this.ledger.vaporized+=amount;this.engine.onChange();}
+  return Math.max(0,amount);
+ }
  column(x,z,allowWet=false,preferredBottom=null){
   const w=this.world,cx=Math.floor(x/32),cz=Math.floor(z/32);
   if(!this.allowed(x,z))return null;
@@ -302,12 +322,12 @@ export class RegionalLavaRuntime{
   }
   const i=(z-chunk.position.z)*32+x-chunk.position.x,bottom=preferredBottom??chunk.hydrologyGround?.[i];
   if(!Number.isFinite(bottom)||bottom<.5||bottom>75.5||bottom%1!==.5||(preferredBottom===null&&!chunk.regionalLavaRuntimeOwned&&chunk.regionalLavaColumns?.has(i)))return null;
-  const water=surfaceWater(w,x,z);
   // Actual solid blocks determine free capacity, including roofs/dikes.
   let cap=0;for(let y=Math.floor(bottom+.5);y<w.chunkSize.height&&cap<LAVA_DEPTH;y++){
    if(w.getBlockId(x,y,z)!==0)break;cap++;
   }
   cap=Math.min(cap,LAVA_DEPTH);
+  const water=this.contactWater(x,z,bottom,bottom+cap);
   const ground=chunk.hydrologyGround[i],naturalGround=chunk.naturalWaterGround?.[i]??ground,floorId=w.getBlockId(x,Math.floor(bottom-.5),z);
   if(this.terrain.observe(x,z,bottom,cap,ground,naturalGround,floorId,!!water))this.engine.onChange();
   cap=this.skinCap(x,z,bottom,cap);
@@ -861,11 +881,11 @@ export class RegionalLavaRuntime{
    const col=this.column(c.x,c.z,true,c.bottom);if(!col||col.bottom!==c.bottom||!col.floorId)continue;
    // A reduced capacity limits the actual wetted height. Excess volume stays
    // accounted for and may leave through the remaining open lateral route.
-   let moved=0,water=col.water;
+   let moved=0,water=col.remote?null:this.contactWater(c.x,c.z,c.bottom,c.bottom+Math.min(c.volume,col.cap));
    const proposals=[],available=Math.min(c.volume,col.cap);
    for(const [dx,dz] of SIDE){
-    const x=c.x+dx,z=c.z+dz,neighbor=surfaceWater(w,x,z);
-    if(neighbor&&neighbor.top>=c.bottom&&neighbor.bottom<=c.bottom+c.volume){water??=neighbor;continue;}
+    const x=c.x+dx,z=c.z+dz,neighbor=this.contactWater(x,z,c.bottom,c.bottom+available);
+    if(neighbor){water??=neighbor;continue;}
     const neighborChunk=this.loaded(x,z);
     if(neighborChunk&&!neighborChunk.regionalLavaRuntimeOwned){
      const idx=(z-neighborChunk.position.z)*32+x-neighborChunk.position.x;
@@ -897,39 +917,51 @@ export class RegionalLavaRuntime{
    if(moved>0){this.mark(c.x,c.z);changed=true;}
    if(c.volume>0){
     // The hot, naturally generated chamber is not an outdoor cooling pool.
-    const hot=!water&&this.hotChamber(c,col);
     const before=c.cool,oldT=lavaTemperature(c);
+    // Debit actual water before any block placement can rebuild the basin.
+    // Water evaporates on contact even if a solid block cannot be placed.
+    const request=water?Math.min(.12,step*.16*Math.max(0,oldT-100)/1100,water.top-water.bottom):0;
+    const evaporated=this.evaporateContact(water,request);
+    const wet=evaporated>0;
+    const hot=!water&&this.hotChamber(c,col);
     // Old save rows and explicit legacy cooling values remain readable.
     const t0=Math.abs(coolingIndex(oldT)-c.cool)>1e-6?Math.max(0,MAGMA_T-c.cool*20):oldT;
     const local=weather.localWeatherAt?.(c.x,c.z,Math.floor(c.bottom))??weather;
     const snowContact=!col.remote&&col.ground<=c.bottom+.01&&[[0,0],...SIDE].some(([dx,dz])=>{const snow=this.engine.environment?.snow?.get(key(c.x+dx,c.z+dz));return snow?.depth>.01&&Math.abs(snow.y+.5-c.bottom)<1;});
-    if(!col.remote&&oldT>900&&this.steam.length<128&&(water||snowContact||(local.rain||0)>.55&&col.ground<=c.bottom+.01)&&!this.steam.some(e=>e.x===c.x&&e.z===c.z))this.steam.push({x:c.x,y:c.bottom+Math.min(c.volume,col.cap),z:c.z,life:2,strength:.1});
-    c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0,wet:!!water,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
+    let melted=0;
+    if(snowContact&&oldT>100){
+     for(const [dx,dz] of [[0,0],...SIDE]){
+      const x=c.x+dx,z=c.z+dz,snow=this.engine.environment?.snow?.get(key(x,z));
+      if(snow?.depth>.01&&Math.abs(snow.y+.5-c.bottom)<1)
+       melted+=this.engine.environment?.meltLavaSnow?.(x,z,Math.min(.04,step*.08*(oldT-100)/1100))??0;
+     }
+     this.ledger.vaporized+=melted;
+    }
+    // Keep the existing renderer and emission budget in phase 2.
+    if(!col.remote&&this.steam.length<128&&(wet||melted>0||oldT>900&&(local.rain||0)>.55&&col.ground<=c.bottom+.01)&&!this.steam.some(e=>e.x===c.x&&e.z===c.z))this.steam.push({x:c.x,y:c.bottom+Math.min(c.volume,col.cap),z:c.z,life:2,strength:Math.min(1,Math.max(.1,(evaporated+melted)*8))});
+    c.temperature=thermalStep(t0,step,{volume:c.volume,ambient:Number.isFinite(local.temperature)?local.temperature:15,rain:local.rain||0,wet:wet||melted>0,covered:col.ground>c.bottom+1,hot,insulated:this.skins.has(key(c.x,c.z))});
     c.cool=coolingIndex(c.temperature);changed||=c.cool!==before;
     if(!col.remote){const floorY=Math.floor(c.bottom-.5),floorT=this.rockTemperatureAt(c.x,floorY,c.z)|| (Number.isFinite(local.temperature)?local.temperature:15);
-     const oldBase=c.baseT??t0;c.baseT=hot?c.temperature:basalThermalStep(oldBase,c.temperature,floorT,step,c.volume,!!water);
+     const oldBase=c.baseT??t0;c.baseT=hot?c.temperature:basalThermalStep(oldBase,c.temperature,floorT,step,c.volume,wet||melted>0);
      changed||=oldBase!==c.baseT;
      if(this.warmRock(c.x,floorY,c.z,Math.max(c.baseT,c.temperature*.7),step))changed=true;
      for(const [dx,dz] of SIDE)if(this.warmRock(c.x+dx,Math.floor(c.bottom+.5),c.z+dz,c.temperature*.8,step))changed=true;
     }
     if(thermalBand(oldT)!==thermalBand(c.temperature)||before<25&&c.cool>=25||extractable(oldT)!==extractable(c.temperature))this.mark(c.x,c.z);
     if(!hot&&!water&&this.formSkin(c,col,{covered:col.ground>c.bottom+1,rain:local.rain||0}))changed=true;
-    const cold=extractable(c.temperature),basalSolid=!hot&&!water&&c.volume>=1&&(c.baseT??c.temperature)<=SOLIDUS;
-    if(!col.remote&&(cold||basalSolid&&this.rockHeat.size<8192)&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
+    const quenched=wet&&c.temperature<=SOLIDUS,cold=extractable(c.temperature),basalSolid=!hot&&!water&&c.volume>=1&&(c.baseT??c.temperature)<=SOLIDUS;
+    if(!col.remote&&(cold||((quenched||basalSolid)&&this.rockHeat.size<8192))&&c.volume>=1&&c.bottom<=74.5&&conversions<2){
      const y=Math.floor(c.bottom+.5),near=Math.abs(c.x-position.x)<1.5&&Math.abs(c.z-position.z)<1.5&&Math.abs(y-position.y)<3;
      const nextKey=key(c.x,c.z)+','+(c.bottom+1),above=this.cells.get(nextKey);
      if(!near&&w.getBlockId(c.x,y,c.z)===0&&(!above||above.volume+c.volume-1<=LAVA_DEPTH)){
-      // Game rule: contact with a supplied water column produces obsidian.
-      // Debit finite water through the existing conservative water API.
+      // Gameplay rule: wet quench forms obsidian, gradual cooling basalt.
+      // The heat ledger remains independent of physical block identity.
       const hotRock=!cold;
       this.convertingBlock=c.x+','+y+','+c.z;
-      let placed=false;try{placed=w.addBlock(c.x,y,c.z,hotRock?61:19);}finally{this.convertingBlock=null;}
+      let placed=false;try{placed=w.addBlock(c.x,y,c.z,quenched?60:hotRock?61:19);}finally{this.convertingBlock=null;}
       if(placed){
-       if(hotRock)this.rockHeat.set(c.x+','+y+','+c.z,{x:c.x,y,z:c.z,temperature:Math.max(100,Math.min(SOLIDUS,c.baseT??c.temperature)),formed:true});
-       const basins=this.engine.basins;
-       const remapped=water&&water.x===c.x&&water.z===c.z&&basins?.ownsColumn(c.x,c.z);
-       const wet=water?(remapped?basins.takeAfterSolidification(c.x,c.z,.15):this.engine.environment.takeSurface(water,.15)):0;
-       if(wet>0){w.replaceBlock?.(c.x,y,c.z,60,false);this.ledger.vaporized+=wet;if(this.steam.length<128)this.steam.push({x:c.x,y:y+1,z:c.z,life:3,strength:wet});}
+       if(hotRock)this.rockHeat.set(c.x+','+y+','+c.z,{x:c.x,y,z:c.z,temperature:Math.max(100,Math.min(SOLIDUS,quenched?c.temperature:c.baseT??c.temperature)),formed:!quenched});
+       // No second debit after the new solid has remapped the water.
        this.cells.delete(key(c.x,c.z)+','+c.bottom);c.volume-=1;this.ledger.solidified++;c.bottom+=1;delete c.baseT;
        if(above){above.temperature=mixTemperature(lavaTemperature(above),above.volume,lavaTemperature(c),c.volume);above.volume+=c.volume;above.cool=coolingIndex(above.temperature);}else if(c.volume>1e-10){this.cells.set(nextKey,c);}
        conversions++;this.mark(c.x,c.z);changed=true;
