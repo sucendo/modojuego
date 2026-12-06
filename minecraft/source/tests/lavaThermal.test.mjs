@@ -57,3 +57,15 @@ test('thermal metadata survives reload without changing liquid volume or legacy 
  assert.equal(c.total(),2);assert.equal(c.cells.get('10,10,10.5').baseT,650);assert.equal(c.rockTemperatureAt(10,10,10),450);
  assert.deepEqual(validateLavaMemory({regionalLavaRockHeat:[[1,2,3,2000,1]]}).regionalLavaRockHeat,[]);
 });
+
+test('Samuland floating point temperature overshoot is recoverable without changing lava mass',()=>{
+ const rows=[[-328,1013,7.5,0.12859957678214398,0,7.5,1200.0000000000002],[-328,1012,7.5,0.13075068063924314,0,7.5,1200.0000000000002],[-331,1018,7.5,0.06094563551559374,0,7.5,1200.0000000000002],[-329,1019,7.5,0.054306523993871744,0,7.5,1200.0000000000002],[-330,1020,7.5,0.04585862323623893,0,7.5,1200.0000000000002]];
+ const valid=validateRegionalLava(rows);
+ assert.deepEqual(valid,rows.map(r=>[...r.slice(0,6),1200]));
+ assert.throws(()=>validateRegionalLava([[0,0,7.5,1,0,7.5,1200.01]]));
+ assert.ok(mixTemperature(1200,.12859957678214398,1200,.13075068063924314)<=1200);
+ const runtime=fixture();runtime.restore(valid);
+ for(const cell of runtime.cells.values())cell.temperature=1200.0000000000002;
+ assert.deepEqual(runtime.snapshot(),valid);
+ assert.deepEqual(validateRegionalLava(runtime.snapshot()),valid);
+});
