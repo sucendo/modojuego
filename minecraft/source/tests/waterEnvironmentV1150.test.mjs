@@ -156,3 +156,24 @@ test('11.8.2: el paso in situ conserva exactamente los volúmenes del paso puro'
   const actual=stepCavities(nodes,input,.25,1,true).volumes;
   assert.equal(actual,input);assert.deepEqual([...actual],[...expected]);assert.ok(input.byColumn.has('9,9'));
 });
+
+test('lava evaporation debits cave water at its own level and ignores stale surface water in a managed basin',()=>{
+ const {world,chunk}=worldFixture(),m=new WaterEnvironment(world);world.hydrology={environment:m};
+ m.readColumn(0,0);m.water.set('0,0,2.5',2);m.ledger.initial=2;m.ledger.inflow=0;m.ledger.displaced=0;m.ledger.drainage=0;
+ assert.equal(m.lavaWaterAt(0,0,8,10),null);
+ const source=m.lavaWaterAt(0,0,3,4);assert.equal(source.lavaDomain,'cave');
+ assert.equal(m.takeLavaWater(source,.25),.25);assert.equal(m.water.get('0,0,2.5'),1.75);
+ assert.ok(Math.abs(m.balanceError())<1e-9);
+ assert.equal(m.takeLavaWater(source,5),1.75);assert.equal(m.takeLavaWater(source,1),0);
+ chunk.waterColumns[0]={y:13.25,depth:1,kind:'river',dynamic:true};
+ world.hydrology.basins={ownsColumn:()=>true,columns:new Map([['0,0',{nodes:[{bottom:12.5,roof:20.5,volume:0,kind:'river'}]}]])};
+ assert.equal(m.lavaWaterAt(0,0,12.5,14),null);
+});
+test('lava removes only available snow and preserves remaining snow history',()=>{
+ const {world}=worldFixture(),m=new WaterEnvironment(world);
+ m.snow.set('0,0',{x:0,z:0,y:12,depth:.1,ice:.03});
+ assert.equal(m.meltLavaSnow(0,0,.04),.04);
+ assert.ok(Math.abs(m.snow.get('0,0').depth-.06)<1e-9);
+ assert.ok(Math.abs(m.meltLavaSnow(0,0,1)-.06)<1e-9);
+ assert.equal(m.snow.has('0,0'),false);assert.equal(m.meltLavaSnow(0,0,1),0);
+});
