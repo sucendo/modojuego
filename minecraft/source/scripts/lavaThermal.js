@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const lavaTemperature=c=>Number.isFinite(c.temperature)?c.temperature:clamp(MAGMA_T-20*(c.cool||0),0,MAGMA_T);
 export const coolingIndex=t=>clamp((MAGMA_T-t)/20,0,60);
 export const mobility=t=>t<=SOLIDUS?0:Math.pow(clamp((t-SOLIDUS)/(MAGMA_T-SOLIDUS),0,1),2);
-export function mixTemperature(a,av,b,bv){return av+bv>0?(a*av+b*bv)/(av+bv):MAGMA_T;}
+export function mixTemperature(a,av,b,bv){return av+bv>0?clamp((a*av+b*bv)/(av+bv),0,MAGMA_T):MAGMA_T;}
 export function thermalStep(t,dt,{volume=1,ambient=15,rain=0,wet=false,covered=false,hot=false,insulated=false}={}){
  if(hot&&!wet)return Math.min(MAGMA_T,t+40*dt);
  const exposure=(wet?100:20*(1+clamp(rain,0,1))*(covered?.5:1)*(insulated?.45:1));

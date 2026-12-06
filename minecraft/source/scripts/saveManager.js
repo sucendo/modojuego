@@ -1089,6 +1089,20 @@ export class IndexedSaveManager extends SaveManager {
     return metadata;
   }
 
+  // Only decode failures are recoverable here. Storage and renderer
+  // failures must still surface and must never trigger automatic writes.
+  async readStartupSlot(id){
+    const raw=await this.store.getItem(this.slotKey(id));
+    try{
+      if(typeof raw!=='string'||raw.length>MAX_FILE_BYTES)invalidFile();
+      return await this.prepareStoredSlot(id,JSON.parse(raw));
+    }catch(error){
+      if(!(error instanceof SaveFileError)&&!(error instanceof SyntaxError))throw error;
+      console.warn('Stored world could not be decoded; original retained:',id,error.message);
+      return null;
+    }
+  }
+
   async initialize() {
     if (this.index) return true;
     try {
@@ -1101,28 +1115,42 @@ export class IndexedSaveManager extends SaveManager {
             !index.worlds.length || index.worlds.length > 50 ||
             !index.worlds.some(w => w.id === index.activeId) ||
             index.worlds.some(w => !isObject(w) || !/^w[a-z\d]{5,40}$/.test(w.id) || typeof w.name !== 'string')) invalidFile();
-        const saved = await this.store.getItem(this.slotKey(index.activeId));
-        if (saved === null || saved.length > MAX_FILE_BYTES) invalidFile();
-        const normalized = await this.prepareStoredSlot(index.activeId,JSON.parse(saved));
-        this.index = index;
-        this.lastSaveSuccess=this.currentWorld()?.savedAt||null;this.notifySaveHealth();
+        // A bad active slot must not disable every healthy saved world.
+        // Leave the raw slots byte-for-byte unchanged, including invalid ones.
+        let id=index.activeId,normalized=await this.readStartupSlot(id);
+        const recovering=!normalized;
+        if(!normalized)for(const w of index.worlds){
+          if(w.id===id)continue;
+          normalized=await this.readStartupSlot(w.id);
+          if(normalized){id=w.id;break;}
+        }
         this.sizes=await this.store.sizes(index.worlds.map(w=>w.id));
-        this.apply(normalized);
-        if(normalized.world.terrainVersion===TERRAIN_HYBRID_V112)
-          await this.updateTerrainMetadata(index.activeId,TERRAIN_HYBRID_V112);
-        this.notifyWorlds();
-        return true;
-      }
-      this.index = { version: 2, activeId: null, worlds: [] };
+        if(normalized){
+          this.apply(normalized);
+          if(recovering)await this.writeIndex({...index,activeId:id});
+          else this.index=index;
+          this.lastSaveSuccess=this.currentWorld()?.savedAt||null;this.notifySaveHealth();
+          if(normalized.world.terrainVersion===TERRAIN_HYBRID_V112)
+            await this.updateTerrainMetadata(id,TERRAIN_HYBRID_V112);
+          this.notifyWorlds();
+          if(recovering)this.showStatus('worldRecoveredOther',true);
+          return true;
+        }
+        // All slots unreadable: add a separate fresh recovery slot, if space
+        // permits. Do not delete, normalize, or save over the original slots.
+        if(index.worlds.length>=50)throw new SaveFileError('worldLimit');
+        this.index=index;
+      }else this.index = { version: 2, activeId: null, worlds: [] };
+      const recovering=this.index.worlds.length>0;
       let restoredSnapshot = null;
-      const old = await this.store.getItem(PREVIOUS_KEY);
+      const old = recovering?null:await this.store.getItem(PREVIOUS_KEY);
       if (old !== null) {
         if (old.length > MAX_FILE_BYTES) throw new SaveFileError('fileTooLarge');
         const raw = JSON.parse(old);
         const normalized = this.decode(raw);
         restoredSnapshot = clone(raw);
         this.apply(this.decode(restoredSnapshot));
-      } else {
+      } else if(!recovering) {
         const params = await this.store.getItem(OLD_PARAMS_KEY);
         const blocks = await this.store.getItem(OLD_DATA_KEY);
         if (params !== null && blocks !== null) {
@@ -1152,8 +1180,9 @@ export class IndexedSaveManager extends SaveManager {
         this.world.generate(false,this.player.position);
         this.positionFreshSpawn(snapshot);
       }
-      await this.addSlot(t('worldDefault'),snapshot);
+      await this.addSlot(t(recovering?'worldRecoveryName':'worldDefault'),snapshot);
       this.rememberPose();
+      if(recovering)this.showStatus('worldRecoveredFresh',true);
       return true;
     } catch (error) {
       console.error('Cannot initialize worlds:',error);

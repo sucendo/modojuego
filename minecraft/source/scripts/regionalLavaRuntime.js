@@ -33,8 +33,8 @@ export function validateRegionalLava(rows,invalid=()=>{throw Error('invalidRegio
  const seen=new Set();
  return rows.map(r=>{
   if(!Array.isArray(r)||![5,6,7].includes(r.length)||r.slice(0,2).some(v=>!Number.isSafeInteger(v)||Math.abs(v)>100000)||
-   !r.slice(2).every(Number.isFinite)||r[2]<.5||r[2]>75.5||r[2]%1!==.5||r[3]<=0||r[3]>LAVA_DEPTH||r[4]<0||r[4]>60||(r.length>=6&&(r[5]<r[2]||r[5]>80))||(r.length===7&&(r[6]<0||r[6]>1200)))return invalid();
-  const k=key(r[0],r[1])+','+r[2];if(seen.has(k))return invalid();seen.add(k);return [...r];
+   !r.slice(2).every(Number.isFinite)||r[2]<.5||r[2]>75.5||r[2]%1!==.5||r[3]<=0||r[3]>LAVA_DEPTH||r[4]<0||r[4]>60||(r.length>=6&&(r[5]<r[2]||r[5]>80))||(r.length===7&&(r[6]<-1e-8||r[6]>1200+1e-8)))return invalid();
+  const k=key(r[0],r[1])+','+r[2];if(seen.has(k))return invalid();seen.add(k);const row=[...r];if(row.length===7)row[6]=Math.max(0,Math.min(MAGMA_T,row[6]));return row;
  });
 }
 export class RegionalLavaRuntime{
@@ -44,7 +44,7 @@ export class RegionalLavaRuntime{
  balanceError(){return this.total()-this.ledger.initial-this.ledger.supplied+this.ledger.solidified;}
  get world(){return this.engine.world;}
  enabled(){const w=this.world;return w?.type!=='lava'&&w?.regions?.volcanoVersion===1&&w.regions.regions.some(r=>r.id==='volcanic');}
- snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool,...(Number.isFinite(c.temperature)?[Math.max(c.bottom,c.fallTop??c.bottom),c.temperature]:Number.isFinite(c.fallTop)?[c.fallTop]:[])]);}
+ snapshot(){return [...this.cells.values()].map(c=>[c.x,c.z,c.bottom,c.volume,c.cool,...(Number.isFinite(c.temperature)?[Math.max(c.bottom,c.fallTop??c.bottom),Math.max(0,Math.min(MAGMA_T,c.temperature))]:Number.isFinite(c.fallTop)?[c.fallTop]:[])]);}
  restore(rows){for(const [x,z,bottom,volume,cool,fallTop,temperature] of rows??[]){this.cells.set(key(x,z)+','+bottom,{x,z,bottom,volume,cool,...(Number.isFinite(temperature)?{temperature}:{}),...(Number.isFinite(fallTop)&&fallTop>bottom?{fallTop,fallUntil:1.5}:{})});this.ledger.initial+=volume;this.mark(x,z);}}
  mark(x,z){const cx=Math.floor(x/32),cz=Math.floor(z/32);this.dirty.add(key(cx,cz));const dx=x-cx*32,dz=z-cz*32;for(const ox of dx===0?[-1,0]:dx===31?[0,1]:[0])for(const oz of dz===0?[-1,0]:dz===31?[0,1]:[0])if((ox||oz)&&this.world.getChunk?.(cx+ox,cz+oz)?.loaded)this.dirty.add(key(cx+ox,cz+oz));}
  isSolidifyingAt(x,y,z){return this.convertingBlock===x+','+y+','+z;}
