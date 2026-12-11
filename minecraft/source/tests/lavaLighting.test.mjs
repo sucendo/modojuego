@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {LavaLighting} from '../scripts/lavaLighting.js';
+import {lavaLightBudget,lavaLightProfile,exposedLavaLight,selectLavaLights,lightPathOpen,thermalLightPulse} from '../scripts/lavaLightSources.js';
+test('every quality retains light and thermal intensity, range and warm tint vary by band',()=>{
+ assert.deepEqual(['low','medium','high'].map(lavaLightBudget),[1,2,3]);
+ for(let b=1;b<=3;b++){
+  assert.ok(lavaLightProfile(b).intensity>lavaLightProfile(b-1).intensity);
+  assert.ok(lavaLightProfile(b).range>lavaLightProfile(b-1).range);
+ }
+ assert.ok(lavaLightProfile(0).intensity>0);
+ assert.ok(lavaLightProfile(3,3).intensity>lavaLightProfile(3,.1).intensity);
+ assert.ok(lavaLightProfile(3,1,true).intensity<lavaLightProfile(3,1).intensity);
+ for(let t=0;t<10000;t+=100)assert.ok(Math.abs(thermalLightPulse(t,3)-1)<=.054);
+});
+test('sources are outside solid roofs and sealed rooms do not activate nearby lights',()=>{
+ assert.ok(Math.abs(exposedLavaLight(0,0,2.5,3.5,()=>true).y-3.66)<1e-8);
+ assert.equal(exposedLavaLight(0,0,2.5,3.5,()=>false),null);
+ const side=exposedLavaLight(0,0,2.5,3.5,(x,y,z)=>y===3&&z===0&&(x===0||x===1));
+ assert.equal(side.x,.62);assert.equal(side.y,3);
+ const a={x:0,y:4,z:0},b={x:6,y:4,z:0,band:3,volume:2};
+ assert.equal(lightPathOpen(a,b,(x)=>x!==3),false);
+ assert.equal(selectLavaLights([b],a,'low',(x)=>x!==3).length,0);
+ assert.equal(selectLavaLights([b],a,'low',()=>true).length,1);
+});
+test('nearest exposed sources share a bounded pool instead of one light per liquid column',()=>{
+ const p={x:0,y:4,z:0};
+ const sources=Array.from({length:50},(_,i)=>({x:i%10,z:Math.floor(i/10)*4,y:4,band:3,volume:1}));
+ for(const quality of ['low','medium','high']){
+  const result=selectLavaLights(sources,p,quality,()=>true);
+  assert.equal(result.length,lavaLightBudget(quality));
+  assert.ok(result.every(s=>s.intensity>=30&&s.range<=15));
+  assert.ok(result.every((s,i)=>result.slice(0,i).every(q=>(q.x-s.x)**2+(q.y-s.y)**2+(q.z-s.z)**2>=12)));
+ }
+});
+function fixture(){
+ const layers=[new Map([[4*32+4,{bottom:2.5,top:3.5,kind:'lava',thermalBand:3}],[4*32+9,{bottom:2.5,top:3.5,kind:'lava',thermalBand:2}],[9*32+4,{bottom:2.5,top:3.5,kind:'lava',thermalBand:3}]])];
+ const chunk={loaded:true,position:{x:0,z:0},dynamicRegionalLavaLayers:layers,regionalLavaRuntimeOwned:true};
+ const runtime={cells:new Map(),rockHeat:new Map(),sources:new Map()};
+ const world={type:'classic',regions:null,chunkSize:{width:32,height:80},getChunk:(x,z)=>x===0&&z===0?chunk:null,getBlockId:()=>0,hydrology:{regionalLava:runtime}};
+ const scene=new THREE.Scene(),lighting=new LavaLighting(scene,world);
+ return {chunk,runtime,world,scene,lighting};
+}
+test('real Three.js light objects stay active on low quality and reset when a world changes',()=>{
+ const {chunk,runtime,lighting,scene}=fixture(),position={x:4,y:5,z:4};
+ lighting.update(position,1000,'low');
+ assert.equal(lighting.lights.filter(l=>l.visible).length,1);
+ const first=lighting.lights[0];assert.ok(first.isPointLight&&first.intensity>20&&first.distance>=12);
+ assert.equal(first.castShadow,false);
+ lighting.update(position,1010,'high');
+ assert.equal(lighting.lights.filter(l=>l.visible).length,3);
+ lighting.update(position,1020,'medium');
+ assert.equal(lighting.lights.filter(l=>l.visible).length,2);
+ chunk.dynamicRegionalLavaLayers=[new Map()];runtime.cells=new Map();
+ lighting.update(position,1030,'medium');
+ assert.ok(lighting.lights.every(l=>!l.visible&&l.intensity===0));
+ assert.equal(scene.children.filter(l=>l.isPointLight).length,3);
+});
+test('hot rock keeps emitting when nearby lava is gone; cold or excavated rock does not',()=>{
+ const {chunk,runtime,world,lighting}=fixture(),position={x:4,y:5,z:4};
+ chunk.dynamicRegionalLavaLayers=[new Map()];
+ const rock={x:4,y:3,z:4,temperature:900};runtime.rockHeat.set('4,3,4',rock);
+ world.getBlockId=(x,y,z)=>x===4&&y===3&&z===4?3:0;
+ lighting.update(position,1000,'low');assert.equal(lighting.lights[0].visible,true);
+ rock.temperature=100;lighting.update(position,1400,'low');assert.equal(lighting.lights[0].visible,false);
+ rock.temperature=900;world.getBlockId=()=>0;lighting.update(position,1800,'low');assert.equal(lighting.lights[0].visible,false);
+});
