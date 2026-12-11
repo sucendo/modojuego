@@ -1,3 +1,4 @@
+import {validateWaterHeat} from './waterThermal.js';
 import {validateRegionalWater} from './regionalWaterBalance.js';
 import {validateLavaTerrain} from './regionalLavaTerrain.js';
 import {makeRegionProfile} from './worldRegions.js';
@@ -124,6 +125,8 @@ function validateHydrology(raw) {
       });
     };
     environment={water:validateRecords(source.water,false),snow:validateRecords(source.snow,true)};
+    // Optional temperature metadata: invalid entries never invalidate physical water or a world.
+    if(source.waterHeat!==undefined){const rows=validateWaterHeat(source.waterHeat);if(rows.length)environment.waterHeat=rows;}
     if(source.ash!==undefined){if(!Array.isArray(source.ash)||source.ash.length>16384)invalidFile();environment.ash=validateRecords(source.ash,true);if(environment.ash.some(r=>r.length!==4))invalidFile();}
     if(source.aquifer!==undefined){
       if(!Array.isArray(source.aquifer)||source.aquifer.length>16384)invalidFile();const seen=new Set();
