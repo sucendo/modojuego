@@ -177,3 +177,59 @@ test('lava removes only available snow and preserves remaining snow history',()=
  assert.ok(Math.abs(m.meltLavaSnow(0,0,1)-.06)<1e-9);
  assert.equal(m.snow.has('0,0'),false);assert.equal(m.meltLavaSnow(0,0,1),0);
 });
+
+test('water temperature grows gradually beside a hot floor, independently of water above it',()=>{
+ const {world,chunk,solid}=worldFixture(),m=new WaterEnvironment(world);
+ const heat=new Map([['0,2,0',1000]]);
+ world.hydrology={environment:m,regionalLava:{rockHeat:heat,rockTemperatureAt:(x,y,z)=>heat.get([x,y,z].join(','))??0}};
+ chunk.waterColumns[0]={y:13.25,depth:1,kind:'river',dynamic:true};
+ const c=m.readColumn(0,0);m.water.set('0,0,2.5',2);
+ const before=m.water.get('0,0,2.5');
+ assert.equal(m.waterTemperatureAt(0,3,0),15);
+ m.updateWaterTemperature(c,{temperature:15},1,1);
+ const first=m.waterTemperatureAt(0,3,0);
+ assert.ok(first>15&&first<100);
+ for(let i=0;i<80;i++)m.updateWaterTemperature(c,{temperature:15},1,i%2);
+ const hot=m.waterTemperatureAt(0,3,0);
+ assert.ok(hot>first&&hot<=100);
+ assert.equal(m.waterTemperatureAt(0,13,0),15);
+ assert.equal(m.waterTemperatureAt(0,8,0),null);
+ assert.equal(m.water.get('0,0,2.5'),before);
+ const copy=new WaterEnvironment(world);copy.restore(JSON.parse(JSON.stringify(m.snapshot())));
+ copy.readColumn(0,0);assert.equal(copy.waterTemperatureAt(0,3,0),hot);
+ heat.clear();heat.set('0,1,0',1200); // behind the actual cold floor
+ assert.equal(m.waterHeatSource(m.thermalSpans(0,0)[1]),0);
+ m.updateWaterTemperature(c,{temperature:15},1,1);
+ assert.ok(m.waterTemperatureAt(0,3,0)<hot);
+ m.water.set('0,0,2.5',0);m.updateWaterTemperature(c,{temperature:15},1,1);
+ assert.equal(m.waterTemperatureAt(0,3,0),null);assert.equal(m.waterHeat.size,0);
+});
+test('basin thermal spans use actual volumes rather than stale rendered water and remain parked when unloaded',()=>{
+ const {world,chunk}=worldFixture(),m=new WaterEnvironment(world);
+ const node={bottom:2.5,roof:6.5,volume:2,kind:'underground'};
+ const heat=new Map([['0,2,0',1000]]);
+ world.hydrology={environment:m,basins:{ownsColumn:()=>true,columns:new Map([['0,0',{nodes:[node]}]])},regionalLava:{rockHeat:heat,rockTemperatureAt:(x,y,z)=>heat.get([x,y,z].join(','))??0}};
+ chunk.waterColumns[0]={y:13.25,depth:1,kind:'river',dynamic:true};
+ m.updateWaterTemperature({x:0,z:0},{temperature:15},8);
+ assert.ok(m.waterTemperatureAt(0,3,0)>15);assert.equal(m.waterTemperatureAt(0,13,0),null);
+ const old=m.waterHeat.snapshot();chunk.loaded=false;
+ assert.equal(m.updateWaterTemperature({x:0,z:0},{temperature:15},8),false);
+ assert.deepEqual(m.waterHeat.snapshot(),old);
+ chunk.loaded=true;node.volume=0;
+ m.updateWaterTemperature({x:0,z:0},{temperature:15},8);
+ assert.equal(m.waterHeat.size,0);
+});
+test('water thermal memory dilutes additional cold volume, bounds records, and preserves optional metadata',async()=>{
+ const {WaterThermalMemory,WATER_HEAT_LIMIT,validateWaterHeat,waterThermalStep}=await import('../scripts/waterThermal.js');
+ const m=new WaterThermalMemory(),s={x:1,z:2,bottom:3.5,top:4.5,domain:'cave'};
+ m.restore([[1,2,3.5,'cave',75,1]]);
+ assert.equal(m.temperature({...s,top:5.5},15),45);
+ assert.equal(m.temperature({...s,top:4},15),75);
+ assert.ok(waterThermalStep(15,15,100,1,1)>waterThermalStep(15,15,100,4,1));
+ assert.equal(waterThermalStep(100,15,100,1,1),100);
+ for(let i=0;i<WATER_HEAT_LIMIT+5;i++)m.update({...s,x:i+10},15,100,8);
+ assert.equal(m.size,WATER_HEAT_LIMIT);
+ assert.equal(validateWaterHeat(m.snapshot()).length,WATER_HEAT_LIMIT);
+ assert.deepEqual(validateWaterHeat([...m.snapshot(),[1,2,3.5,'cave',75,1]]),[]);
+ m.retain(1,2,[]);assert.equal(m.size,WATER_HEAT_LIMIT-1);
+});
