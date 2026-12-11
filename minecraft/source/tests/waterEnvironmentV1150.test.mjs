@@ -233,3 +233,26 @@ test('water thermal memory dilutes additional cold volume, bounds records, and p
  assert.deepEqual(validateWaterHeat([...m.snapshot(),[1,2,3.5,'cave',75,1]]),[]);
  m.retain(1,2,[]);assert.equal(m.size,WATER_HEAT_LIMIT-1);
 });
+
+test('parked basin columns preserve water heat until actual geometry is available',()=>{
+ const {world}=worldFixture(),m=new WaterEnvironment(world);
+ const columns=new Map();
+ world.hydrology={environment:m,basins:{ownsColumn:()=>true,columns}};
+ m.waterHeat.restore([[0,0,2.5,'basin',65,1]]);
+ const old=m.waterHeat.snapshot();
+ assert.equal(m.updateWaterTemperature({x:0,z:0},{temperature:15},8),false);
+ assert.deepEqual(m.waterHeat.snapshot(),old);
+ columns.set('0,0',{nodes:[{bottom:2.5,roof:6.5,volume:0,kind:'river'}]});
+ m.updateWaterTemperature({x:0,z:0},{temperature:15},8);
+ assert.equal(m.waterHeat.size,0);
+});
+test('a hot roof warms water only when the water touches its underside',()=>{
+ const {world}=worldFixture(),m=new WaterEnvironment(world);
+ world.hydrology={environment:m,regionalLava:{rockHeat:new Map([['0,7,0',1000]]),rockTemperatureAt:(x,y,z)=>x===0&&y===7&&z===0?1000:0}};
+ const c=m.readColumn(0,0);m.water.set('0,0,2.5',3.2);
+ assert.equal(m.waterHeatSource(m.thermalSpans(0,0)[0]),0);
+ m.updateWaterTemperature(c,{temperature:15},8);
+ assert.equal(m.waterTemperatureAt(0,3,0),15);
+ m.water.set('0,0,2.5',4);
+ assert.equal(m.waterHeatSource(m.thermalSpans(0,0)[0]),100);
+});
