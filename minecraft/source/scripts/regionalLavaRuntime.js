@@ -67,41 +67,72 @@ export class RegionalLavaRuntime{
   const chunk=this.loaded(s.x,s.z);
   chunk?.setRockHeatTint?.(s.x-chunk.position.x,s.y,s.z-chunk.position.z,rockHeatTint(s.temperature));
  }
- updateRockHeat(step,weather){
-  const rocks=[...this.rockHeat.values()];let changed=false;
-  for(let i=0;i<Math.min(48,rocks.length);i++){
+ // Read the old thermal field before applying any changes. Only known
+ // solid voxels conduct; a new frontier cannot propagate again in this pass.
+ updateRockHeat(step,weather={}){
+  if(!Number.isFinite(step)||step<=0)return false;
+  const rocks=[...this.rockHeat.values()],count=Math.min(48,rocks.length);
+  const staged=[],frontier=new Map(),dirs=[[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]];
+  const solid=id=>[3,19,57,58,59,60,61].includes(id);
+  const validY=y=>y>=0&&y<this.world.chunkSize.height;
+  const ambientAt=(x,y,z)=>{const a=(weather.localWeatherAt?.(x,z,y)??weather).temperature;return Number.isFinite(a)?a:15;};
+  let changed=false;
+  for(let i=0;i<count;i++){
    const s=rocks[(this.rockCursor+i)%rocks.length],k=s.x+','+s.y+','+s.z;
    if(this.rockHeat.get(k)!==s)continue;
-   if(!this.loaded(s.x,s.z)){
-    // Thermal memory cools gradually even while its mesh is absent. Only
-    // change the actual block when the chunk can be inspected again.
-    const old=s.temperature;let heat=0;
-    for(const [dx,dy,dz] of [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]){
-     const x=s.x+dx,y=s.y+dy,z=s.z+dz,c=this.transitIndex.get(x+','+y+','+z);
-     heat=Math.max(heat,this.rockTemperatureAt(x,y,z)*.8,c?.volume>0?c.temperature*.85:0);
-    }
-    s.temperature=rockThermalStep(old,15,step,heat);changed||=old!==s.temperature;
-    continue;
-   }
-   const id=this.world.getBlockId(s.x,s.y,s.z);
-   if(![3,19,57,58,59,60,61].includes(id)){this.paintRock({...s,temperature:0});this.rockHeat.delete(k);changed=true;continue;}
-   const ambient=(weather.localWeatherAt?.(s.x,s.z,s.y)??weather).temperature??15;
+   const loaded=this.loaded(s.x,s.z),id=loaded?this.world.getBlockId(s.x,s.y,s.z):null;
+   if(loaded&&!solid(id)){staged.push({s,k,id,remove:true,loaded});continue;}
    let adjacent=0;
-   for(const [dx,dy,dz] of [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]){
-    const nx=s.x+dx,ny=s.y+dy,nz=s.z+dz;
-    adjacent=Math.max(adjacent,this.rockTemperatureAt(nx,ny,nz)*.8);
-    const c=this.cells.get(key(nx,nz)+','+(ny-.5));
-    if(c)adjacent=Math.max(adjacent,lavaTemperature(c)*.85);
-    const magma=this.transitIndex.get(nx+','+ny+','+nz);if(magma?.volume>0)adjacent=Math.max(adjacent,magma.temperature*.85);
-    if(s.temperature>180&&this.warmRock(nx,ny,nz,s.temperature*.75,step))changed=true;
+   for(const [dx,dy,dz] of dirs){
+    const nx=s.x+dx,ny=s.y+dy,nz=s.z+dz,nk=nx+','+ny+','+nz;
+    if(!validY(ny))continue;
+    const nc=this.loaded(nx,nz),nid=nc?this.world.getBlockId(nx,ny,nz):null;
+    // Unloaded thermal records retain memory but cannot start new heating.
+    if(nc?solid(nid):!loaded)adjacent=Math.max(adjacent,this.rockTemperatureAt(nx,ny,nz)*.8);
+    if(loaded&&nc&&solid(nid)&&s.temperature>180&&!this.rockHeat.has(nk)&&Math.abs(nx)<=100000&&Math.abs(nz)<=100000){
+     const heat=s.temperature*.8,prior=frontier.get(nk);
+     if(!prior||heat>prior.heat)frontier.set(nk,{x:nx,y:ny,z:nz,heat});
+    }
+    // A solid face never acts as a liquid heat source. Account for the
+    // full wetted height of a column, not only its bottom voxel.
+    if(loaded&&nc&&nid===0){
+     for(let n=0;n<LAVA_DEPTH;n++){
+      const c=this.cells.get(key(nx,nz)+','+(ny-.5-n));
+      if(c?.volume>0&&c.bottom+c.volume>ny-.5)adjacent=Math.max(adjacent,lavaTemperature(c)*.85);
+     }
+    }
+    if(!nc||nid===0){
+     const magma=this.transitIndex.get(nk);
+     if(magma?.volume>0)adjacent=Math.max(adjacent,magma.temperature*.85);
+    }
    }
-   const old=s.temperature;s.temperature=rockThermalStep(old,Number.isFinite(ambient)?ambient:15,step,adjacent);changed||=old!==s.temperature;
+   const ambient=loaded?ambientAt(s.x,s.y,s.z):15;
+   const temperature=rockThermalStep(s.temperature,ambient,step,adjacent);
+   staged.push({s,k,id,loaded,temperature,adjacent});
+  }
+  for(const entry of staged){
+   const {s,k,id,loaded,temperature,adjacent}=entry;
+   if(entry.remove){this.paintRock({...s,temperature:0});this.rockHeat.delete(k);changed=true;continue;}
+   changed||=temperature!==s.temperature;s.temperature=temperature;
+   if(!loaded)continue;
    this.paintRock(s);
    if(extractable(s.temperature)&&s.formed&&id===61){
     if(this.world.replaceBlock?.(s.x,s.y,s.z,19,false)===true){this.rockHeat.delete(k);changed=true;this.mark(s.x,s.z);}
-   }else if(!s.formed&&s.temperature<30){this.rockHeat.delete(k);changed=true;}
+   }else if(!s.formed&&s.temperature<30&&adjacent<30){this.rockHeat.delete(k);changed=true;}
   }
-  this.rockCursor+=Math.min(48,rocks.length);return changed;
+  // At most 48 new records per pass, strongest frontier first; tie-break
+  // coordinates so results do not depend on insertion order.
+  let added=0;
+  for(const f of [...frontier.values()].sort((a,b)=>b.heat-a.heat||a.x-b.x||a.y-b.y||a.z-b.z)){
+   if(added>=48||this.rockHeat.size>=8192)break;
+   const k=f.x+','+f.y+','+f.z;
+   if(this.rockHeat.has(k)||!this.loaded(f.x,f.z)||!solid(this.world.getBlockId(f.x,f.y,f.z)))continue;
+   const ambient=Math.max(0,Math.min(MAGMA_T,ambientAt(f.x,f.y,f.z)));
+   const temperature=rockThermalStep(ambient,ambient,step,f.heat);
+   if(temperature<=ambient)continue;
+   this.rockHeat.set(k,{x:f.x,y:f.y,z:f.z,temperature,formed:false});added++;changed=true;
+  }
+  this.rockCursor+=count;return changed;
  }
  transitSnapshot(){return [...this.transit].filter(([,route])=>transitVolume(route)>0||route.prefix?.length).map(([id,route])=>[...coords(id),[route.outlet.x,route.outlet.y,route.outlet.z],route.segments.map(s=>[s.x,s.y,s.z,s.volume,s.temperature]),...(route.prefix?.length?[[route.prefix,[...route.closed].map(k=>k.split(',').map(Number))]]:[])]);}
  restoreTransit(rows){
