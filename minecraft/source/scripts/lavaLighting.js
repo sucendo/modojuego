@@ -45,8 +45,12 @@ export class LavaLighting{
    const score=d/(.6+profile.intensity/35)*(retained.has(p.key)?.78:1);
    p.score=score;
    const bin=[Math.floor(p.x/4),Math.floor(p.y/4),Math.floor(p.z/4)].join(',');
-   const old=bins.get(bin);
-   if(!old||old.score>score)bins.set(bin,p);
+   // Keep several alternatives: the closest emitter may be behind a wall.
+   // Preserve the bounded candidate and ray budgets of the final selector.
+   const alternatives=bins.get(bin)??[];
+   alternatives.push(p);alternatives.sort((a,b)=>a.score-b.score);
+   if(alternatives.length>4)alternatives.pop();
+   bins.set(bin,alternatives);
   };
   const considerSpan=(x,z,bottom,top,band,fall=false)=>{
    if((x-position.x)**2+(z-position.z)**2>56*56||Math.abs(top-position.y)>56)return;
@@ -77,7 +81,7 @@ export class LavaLighting{
    if(!w.getChunk(Math.floor(s.x/n),Math.floor(s.z/n))?.loaded||!terrainThermalMaterial(w.getBlockId(s.x,s.y,s.z))?.rock)continue;
    const p=hotRockLightCandidate(s,position,isOpen,24);if(p)consider({...p,key:['rock',s.x,s.y,s.z,p.x,p.y,p.z].join(','),volume:1,rock:true});
   }
-  const nearest=[...bins.values()].sort((a,b)=>a.score-b.score).slice(0,128);
+  const nearest=[...bins.values()].flat().sort((a,b)=>a.score-b.score).slice(0,128);
   for(const p of nearest)p.cluster=lavaClusterSize(p,(x,z)=>columns.get(x+','+z),isOpen);
   this.targets=selectLavaLights(nearest,position,quality,isOpen,retained);
   this.lightPool.select(this.targets,lavaLightBudget(quality));this.applyLights(now);
