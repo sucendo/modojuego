@@ -1,3 +1,4 @@
+import {activationFade} from './stableLightPool.js';
 // Bounded visual lighting, independent of stored terrain temperature.
 // PointLight intensities use Three.js physical inverse-square attenuation.
 // Source visibility is conservative; these lights do not cast voxel shadows.
@@ -5,17 +6,41 @@ export const LAVA_LIGHT_MAX=3;
 export const lavaLightBudget=quality=>quality==='low'?1:quality==='medium'?2:LAVA_LIGHT_MAX;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const distance2=(a,b)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2;
-export function lavaLightProfile(band,volume=1,rock=false){
+// Aggregate only adjacent molten columns sharing a liquid interval and
+// approximately the same exposed surface. Never combine unrelated pools.
+export function lavaClusterSize(source,lookup,isOpen=()=>true){
+ if(source.rock||source.fall||source.band<2||!Number.isFinite(source.bottom)||!Number.isFinite(source.top)||source.top-source.bottom<.15)return 1;
+ const queue=[source],seen=new Set([source.key]);let count=0;
+ for(let i=0;i<queue.length&&count<16;i++){
+  const p=queue[i];count++;
+  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   const x=p.columnX+dx,z=p.columnZ+dz;
+   if(Math.abs(x-source.columnX)>3||Math.abs(z-source.columnZ)>3)continue;
+   for(const q of lookup(x,z)??[]){
+    if(seen.has(q.key)||q.rock||q.fall||q.band<2||q.top-q.bottom<.15||Math.abs(p.top-q.top)>.75||Math.min(p.top,q.top)-Math.max(p.bottom,q.bottom)<.025)continue;
+    const wetY=Math.floor(Math.min(p.top,q.top)-.001+.5);
+    if(!isOpen(p.columnX,wetY,p.columnZ)||!isOpen(q.columnX,wetY,q.columnZ))continue;
+    seen.add(q.key);queue.push(q);
+    if(queue.length>=16)return 16;
+   }
+  }
+ }
+ return Math.max(1,count);
+}
+export function lavaLightProfile(band,volume=1,rock=false,cluster=1){
  const b=clamp(Math.round(Number(band)||0),0,3),v=clamp(Number(volume)||0,.025,4);
  const strength=rock?.65:clamp(.65+.35*Math.sqrt(v),.7,1.35);
+ const lake=rock?0:clamp((cluster-4)/12,0,1),hot=b===3;
+ const range=rock?[6,7,8,10][b]:[8,12,18,24][b]+(hot?8*lake:0);
+ const activation=rock?24:[28,28,36,44][b]+(hot?12*lake:0);
  return {color:[0xb94019,0xe85219,0xff7926,0xffa148][b],
-  intensity:[5,16,30,46][b]*strength,range:[6,9,12,15][b]};
+  intensity:(rock?[5,9,16,24][b]:[9,22,48,72][b]*(1+(hot?.65:.3)*lake))*strength,range,activation};
 }
 export function thermalLightPulse(now,phase){
  return 1+.035*Math.sin(now*.0018+phase)+.018*Math.sin(now*.0031+phase*.7);
 }
 export function lightPathOpen(from,to,isOpen){
- const d=Math.sqrt(distance2(from,to));if(!Number.isFinite(d)||d>24)return false;
+ const d=Math.sqrt(distance2(from,to));if(!Number.isFinite(d)||d>56)return false;
  const steps=Math.max(1,Math.ceil(d*4));
  for(let i=1;i<=steps;i++){
   const t=i/steps,x=Math.floor(from.x+(to.x-from.x)*t+.5),y=Math.floor(from.y+(to.y-from.y)*t+.5),z=Math.floor(from.z+(to.z-from.z)*t+.5);
@@ -35,20 +60,22 @@ export function exposedLavaLight(x,z,bottom,top,isOpen){
   if(isOpen(x+dx,wetY,z))return {x:x+dx*.62,y:sy,z:z+dz*.62};
  return null;
 }
-export function selectLavaLights(candidates,position,quality,isOpen){
+export function selectLavaLights(candidates,position,quality,isOpen,retained=new Set()){
  const limit=lavaLightBudget(quality),ranked=[];
  for(const p of candidates){
   if(![p.x,p.y,p.z,p.band,p.volume].every(Number.isFinite)||p.band<0)continue;
-  const profile=lavaLightProfile(p.band,p.volume,p.rock),d=distance2(p,position);
-  if(d>profile.range**2)continue;
-  const score=d/(.6+profile.intensity/35);
-  ranked.push({...p,...profile,score});
+  const key=p.key??[p.x,p.y,p.z].join(',');
+  const profile=lavaLightProfile(p.band,p.volume,p.rock,p.cluster),d=distance2(p,position);
+  if(d>=profile.activation**2)continue;
+  const activationWeight=activationFade(Math.sqrt(d),profile.activation);
+  const score=d/(.6+profile.intensity/35)*(retained.has(key)?.78:1);
+  ranked.push({...p,...profile,key,activationWeight,score});
  }
  ranked.sort((a,b)=>a.score-b.score);
  const chosen=[];
- // Limit ray tests even when all emitters are behind a sealed wall.
- for(const p of ranked.slice(0,96)){
-  if(chosen.some(q=>distance2(p,q)<12))continue;
+ // Keep bounded ray work and prevent redundant lights in the same large pool.
+ for(const p of ranked.slice(0,128)){
+  if(chosen.some(q=>distance2(p,q)<(p.cluster>=8&&q.cluster>=8?64:12)))continue;
   if(!lightPathOpen(position,p,isOpen))continue;
   chosen.push(p);if(chosen.length>=limit)break;
  }

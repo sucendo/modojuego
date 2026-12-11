@@ -23,7 +23,8 @@ test('torches use capped nearby lights and bed interactions persist with the wor
   const lamps=source('torchLighting.js');
   assert.match(lamps,/maxLights=8/);
   assert.match(lamps,/PointLight/);
-  assert.match(lamps,/distance2>14\*14/);
+  assert.match(lamps,/TORCH_ACTIVATION=28/);
+  assert.match(lamps,/distance2>=TORCH_ACTIVATION\*\*2/);
   const player=source('player.js');
   assert.match(player,/id===23/);
   assert.match(player,/this\.respawnPoint=\[x,y\+2,z\]/);
