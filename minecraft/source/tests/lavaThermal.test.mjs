@@ -69,3 +69,12 @@ test('Samuland floating point temperature overshoot is recoverable without chang
  assert.deepEqual(runtime.snapshot(),valid);
  assert.deepEqual(validateRegionalLava(runtime.snapshot()),valid);
 });
+
+test('steam events refresh independently at different elevations and stay bounded',()=>{
+ const r=fixture();
+ r.emitContactSteam(1,10,1,.2);r.emitContactSteam(1,10.2,1,.8);
+ assert.equal(r.steam.length,1);assert.equal(r.steam[0].strength,.8);
+ r.emitContactSteam(1,20,1,.5);assert.equal(r.steam.length,2);
+ for(let i=0;i<200;i++)r.emitContactSteam(i+10,10,1,.5);
+ assert.equal(r.steam.length,128);
+});

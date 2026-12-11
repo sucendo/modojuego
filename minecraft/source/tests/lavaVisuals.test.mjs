@@ -42,3 +42,29 @@ test('plumes are bounded and tied to physical volcanic activity',()=>{
  assert.equal(volcanicPlumeStrength({stage:'repose',gas:1},0),0);assert.ok(volcanicPlumeStrength({stage:'eruption',gas:.9},.2)>.5);
  for(let i=0;i<96;i++){const [x,y,z]=volcanicPlumeOffset(i,100,1,1,-1);assert.ok([x,y,z].every(Number.isFinite));assert.ok(y>=0&&y<10);assert.ok(Math.hypot(x,z)<8);}
 });
+
+test('contact steam uses quality budgets, nearest 3D emitters and finite pixel puffs',async()=>{
+ const {steamBudget,nearbySteam,steamParticleCount,steamPuffOffset,steamSpritePixels}=await import('../scripts/lavaVisuals.js');
+ assert.ok(steamBudget('low')<steamBudget('medium')&&steamBudget('medium')<steamBudget('high'));
+ const e={x:1,y:2,z:3,strength:1,life:2};
+ const events=[{...e,y:200},{...e,life:0},e,{...e,x:2}];
+ assert.deepEqual(nearbySteam(events,{x:1,y:2,z:3},1),[e]);
+ assert.ok(steamParticleCount(1,'high')>steamParticleCount(.1,'high'));
+ for(let i=0;i<36;i++){const [x,y,z]=steamPuffOffset(i,20,1);assert.ok(Math.hypot(x,z)<2&&y>=0&&y<4);}
+ const sprite=steamSpritePixels();assert.equal(sprite.length,1024);assert.equal(sprite[3],0);assert.ok(sprite[(7*16+7)*4+3]>200);
+});
+test('steam cannot appear through sealed cave ceilings or sideways walls',async()=>{
+ const {visibleSteamPuff}=await import('../scripts/lavaVisuals.js');
+ const e={x:10,y:11,z:10};
+ assert.deepEqual(visibleSteamPuff(e,[1,3,0],()=>true),[11,14,10]);
+ assert.equal(visibleSteamPuff(e,[1,3,0],(x,y,z)=>y!==12),null);
+ assert.equal(visibleSteamPuff(e,[2,2,0],(x,y,z)=>x!==11),null);
+});
+test('incandescent rock lighting is confined to nearby exposed faces',async()=>{
+ const {hotRockLightCandidate}=await import('../scripts/lavaVisuals.js');
+ const s={x:2,y:3,z:4,temperature:900},p={x:2,y:6,z:4};
+ assert.deepEqual(hotRockLightCandidate(s,p,(x,y,z)=>y===4),{x:2,y:4,z:4,band:3});
+ assert.equal(hotRockLightCandidate(s,p,()=>false),null);
+ assert.equal(hotRockLightCandidate({...s,temperature:100},p,()=>true),null);
+ assert.equal(hotRockLightCandidate(s,{x:100,y:100,z:100},()=>true),null);
+});
