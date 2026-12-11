@@ -1,3 +1,5 @@
+import {validateWaterHeat} from '../scripts/waterThermal.js';
+globalThis.__testValidateWaterHeat=validateWaterHeat;
 import {recoverBasinContinuity} from '../scripts/basinContinuityRecovery.js';
 globalThis.__testRecoverBasinContinuity=recoverBasinContinuity;
 import {validateRegionalWater} from '../scripts/regionalWaterBalance.js';
@@ -50,7 +52,7 @@ globalThis.__testDayNight={DayNightClock,validateDayNight,freshDayNight};
 globalThis.__testProgress={ProgressTracker,validateProgress,freshProgress};
 globalThis.__testExploration={ExplorationTracker,validateExploration,freshExploration};
 globalThis.__testAchievements={AchievementTracker,validateAchievements,freshAchievements};
-const prepared = `const recoverBasinContinuity=globalThis.__testRecoverBasinContinuity; const BASIN_COLUMNS=${BASIN_COLUMNS}, BASIN_NODES=${BASIN_NODES}, RIVER_FRONTIER_LIMIT=${RIVER_FRONTIER_LIMIT}; const {validateRegionProfile,protectedRegionalBounds,validateRegionalLava,validateLavaMemory,validateLavaTerrain,validateRegionalWater,makeRegionProfile}=globalThis.__testRegions; const BASIN_SAVED_COLUMNS=${BASIN_SAVED_COLUMNS}, BASIN_SAVED_NODES=${BASIN_SAVED_NODES}; const migrateFogPreferences=globalThis.__testMigrateFogPrefs; const {TERRAIN_V10,TERRAIN_V11,TERRAIN_V112,V10_HEIGHT,LEGACY_HEIGHT}=globalThis.__testTerrain; const {TERRAIN_HYBRID,HYBRID_BLEND_BLOCKS,collectProtectedChunks,validateHybrid}=globalThis.__testHybrid; const {TERRAIN_HYBRID_V112,HYBRID_V112_SOURCES,validateHydrologyHybrid}=globalThis.__testHydroHybrid; const {ExplorationTracker,validateExploration,freshExploration}=globalThis.__testExploration; const {AchievementTracker,validateAchievements,freshAchievements}=globalThis.__testAchievements; const {DayNightClock,validateDayNight,freshDayNight}=globalThis.__testDayNight; const {ProgressTracker,validateProgress,freshProgress}=globalThis.__testProgress; const {PlaytimeTracker,validatePlaytime,emptyPlaytime}=globalThis.__testPlaytime; const validateStations = globalThis.__validateStations; const resources = globalThis.__testResources; const t = globalThis.__testTranslate; const ITEM_CATALOG = globalThis.__testCatalog; const createStartingInventory = globalThis.__createStartingInventory; const WORLD_TYPES = globalThis.__testWorldTypes; const normalizeWorldType = globalThis.__testNormalize; const applyWorldPreset = globalThis.__testApplyPreset;\n${code}`;
+const prepared = `const validateWaterHeat=globalThis.__testValidateWaterHeat; const recoverBasinContinuity=globalThis.__testRecoverBasinContinuity; const BASIN_COLUMNS=${BASIN_COLUMNS}, BASIN_NODES=${BASIN_NODES}, RIVER_FRONTIER_LIMIT=${RIVER_FRONTIER_LIMIT}; const {validateRegionProfile,protectedRegionalBounds,validateRegionalLava,validateLavaMemory,validateLavaTerrain,validateRegionalWater,makeRegionProfile}=globalThis.__testRegions; const BASIN_SAVED_COLUMNS=${BASIN_SAVED_COLUMNS}, BASIN_SAVED_NODES=${BASIN_SAVED_NODES}; const migrateFogPreferences=globalThis.__testMigrateFogPrefs; const {TERRAIN_V10,TERRAIN_V11,TERRAIN_V112,V10_HEIGHT,LEGACY_HEIGHT}=globalThis.__testTerrain; const {TERRAIN_HYBRID,HYBRID_BLEND_BLOCKS,collectProtectedChunks,validateHybrid}=globalThis.__testHybrid; const {TERRAIN_HYBRID_V112,HYBRID_V112_SOURCES,validateHydrologyHybrid}=globalThis.__testHydroHybrid; const {ExplorationTracker,validateExploration,freshExploration}=globalThis.__testExploration; const {AchievementTracker,validateAchievements,freshAchievements}=globalThis.__testAchievements; const {DayNightClock,validateDayNight,freshDayNight}=globalThis.__testDayNight; const {ProgressTracker,validateProgress,freshProgress}=globalThis.__testProgress; const {PlaytimeTracker,validatePlaytime,emptyPlaytime}=globalThis.__testPlaytime; const validateStations = globalThis.__validateStations; const resources = globalThis.__testResources; const t = globalThis.__testTranslate; const ITEM_CATALOG = globalThis.__testCatalog; const createStartingInventory = globalThis.__createStartingInventory; const WORLD_TYPES = globalThis.__testWorldTypes; const normalizeWorldType = globalThis.__testNormalize; const applyWorldPreset = globalThis.__testApplyPreset;\n${code}`;
 const { SaveManager, IndexedSaveManager } = await import(`data:text/javascript;base64,${Buffer.from(prepared).toString('base64')}`);
 
 const local = new Map();
@@ -1298,4 +1300,16 @@ test('database read failure is not treated as an invalid save or replaced',async
  const key=x.saves.slotKey(x.saves.index.activeId),before=JSON.stringify([...store.data]),get=store.getItem.bind(store);
  store.getItem=async k=>{if(k===key)throw new Error('IO failure');return get(k);};
  const y=asyncFixture(store);assert.equal(await y.saves.run('initialize'),false);assert.equal(JSON.stringify([...store.data]),before);
+});
+
+test('optional water temperatures survive save decoding; invalid metadata never destroys water',()=>{
+ const {saves}=fixture(),snapshot=saves.createSnapshot();
+ const water=[[0,0,2.5,2]],snow=[],valid=[0,0,2.5,'cave',65,2];
+ snapshot.world.hydrology={version:2,cells:[],environment:{water,snow,waterHeat:[valid,[0,0,2.5,'cave',75,2],[0,0,2.5,'cave',105,2],[0,0,2.5,'invalid',30,2],[0,0,2.5,'surface',20,0]]}};
+ const decoded=saves.decode(JSON.parse(JSON.stringify(snapshot))).world.hydrology.environment;
+ assert.deepEqual(decoded,{water,snow,waterHeat:[valid]});
+ snapshot.world.hydrology.environment.waterHeat='invalid';
+ assert.deepEqual(saves.decode(snapshot).world.hydrology.environment,{water,snow});
+ delete snapshot.world.hydrology.environment.waterHeat;
+ assert.deepEqual(saves.decode(snapshot).world.hydrology.environment,{water,snow});
 });
