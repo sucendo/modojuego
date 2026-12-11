@@ -1,41 +1,55 @@
 import * as THREE from 'three';
+import {StableLightPool,activationFade,lightDistance2} from './stableLightPool.js';
+import {lightPathOpen} from './lavaLightSources.js';
+export const TORCH_ACTIVATION=28,TORCH_RANGE=12;
 
-// Only light the closest player-placed torches. Never allocate a PointLight
-// for every torch in every loaded chunk: large buildings must remain playable.
+// Keep the eight-light budget; nearby emitters retain their slots.
 export class TorchLighting {
   constructor(scene,world,maxLights=8) {
     this.world=world;
     this.pool=Array.from({length:maxLights},()=>{
-      const light=new THREE.PointLight(0xffbd65,1.55,11,2);
+      const light=new THREE.PointLight(0xffbd65,0,TORCH_RANGE,2);
       light.visible=false;
       light.castShadow=false;
       scene.add(light);
       return light;
     });
-    this.nextUpdate=0;
+    this.stable=new StableLightPool(this.pool);
+    this.nextUpdate=0;this.identity=null;this.lastPosition=null;
+    this.matrix=new THREE.Matrix4();this.point=new THREE.Vector3();
   }
   update(position,now=performance.now()) {
-    if(now<this.nextUpdate)return;
-    this.nextUpdate=now+500;
-    const nearest=[];
-    const matrix=new THREE.Matrix4();
-    const point=new THREE.Vector3();
-    for(const chunk of this.world.children){
+    const w=this.world,identity=w.hydrology?.regionalLava?.cells??w.hydrology;
+    if(this.identity!==identity){this.identity=identity;this.stable.clear();this.nextUpdate=0;}
+    const moved=!this.lastPosition||lightDistance2(position,this.lastPosition)>2.25;
+    if(now<this.nextUpdate&&!moved){this.stable.tick(now);return;}
+    this.nextUpdate=now+350;this.lastPosition={x:position.x,y:position.y,z:position.z};
+    const nearest=[],retained=this.stable.keys(),width=w.chunkSize?.width??32;
+    const isOpen=(x,y,z)=>y>=0&&y<(w.chunkSize?.height??80)&&!!w.getChunk(Math.floor(x/width),Math.floor(z/width))?.loaded&&[0,9,21].includes(w.getBlockId(x,y,z));
+    for(const chunk of w.children){
+      if(!chunk.loaded)continue;
       const mesh=chunk.children.find(child=>child.name==='21');
-      if(!mesh?.isInstancedMesh || !mesh.count)continue;
+      if(!mesh?.isInstancedMesh||!mesh.count)continue;
+      const dx=Math.max(0,chunk.position.x-.5-position.x,position.x-(chunk.position.x+width-.5));
+      const dz=Math.max(0,chunk.position.z-.5-position.z,position.z-(chunk.position.z+width-.5));
+      if(dx*dx+dz*dz>=TORCH_ACTIVATION**2)continue;
       for(let index=0;index<mesh.count;index++){
-        mesh.getMatrixAt(index,matrix);
-        point.setFromMatrixPosition(matrix).add(chunk.position);
-        const distance2=position.distanceToSquared(point);
-        if(distance2>14*14)continue;
-        nearest.push({distance2,x:point.x,y:point.y+.30,z:point.z});
+        mesh.getMatrixAt(index,this.matrix);
+        const point=this.point.setFromMatrixPosition(this.matrix).add(chunk.position);
+        const distance2=lightDistance2(position,point);
+        if(distance2>=TORCH_ACTIVATION**2)continue;
+        const key=[Math.round(point.x),Math.round(point.y),Math.round(point.z)].join(',');
+        const target={key,x:point.x,y:point.y+.30,z:point.z,color:0xffbd65,range:TORCH_RANGE,intensity:5.5,
+          activationWeight:activationFade(Math.sqrt(distance2),TORCH_ACTIVATION),score:distance2*(retained.has(key)?.78:1)};
+        if(nearest.length>=96&&target.score>=nearest[nearest.length-1].score)continue;
+        nearest.push(target);nearest.sort((a,b)=>a.score-b.score);if(nearest.length>96)nearest.pop();
       }
     }
-    nearest.sort((a,b)=>a.distance2-b.distance2);
-    this.pool.forEach((light,index)=>{
-      const target=nearest[index];
-      light.visible=!!target;
-      if(target)light.position.set(target.x,target.y,target.z);
-    });
+    const selected=[];
+    for(const target of nearest){
+      if(!lightPathOpen(position,target,isOpen))continue;
+      selected.push(target);if(selected.length>=this.pool.length)break;
+    }
+    this.stable.select(selected);this.stable.tick(now);
   }
 }
