@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {WaterThermalMemory} from '../scripts/waterThermal.js';
-import {thermalBudget,nearbyThermalSpans,thermalSteamEvents,thermalBubble,inspectThermalTarget} from '../scripts/thermalVisuals.js';
+import {thermalBudget,nearbyThermalSpans,thermalSteamEvents,thermalBubble,inspectThermalTarget,geyserDroplet} from '../scripts/thermalVisuals.js';
 test('thermal visual sources are bounded, nearby and correspond to real liquid spans',()=>{
  const waterHeat=new WaterThermalMemory(),spans=new Map();
  for(let i=0;i<20;i++){const s={x:i,z:0,bottom:3.5,top:4.5,domain:'cave'};waterHeat.restore([...waterHeat.snapshot(),[i,0,3.5,'cave',90,1]]);spans.set(i,[s]);}
@@ -30,4 +30,13 @@ test('thermal inspection detects water before rocks but never through an opaque 
  assert.deepEqual(inspectThermalTarget(world,ray,selected),{kind:'water',temperature:65});
  wall=true;assert.equal(inspectThermalTarget(world,ray,null),null);
  assert.deepEqual(inspectThermalTarget(world,null,selected),{kind:'rock',temperature:550});
+});
+
+test('geyser droplets require real active discharge and stay below solid roofs',()=>{
+ const e={x:1,y:3.6,z:2,life:8,strength:1,geyser:true};
+ assert.equal(geyserDroplet({...e,geyser:false},0,.5,()=>true),null);
+ assert.equal(geyserDroplet({...e,life:0},0,.5,()=>true),null);
+ const point=geyserDroplet(e,0,.5,()=>true);
+ assert.ok(point&&point[1]>e.y&&point[1]<=e.y+3);
+ assert.equal(geyserDroplet(e,0,.5,(x,y,z)=>y<5),null);
 });
