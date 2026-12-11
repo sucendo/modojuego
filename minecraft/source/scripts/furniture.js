@@ -3,9 +3,9 @@ import * as THREE from 'three';
 // Compact voxel furniture made from actual meshes, not transparent cube decals.
 // Each item occupies one cell so it remains compatible with existing v1-v3 saves,
 // block selection, chunk instancing, and the current block-collision model.
-function voxels(parts) {
-  const position = [], normal = [], colors = [];
-  for (const { at, size, color } of parts) {
+function voxels(parts, flameAttribute=false) {
+  const position = [], normal = [], colors = [], flames=[];
+  for (const { at, size, color, flame=0 } of parts) {
     const box = new THREE.BoxGeometry(...size).toNonIndexed();
     box.translate(...at);
     const xyz = box.getAttribute('position').array;
@@ -15,6 +15,7 @@ function voxels(parts) {
       position.push(xyz[i], xyz[i+1], xyz[i+2]);
       normal.push(nrm[i], nrm[i+1], nrm[i+2]);
       colors.push(pigment.r, pigment.g, pigment.b);
+      if(flameAttribute)flames.push(flame);
     }
     box.dispose();
   }
@@ -22,21 +23,39 @@ function voxels(parts) {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  if(flameAttribute)geo.setAttribute('torchFlame',new THREE.Float32BufferAttribute(flames,1));
   geo.computeBoundingSphere();
   return geo;
 }
 const part = (at, size, color) => ({at,size,color});
 
 export const furnitureMaterial = new THREE.MeshLambertMaterial({vertexColors:true});
-export const torchMaterial = new THREE.MeshLambertMaterial({vertexColors:true,emissive:0x8d4316,emissiveIntensity:0.22});
+export const torchFlameClock={value:0};
+export const TORCH_FLAME_Y=.39;
+export function updateTorchFlame(ms){torchFlameClock.value=(Number(ms)||0)*.001%8192;}
+export function applyTorchFlame(material){
+ material.onBeforeCompile=shader=>{
+  shader.uniforms.torchTime=torchFlameClock;
+  shader.vertexShader='attribute float torchFlame; varying float vTorchFlame;\n'+shader.vertexShader;
+  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vTorchFlame=torchFlame;');
+  shader.fragmentShader='uniform float torchTime; varying float vTorchFlame;\n'+shader.fragmentShader;
+  shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+   '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * vTorchFlame * (1.45 + .12*sin(torchTime*7.0) + .06*sin(torchTime*11.0));');
+ };
+ material.customProgramCacheKey=()=> 'voxel-torch-flame-v1';
+ return material;
+}
+export const torchMaterial=applyTorchFlame(new THREE.MeshLambertMaterial({vertexColors:true}));
 
 export const furnitureGeometry = {
   torch: voxels([
     part([0,-.16,0],[.11,.66,.11],0x794c28),
     part([0,.18,0],[.18,.17,.18],0x4b3424),
-    part([0,.31,0],[.19,.18,.19],0xffbe4b),
-    part([0,.45,0],[.12,.12,.12],0xfff0a0)
-  ]),
+    {...part([0,.30,0],[.20,.12,.20],0xe75413),flame:1},
+    {...part([0,.40,0],[.16,.14,.16],0xff9e28),flame:1},
+    {...part([.02,.49,0],[.10,.10,.10],0xffdd66),flame:1},
+    {...part([.025,.55,0],[.055,.055,.055],0xfff0ac),flame:1}
+  ],true),
   table: voxels([
     part([0,.18,0],[.92,.16,.92],0xa6723e),
     part([-.34,-.19,-.34],[.15,.63,.15],0x67432d),
