@@ -43,7 +43,7 @@ export class LavaLighting{
   const loaded=(x,z)=>!!w.getChunk(Math.floor(x/n),Math.floor(z/n))?.loaded;
   const isOpen=(x,y,z)=>y>=0&&y<w.chunkSize.height&&loaded(x,z)&&[0,9,21].includes(w.getBlockId(x,y,z));
   const consider=(x,y,z,band,volume=1,rock=false)=>{
-   if(band<1)return;
+   if(band<0)return;
    const d=(x-position.x)**2+(y-position.y)**2+(z-position.z)**2;
    if(d>225)return;
    const profile=lavaLightProfile(band,volume,rock),score=d/(.6+profile.intensity/35);
@@ -63,7 +63,7 @@ export class LavaLighting{
      const x=chunk.position.x+i%n,z=chunk.position.z+Math.floor(i/n),band=c.thermalBand??3;
      considerSpan(x,z,c.bottom,c.top,band);
      if(band>=1&&Number.isFinite(c.fallTop)&&c.fallTop>c.top+.6){const y=Math.min(c.fallTop-.01,Math.max(c.top+.01,position.y));considerSpan(x,z,Math.max(c.top,y-.45),y,band);}
-     if(band>=1&&Number.isFinite(c.fallTop)&&c.fallTop>c.top+.6){const d=(x-position.x)**2+(c.top-position.y)**2+(z-position.z)**2;
+     if(quality!=='low'&&band>=1&&Number.isFinite(c.fallTop)&&c.fallTop>c.top+.6){const d=(x-position.x)**2+(c.top-position.y)**2+(z-position.z)**2;
       if(d<400&&(impacts.length<8||d<impacts[impacts.length-1].d)){impacts.push({x,y:c.top,z,d,phase:Math.abs(x*31+z*13)%31});impacts.sort((a,b)=>a.d-b.d);if(impacts.length>8)impacts.pop();}}
     }
    }
@@ -79,7 +79,7 @@ export class LavaLighting{
   this.applyLights(now);
   this.emitters=impacts.slice(0,quality==='medium'?3:8);this.updateSparks(position,now,quality);
   this.plumes=[];
-  for(const [id,source] of runtime?.sources??[]){
+  for(const [id,source] of quality==='low'?[]:(runtime?.sources??[])){
    const strength=volcanicPlumeStrength(runtime.cycles.get(id),source.outflow);if(strength<=.02)continue;
    const route=runtime.transit.get(id);if(!route||source.blocked||source.outflow<=0)continue;
    const {x,z,bottom}=route.outlet,chunk=w.getChunk(Math.floor(x/n),Math.floor(z/n));
