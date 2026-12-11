@@ -256,3 +256,62 @@ test('a hot roof warms water only when the water touches its underside',()=>{
  m.water.set('0,0,2.5',4);
  assert.equal(m.waterHeatSource(m.thermalSpans(0,0)[0]),100);
 });
+
+test('thermal evaporation removes only finite hot water and debits the cavity ledger exactly',()=>{
+ const {world}=worldFixture(),m=new WaterEnvironment(world),heat=new Map([['0,2,0',1000]]);
+ world.hydrology={environment:m,regionalLava:{rockHeat:heat,rockTemperatureAt:(x,y,z)=>heat.get([x,y,z].join(','))??0}};
+ const c=m.readColumn(0,0);m.water.set('0,0,2.5',2);m.ledger.initial=2;
+ m.waterHeat.restore([[0,0,2.5,'cave',99,2]]);
+ m.updateWaterTemperature(c,{temperature:15},8);
+ const after=m.water.get('0,0,2.5'),loss=2-after;
+ assert.ok(loss>0&&loss<=.3);
+ assert.ok(Math.abs(m.regionalLedger.vaporized-loss)<1e-10);
+ assert.ok(Math.abs(m.balanceError())<1e-10);
+ assert.ok(m.waterTemperatureAt(0,3,0)<100);
+ heat.clear();
+ m.updateWaterTemperature(c,{temperature:15},8);
+ assert.equal(m.water.get('0,0,2.5'),after);
+});
+test('thermal evaporation debits authoritative basin volume and never a prescribed surface reservoir',()=>{
+ const {world,chunk}=worldFixture(),m=new WaterEnvironment(world),heat=new Map([['0,2,0',1000]]);
+ const node={bottom:2.5,roof:6.5,volume:2,kind:'river'};
+ let debited=0;
+ const basins={ownsColumn:()=>true,columns:new Map([['0,0',{nodes:[node]}]]),exchange(x,z,bottom,delta){assert.equal(bottom,2.5);node.volume+=delta;debited-=delta;return delta;}};
+ world.hydrology={environment:m,basins,regionalLava:{rockHeat:heat,rockTemperatureAt:(x,y,z)=>heat.get([x,y,z].join(','))??0}};
+ m.waterHeat.restore([[0,0,2.5,'basin',99,2]]);
+ m.updateWaterTemperature({x:0,z:0},{temperature:15},8);
+ assert.ok(debited>0);assert.ok(Math.abs(node.volume+debited-2)<1e-10);
+ assert.equal(m.regionalLedger.vaporized,debited);
+ delete world.hydrology.basins;
+ chunk.waterColumns[0]={y:13.25,depth:1,kind:'river',dynamic:true};
+ heat.set('0,12,0',1000);
+ m.waterHeat.restore([[0,0,12.5,'surface',99,1]]);
+ m.updateWaterTemperature({x:0,z:0},{temperature:15},8);
+ assert.equal(chunk.waterColumns[0].depth,1);
+ assert.equal(m.regionalLedger.vaporized,debited);
+});
+test('a natural spring warms only water actually admitted, mixing with the prior basin volume',()=>{
+ const {world}=worldFixture(),m=new WaterEnvironment(world);
+ const node={bottom:2.5,roof:6.5,volume:2,kind:'river'};
+ world.hydrology={environment:m,basins:{ownsColumn:()=>true,columns:new Map([['0,0',{nodes:[node]}]])}};
+ assert.equal(m.warmSpringAdmission(0,0,2.5,0,15,1),false);
+ assert.equal(m.waterHeat.size,0);
+ assert.ok(m.warmSpringAdmission(0,0,2.5,1,15,1));
+ const t=m.waterTemperatureAt(0,3,0);
+ assert.equal(t,53.25);assert.equal(m.thermalWaterStateAt(0,3,0),'thermal');
+ assert.equal(node.volume,2);
+ const copy=new WaterEnvironment(world);copy.restore(JSON.parse(JSON.stringify(m.snapshot())));
+ assert.equal(copy.waterTemperatureAt(0,3,0),t);
+ assert.equal(copy.thermalWaterStateAt(0,8,0),null);
+});
+test('small temperature gains accumulate; evaporation requires both high temperature and heat source',async()=>{
+ const {WaterThermalMemory,thermalEvaporation,thermalWaterState,springTemperature}=await import('../scripts/waterThermal.js');
+ const m=new WaterThermalMemory(),s={x:1,z:2,bottom:3.5,top:7.5,domain:'cave'};
+ for(let i=0;i<200;i++)m.update(s,15,45,.25);
+ assert.ok(m.temperature(s,15)>25);
+ assert.equal(thermalEvaporation(85,100,1,8),0);
+ assert.equal(thermalEvaporation(99,80,1,8),0);
+ assert.ok(thermalEvaporation(99,100,.001,8)<=.00015+1e-12);
+ assert.equal(thermalWaterState(98),'boiling');
+ assert.ok(springTemperature(15,1)>springTemperature(15,.4));
+});
