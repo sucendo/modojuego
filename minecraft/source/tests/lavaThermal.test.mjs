@@ -141,3 +141,33 @@ test('thermal frontier creates at most 48 new records per update',()=>{
  r.updateRockHeat(1,{});
  assert.equal(r.rockHeat.size,96);
 });
+
+test('material profiles differentiate conduction and thermal inertia without changing save format',async()=>{
+ const {terrainThermalMaterial:m,terrainFaceHeat,terrainThermalStep}=await import('../scripts/lavaThermal.js');
+ const granite=m(57),basalt=m(19),sand=m(8),obsidian=m(60),soil=m(2);
+ assert.ok(granite.conductivity>obsidian.conductivity&&soil.conductivity>sand.conductivity);
+ assert.ok(terrainFaceHeat(1000,granite,granite)>terrainFaceHeat(1000,granite,sand));
+ assert.equal(terrainFaceHeat(1000,granite,sand),terrainFaceHeat(1000,sand,granite));
+ assert.ok(terrainThermalStep(20,15,1,1000,granite)>terrainThermalStep(20,15,1,1000,obsidian));
+ assert.ok(terrainThermalStep(500,15,1,0,basalt)>terrainThermalStep(500,15,1,0,granite));
+ assert.ok(terrainThermalStep(500,15,1,0,m(61))>terrainThermalStep(500,15,1,0,basalt));
+ for(const id of [0,6,7,9,10,11,12,13,17,28,33,999])assert.equal(m(id),null);
+ assert.ok(m(54)&&m(55)&&m(56)&&m(62));
+ assert.equal(sand.rock,false);
+});
+test('runtime conducts more heat along granite than sand, retaining the existing thermal ledger',()=>{
+ const points=[[10,10,10],[11,10,10],[9,10,10],[10,11,10]];
+ const {r,blocks}=conductionFixture(points);
+ blocks.set('10,10,10',57);blocks.set('11,10,10',57);blocks.set('9,10,10',8);blocks.set('10,11,10',6);
+ r.restoreThermal([[10,10,10,1100,0]],[]);
+ for(let i=0;i<80;i++){r.warmRock(10,10,10,1200,1);r.updateRockHeat(1,{});}
+ assert.ok(r.rockTemperatureAt(11,10,10)>r.rockTemperatureAt(9,10,10));
+ assert.ok(r.rockTemperatureAt(9,10,10)>15);
+ assert.equal(r.rockTemperatureAt(10,11,10),0);
+ const rows=r.rockHeatSnapshot();
+ assert.ok(rows.every(row=>row.length===5&&row[3]>=0&&row[3]<=1200));
+ const copy=conductionFixture(points);copy.blocks.set('10,10,10',57);copy.blocks.set('11,10,10',57);copy.blocks.set('9,10,10',8);copy.blocks.set('10,11,10',6);
+ copy.r.restoreThermal(validateLavaMemory({regionalLavaRockHeat:JSON.parse(JSON.stringify(rows))}).regionalLavaRockHeat,[]);
+ assert.deepEqual(copy.r.rockHeatSnapshot(),rows);
+ assert.equal(r.balanceError(),0);
+});
