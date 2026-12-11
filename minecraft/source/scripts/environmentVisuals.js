@@ -1,4 +1,4 @@
-import {THERMAL_PARTICLE_MAX,thermalBudget,nearbyThermalSpans,thermalSteamEvents,thermalBubble} from './thermalVisuals.js';
+import {THERMAL_PARTICLE_MAX,thermalBudget,nearbyThermalSpans,thermalSteamEvents,thermalBubble,geyserDroplet} from './thermalVisuals.js';
 import {memoizePass,shouldPlanSnow} from './hydrologyPerformance.js';
 import {snowSurfaces} from './snowSurfaces.js';
 import { waterFlowVector, bindWaterFlow, refreshWaterFlowAttribute } from './waterFlow.js';
@@ -103,14 +103,15 @@ export class EnvironmentVisuals {
       this.thermalIdentity=model.waterHeat;this.thermalNext=0;this.thermalSteam=[];
       if(this.thermalPoints)this.thermalPoints.visible=false;
     }
-    if(!model.waterHeat?.size){this.thermalSteam=[];if(this.thermalPoints)this.thermalPoints.visible=false;this.thermalNext=0;return;}
+    const geysers=(model.geothermalEvents??[]).filter(e=>e.geyser&&e.life>0&&(e.x-position.x)**2+(e.y-position.y)**2+(e.z-position.z)**2<=576).slice(0,quality==='low'?2:4);
+    if(!model.waterHeat?.size&&!geysers.length){this.thermalSteam=[];if(this.thermalPoints)this.thermalPoints.visible=false;this.thermalNext=0;return;}
     if(time<this.thermalNext)return;
     this.thermalNext=time+.20;
     const w=this.world,width=w.chunkSize?.width??32;
     const isOpen=(x,y,z)=>y>=0&&y<w.chunkSize.height&&!!w.getChunk?.(Math.floor(x/width),Math.floor(z/width))?.loaded&&w.getBlockId(x,y,z)===0;
     const spans=nearbyThermalSpans(model,position,quality);
     this.thermalSteam=thermalSteamEvents(spans,isOpen);
-    if(!spans.length){if(this.thermalPoints)this.thermalPoints.visible=false;return;}
+    if(!spans.length&&!geysers.length){if(this.thermalPoints)this.thermalPoints.visible=false;return;}
     if(!this.thermalPoints){
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(THERMAL_PARTICLE_MAX*3),3));
@@ -122,6 +123,10 @@ export class EnvironmentVisuals {
     }
     const p=this.thermalPoints,attr=p.geometry.getAttribute('position'),colors=p.geometry.getAttribute('color'),limit=thermalBudget(quality);
     let count=0;
+    for(const e of geysers)for(let j=0;j<6&&count<limit;j++){
+      const p=geyserDroplet(e,j,time,isOpen);
+      if(p){attr.setXYZ(count,...p);colors.setXYZ(count,.44,.77,1);count++;}
+    }
     for(const s of spans){
       const quota=s.temperature>=98?12:s.temperature>=75?8:3;
       const rgb=s.temperature>=98?[1,.95,.8]:s.temperature>=75?[.85,.96,1]:[.42,.85,.85];
