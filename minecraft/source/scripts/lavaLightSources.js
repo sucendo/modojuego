@@ -9,7 +9,7 @@ const distance2=(a,b)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2;
 // Aggregate only adjacent molten columns sharing a liquid interval and
 // approximately the same exposed surface. Never combine unrelated pools.
 export function lavaClusterSize(source,lookup,isOpen=()=>true){
- if(source.rock||source.fall||!Number.isFinite(source.bottom)||!Number.isFinite(source.top))return 1;
+ if(source.rock||source.fall||source.band<2||!Number.isFinite(source.bottom)||!Number.isFinite(source.top)||source.top-source.bottom<.15)return 1;
  const queue=[source],seen=new Set([source.key]);let count=0;
  for(let i=0;i<queue.length&&count<16;i++){
   const p=queue[i];count++;
@@ -17,7 +17,7 @@ export function lavaClusterSize(source,lookup,isOpen=()=>true){
    const x=p.columnX+dx,z=p.columnZ+dz;
    if(Math.abs(x-source.columnX)>3||Math.abs(z-source.columnZ)>3)continue;
    for(const q of lookup(x,z)??[]){
-    if(seen.has(q.key)||q.rock||q.fall||Math.abs(p.top-q.top)>.75||Math.min(p.top,q.top)-Math.max(p.bottom,q.bottom)<.025)continue;
+    if(seen.has(q.key)||q.rock||q.fall||q.band<2||q.top-q.bottom<.15||Math.abs(p.top-q.top)>.75||Math.min(p.top,q.top)-Math.max(p.bottom,q.bottom)<.025)continue;
     const wetY=Math.floor(Math.min(p.top,q.top)-.001+.5);
     if(!isOpen(p.columnX,wetY,p.columnZ)||!isOpen(q.columnX,wetY,q.columnZ))continue;
     seen.add(q.key);queue.push(q);
