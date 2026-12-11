@@ -1,3 +1,5 @@
+import {WaterThermalMemory,waterAmbient} from './waterThermal.js';
+import {terrainThermalMaterial,lavaTemperature} from './lavaThermal.js';
 import {geothermalAt,geothermalDischarge} from './regionalGeothermal.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {evolveSoil} from './soilEvolution.js';
@@ -159,6 +161,7 @@ export class EnvironmentalCoverMap extends Map {
 export class WaterEnvironment {
   constructor(world,onChange=()=>{}){this.world=world;this.onChange=onChange;this.clear();}
   clear(){
+    this.waterHeat=new WaterThermalMemory();
     this.aquiferIterator=null;this.geothermalEvents=[];this.regionalLedger={recharged:0,geothermal:0,vaporized:0};this.aquifer=new Map();this.ash=new EnvironmentalCoverMap();this.water=new ColumnWaterMap();this.snow=new EnvironmentalCoverMap();this.soil=new Map();this.columns=new Map();this.snowRevision=(this.snowRevision??0)+1;
     this.soilPhysicalBudget=1;this.elapsed=0;this.seconds=0;this.cursor=0;this.scanCenter='';this.scan=[];this.revision=(this.revision??0)+1;
     this.epoch=-1;this.ledger={initial:0,inflow:0,drainage:0,displaced:0};
@@ -279,6 +282,8 @@ export class WaterEnvironment {
         const melt=oldSnow?.y===(c.snowTop??c.top)&&SNOW_SUPPORT.has(this.world.getBlockId(x,c.snowTop??c.top,z))&&!surfaceWater(this.world,x,z)?Math.max(0,oldDepth-(this.snow.get(key(x,z))?.depth||0)):0;
         this.updateRegionalSurface(c,soilWeather,dtSnow,melt);
         this.updateSoil(c,soilWeather,dtSnow,this.regionalEnabled(x,z)?melt*.75:melt);
+        // One physical span per scanned column: at most 48 thermal updates.
+        this.updateWaterTemperature(c,weather,Math.min(8,dtSnow||CAVITY_STEP),Math.floor((this.cursor-1)/this.scan.length));
         c.snowTime=this.seconds;
       }
     }
@@ -405,6 +410,74 @@ export class WaterEnvironment {
       }
     }
     if(inflow||result.drained||before||visualChanged){this.revision++;if(inflow||result.drained||before)this.onChange();}
+  }
+  // Thermal identity includes domain and exact physical floor; a shallow
+  // surface stream must never warm a separate flooded gallery below it.
+  thermalSpans(x,z){
+    const w=this.world,width=w.chunkSize?.width??32,chunk=w.getChunk?.(Math.floor(x/width),Math.floor(z/width));
+    if(!chunk?.loaded)return null;
+    const spans=[],add=(bottom,top,domain,kind)=>{
+      if(kind!=='lava'&&Number.isFinite(bottom)&&Number.isFinite(top)&&top-bottom>.001)
+        spans.push({x,z,bottom,top,domain});
+    };
+    const basins=w.hydrology?.basins;
+    if(basins?.ownsColumn(x,z)){
+      for(const c of basins.columns.get(key(x,z))?.nodes??[])
+        add(c.bottom,c.bottom+Math.min(c.volume,c.roof-c.bottom),'basin',c.kind);
+    }else{
+      const surface=surfaceWater(w,x,z);
+      if(surface)add(surface.bottom,surface.top,'surface',surface.kind);
+      for(const c of this.columns.get(key(x,z))?.cavities??[])
+        add(c.bottom,c.bottom+Math.min(c.roof-c.bottom,this.water.get(nodeKey(c))??0),'cave');
+    }
+    return spans;
+  }
+  waterHeatSource(s){
+    const w=this.world,r=w.hydrology?.regionalLava;
+    if(!r||!(r.rockHeat?.size||r.cells?.size||r.transitIndex?.size))return 0;
+    const width=w.chunkSize?.width??32,height=w.chunkSize.height,loaded=(x,z)=>w.getChunk?.(Math.floor(x/width),Math.floor(z/width))?.loaded;
+    const low=Math.max(0,Math.floor(s.bottom+.5)),high=Math.min(height-1,Math.ceil(s.top-.5));
+    if(high<low)return 0;
+    let heat=0;
+    // At most six wet heights; use the actual free voxel and its faces.
+    for(let i=0;i<Math.min(6,high-low+1);i++){
+      const count=Math.min(6,high-low+1),y=low+Math.round((high-low)*i/Math.max(1,count-1));
+      if(!OPEN.has(w.getBlockId(s.x,y,s.z)))continue;
+      for(const [dx,dy,dz] of [[0,0,0],[0,-1,0],[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]){
+        const x=s.x+dx,yy=y+dy,z=s.z+dz;if(yy<0||yy>=height||!loaded(x,z))continue;
+        const id=w.getBlockId(x,yy,z);
+        if(terrainThermalMaterial(id)){
+          heat=Math.max(heat,(r.rockTemperatureAt?.(x,yy,z)||0)*.15);continue;
+        }
+        // Direct liquid contact only at a genuinely wet height, never
+        // through a solid wall or a distant floor above/below this span.
+        if(dy||!OPEN.has(id))continue;
+        for(let n=0;n<5;n++){
+          const cell=r.cells?.get(key(x,z)+','+(yy-.5-n));
+          if(cell?.volume>0&&Math.min(cell.bottom+cell.volume,s.top,yy+.5)>Math.max(cell.bottom,s.bottom,yy-.5)+.001)
+            heat=Math.max(heat,lavaTemperature(cell)*.3);
+        }
+        const magma=r.transitIndex?.get(x+','+yy+','+z);
+        if(magma?.volume>0&&Math.min(yy-.5+magma.volume,s.top)>Math.max(yy-.5,s.bottom)+.001)heat=Math.max(heat,magma.temperature*.3);
+      }
+    }
+    return Math.min(100,heat);
+  }
+  updateWaterTemperature(c,weather={},dt=CAVITY_STEP,round=0){
+    const spans=this.thermalSpans(c.x,c.z);if(!spans)return false;
+    let changed=this.waterHeat.retain(c.x,c.z,spans);
+    if(spans.length){
+      const s=spans[round%spans.length],local=weather.localWeatherAt?.(s.x,s.z,Math.floor(s.bottom+.5))??weather;
+      changed=this.waterHeat.update(s,waterAmbient(local.temperature),this.waterHeatSource(s),dt)||changed;
+    }
+    if(changed)this.onChange();return changed;
+  }
+  // Returns null outside actual water, including solid or unloaded cells.
+  waterTemperatureAt(x,y,z,ambient=15){
+    const spans=this.thermalSpans(x,z);
+    if(!spans||!OPEN.has(this.world.getBlockId(x,Math.floor(y+.5),z)))return null;
+    const s=spans.find(s=>y>=s.bottom&&y<s.top);
+    return s?this.waterHeat.temperature(s,ambient):null;
   }
   // Basin nodes are authoritative, even when their last rendered surface
   // has not yet been updated. Never seed or load a chunk to look for contact.
@@ -577,12 +650,14 @@ export class WaterEnvironment {
     this.snowRevision++;this.onChange();return true;
   }
   snapshot(){return {water:[...this.water].filter(([k])=>{const [x,z]=k.split(',').map(Number);return !this.world.hydrology?.basins?.ownsColumn(x,z);}).map(([k,v])=>[...k.split(',').map(Number),v]),
+    ...(this.waterHeat.size?{waterHeat:this.waterHeat.snapshot()}:{}),
     ...(this.aquifer.size?{aquifer:[...this.aquifer].map(([k,v])=>[...k.split(',').map(Number),v])}:{}),
     ...(this.ash.size?{ash:[...this.ash.values()].map(c=>[c.x,c.z,c.y,c.depth])}:{}),
     ...(this.soil.size?{soil:[...this.soil.values()].map(c=>[c.x,c.z,c.y,c.moisture,c.growth,c.dry])}:{}),
     snow:[...this.snow.values()].map(c=>[c.x,c.z,c.y,c.depth,...(c.ice||c.cold?[c.ice||0,c.cold||0]:[])])};}
   restore(raw){
     if(!raw)return;
+    this.waterHeat.restore(raw.waterHeat);
     for(const [x,z,v] of raw.aquifer??[])this.aquifer.set(key(x,z),v);
     for(const [x,z,y,depth] of raw.ash??[])this.ash.set(key(x,z),{x,z,y,depth});
     for(const [x,z,bottom,v] of raw.water??[])this.water.set(`${x},${z},${bottom}`,v);
