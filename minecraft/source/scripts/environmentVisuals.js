@@ -11,7 +11,8 @@ import {EnvironmentSectors,dirtyNeighbours} from './environmentSectors.js';
 import {VisualWorkQueue,connectedDirty} from './visualWorkQueue.js';
 import {curveCurtain,isCeilingDrip} from './waterImpact.js';
 import {lavaOcclusionId} from './lavaContact.js';
-import {STEAM_MAX_PARTICLES,steamBudget,nearbySteam,steamParticleCount,steamPuffOffset,steamSpritePixels,visibleSteamPuff} from './lavaVisuals.js';
+import {steamSpritePixels} from './lavaVisuals.js';
+import {SteamCloudRenderer} from './steamCloudRenderer.js';
 
 export function immersionTarget(depth) {
   const d=Math.max(0,depth);
@@ -76,27 +77,14 @@ export class EnvironmentVisuals {
     this.work=new VisualWorkQueue();this.reusedBuffers=0;this.createdBuffers=0;this.queueChunkRevision=-1;
     this.lastWaterRebuilt=0;this.lastSnowRebuilt=0;this.totalWaterRebuilt=0;this.totalSnowRebuilt=0;
     world.environmentVisuals=this;
-    const gasGeometry=new THREE.BufferGeometry();gasGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(192*3),3));
-    this.gasPoints=new THREE.Points(gasGeometry,new THREE.PointsMaterial({color:0xd9e4e6,size:.65,transparent:true,opacity:.38,depthWrite:false}));
-    this.group.add(this.gasPoints);this.gasPoints.frustumCulled=false;
-    // Dedicated contact steam is allocated lazily, never during world load.
-    this.contactSteam=null;this.steamNext=0;this.steamIdentity=null;
+    // Steam is an independent, lazy, bounded instanced cloud layer.
+    this.steamClouds=new SteamCloudRenderer(this.group,world);
     this.thermalPoints=null;this.thermalNext=0;this.thermalIdentity=null;this.thermalSteam=[];
 
   }
-  updateGeothermal(model,position,time,quality='high'){
-    const events=model.geothermalEvents||[],attr=this.gasPoints.geometry.getAttribute('position');
-    let n=0;
-    for(const e of events){
-      if(n>=192||Math.hypot(e.x-position.x,e.z-position.z)>96)continue;
-      for(let j=0;j<3&&n<192;j++){
-        const rise=((time*.45+j*.31)%1+1)%1,height=e.geyser?5:2;
-        attr.setXYZ(n++,e.x+Math.sin(j*2.1+time)*rise*.35,e.y+rise*height,e.z+Math.cos(j*2.1+time)*rise*.35);
-      }
-    }
-    attr.needsUpdate=true;this.gasPoints.geometry.setDrawRange(0,n);this.gasPoints.visible=n>0;
+  updateGeothermal(model,position,time,quality='high',weather={}){
     this.updateThermalWater(model,position,time,quality);
-    this.updateContactSteam(position,time,quality);
+    this.steamClouds.update(model,this.thermalSteam,position,time,quality,weather);
   }
   updateThermalWater(model,position,time,quality){
     if(this.thermalIdentity!==model.waterHeat){
@@ -138,39 +126,6 @@ export class EnvironmentVisuals {
     }
     p.geometry.setDrawRange(0,count);p.visible=count>0;
     if(count){attr.needsUpdate=true;colors.needsUpdate=true;}
-  }
-  updateContactSteam(position,time,quality){
-    const runtime=this.world.hydrology?.regionalLava,events=[...(runtime?.steam??[]),...this.thermalSteam];
-    if(this.steamIdentity!==runtime?.cells){
-      this.steamIdentity=runtime?.cells;this.steamNext=0;
-      if(this.contactSteam)this.contactSteam.visible=false;
-    }
-    if(!events?.length){if(this.contactSteam)this.contactSteam.visible=false;this.steamNext=0;return;}
-    if(time<this.steamNext)return;
-    this.steamNext=time+.1;
-    const sources=nearbySteam(events,position,quality==='low'?6:12);
-    if(!sources.length){if(this.contactSteam)this.contactSteam.visible=false;return;}
-    if(!this.contactSteam){
-      const geo=new THREE.BufferGeometry(),texture=new THREE.DataTexture(steamSpritePixels(),16,16);
-      texture.magFilter=THREE.NearestFilter;texture.minFilter=THREE.NearestFilter;texture.needsUpdate=true;
-      geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(STEAM_MAX_PARTICLES*3),3));
-      geo.setDrawRange(0,0);
-      this.contactSteam=new THREE.Points(geo,new THREE.PointsMaterial({color:0xe9f0f3,map:texture,size:1.15,transparent:true,opacity:.48,depthWrite:false}));
-      this.contactSteam.frustumCulled=false;this.contactSteam.visible=false;this.group.add(this.contactSteam);
-    }
-    const p=this.contactSteam,attr=p.geometry.getAttribute('position'),limit=steamBudget(quality);
-    const w=this.world,width=w.chunkSize?.width??32;
-    const isOpen=(x,y,z)=>y>=0&&y<(w.chunkSize?.height??80)&&!!w.getChunk?.(Math.floor(x/width),Math.floor(z/width))?.loaded&&w.getBlockId(x,y,z)===0;
-    let count=0;
-    for(const e of sources){
-      const quota=steamParticleCount(e.strength,quality);
-      for(let j=0;j<quota&&count<limit;j++){
-        const point=visibleSteamPuff(e,steamPuffOffset(j,time,e.strength),isOpen);
-        if(point)attr.setXYZ(count++,...point);
-      }
-      if(count>=limit)break;
-    }
-    p.geometry.setDrawRange(0,count);p.visible=count>0;if(count)attr.needsUpdate=true;
   }
   invalidate(x,z){const ids=new Set();dirtyNeighbours(ids,x,z);this.cancelWork(j=>j.ids.some(id=>ids.has(id)));this.sectors.invalidate(x,z);}
   cancelWork(predicate){const pending=this.work.cancel(predicate);for(const id of pending.water)this.sectors.dirtyWater.add(id);for(const id of pending.snow)this.sectors.dirtySnow.add(id);}
