@@ -1,3 +1,5 @@
+import {inspectThermalTarget} from './thermalVisuals.js';
+import {t} from './i18n.js';
 import { setupTouchControls } from './touchControls.js';
 import * as THREE from 'three';
 import Stats from 'three/addons/libs/stats.module.js';
@@ -36,6 +38,7 @@ import packageInfo from '../package.json';
 import {displayGameVersion} from './gameVersion.js';
 import {setupCaptureUI} from './performanceCaptureUI.js';
 
+let nextThermalInspection=0;
 // UI Setup
 const stats = new Stats();
 document.body.appendChild(stats.dom);
@@ -198,6 +201,16 @@ function animate() {
   world.hydrology?.environment.update(dt,player.position,weather,player.controls.isLocked&&!document.hidden);
   if(player.controls.isLocked&&!document.hidden)world.hydrology?.regionalLava.update(dt,player.position,saves.dayNight,weather);
   environmentVisuals.updateGeothermal(world.hydrology.environment,player.position,currentTime/1000,performancePanel.quality);
+  const thermalHUD=document.getElementById('thermal-inspection');
+  if(thermalHUD){
+    if(!player.controls.isLocked||document.hidden){thermalHUD.hidden=true;nextThermalInspection=0;}
+    else if(currentTime>=nextThermalInspection){
+      nextThermalInspection=currentTime+250;
+      const target=inspectThermalTarget(world,player.raycaster.ray,player.mineCoords,weather.temperature);
+      thermalHUD.hidden=!target;
+      if(target)thermalHUD.textContent=t(target.kind==='water'?'thermalInspectWater':'thermalInspectRock')+' '+Math.round(target.temperature)+' °C';
+    }
+  }
   diagnostics.end('environmentSimulation',phase);phase=diagnostics.begin();
   lighting.update(saves.dayNight,player.position,world.type,currentTime,false,weather);
   fogAtmosphere.update(weather,player.position,dt,false,atmosphere.precipitation.underRoof);
