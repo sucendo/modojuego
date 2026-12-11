@@ -8,7 +8,7 @@ import {legacyMagmaEnabled,regionalVolcanoAt,eruptionOutputBetween,magmaVoid,mag
 import {volcanoSite} from './regionalRelief.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
 import {surfaceWater} from './waterEnvironment.js';
-import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable,basalThermalStep,rockThermalStep,rockHeatTint} from './lavaThermal.js';
+import {MAGMA_T,SOLIDUS,SKIN_T,lavaTemperature,coolingIndex,mobility,mixTemperature,thermalStep,thermalBand,skinThickness,surfaceTemperature,skinThermalStep,extractable,basalThermalStep,terrainThermalMaterial,terrainFaceHeat,terrainThermalStep,rockHeatTint} from './lavaThermal.js';
 import {DEEP_MAGMA_RESERVE,magmaPressure,magmaRecharge,magmaDischarge,deepMagmaRefill,craterFeedQuota,chamberState} from './magmaPressure.js';
 export const REGIONAL_LAVA_LIMIT=4096, LAVA_DEPTH=5;
 const SIDE=[[1,0],[-1,0],[0,1],[0,-1]],key=(x,z)=>x+','+z;
@@ -56,10 +56,11 @@ export class RegionalLavaRuntime{
   for(const [x,z,bottom,t] of bases??[]){const c=this.cells.get(key(x,z)+','+bottom);if(c)c.baseT=t;}
  }
  warmRock(x,y,z,heat,dt){
-  if(!this.loaded(x,z)||y<0||y>=this.world.chunkSize.height||![3,19,57,58,59,60,61].includes(this.world.getBlockId(x,y,z)))return false;
+  if(!this.loaded(x,z)||y<0||y>=this.world.chunkSize.height||Math.abs(x)>100000||Math.abs(z)>100000)return false;
+  const material=terrainThermalMaterial(this.world.getBlockId(x,y,z));if(!material)return false;
   const k=x+','+y+','+z;let s=this.rockHeat.get(k);
   if(!s){if(this.rockHeat.size>=8192||heat<110)return false;s={x,y,z,temperature:15,formed:false};this.rockHeat.set(k,s);}
-  const old=s.temperature;s.temperature=Math.max(old,rockThermalStep(old,15,dt,heat));return s.temperature!==old;
+  const old=s.temperature;s.temperature=Math.max(old,terrainThermalStep(old,15,dt,heat,material));return s.temperature!==old;
  }
  // Visual work stays inside the existing 48-rock thermal budget.
  // Never paint on chunk generation or in the per-neighbour warmRock path.
@@ -73,7 +74,8 @@ export class RegionalLavaRuntime{
   if(!Number.isFinite(step)||step<=0)return false;
   const rocks=[...this.rockHeat.values()],count=Math.min(48,rocks.length);
   const staged=[],frontier=new Map(),dirs=[[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]];
-  const solid=id=>[3,19,57,58,59,60,61].includes(id);
+  const solid=id=>terrainThermalMaterial(id)!==null;
+  const fallback=terrainThermalMaterial(3);
   const validY=y=>y>=0&&y<this.world.chunkSize.height;
   const ambientAt=(x,y,z)=>{const a=(weather.localWeatherAt?.(x,z,y)??weather).temperature;return Number.isFinite(a)?a:15;};
   let changed=false;
@@ -82,15 +84,17 @@ export class RegionalLavaRuntime{
    if(this.rockHeat.get(k)!==s)continue;
    const loaded=this.loaded(s.x,s.z),id=loaded?this.world.getBlockId(s.x,s.y,s.z):null;
    if(loaded&&!solid(id)){staged.push({s,k,id,remove:true,loaded});continue;}
+   const material=loaded?terrainThermalMaterial(id):fallback;
    let adjacent=0;
    for(const [dx,dy,dz] of dirs){
     const nx=s.x+dx,ny=s.y+dy,nz=s.z+dz,nk=nx+','+ny+','+nz;
     if(!validY(ny))continue;
     const nc=this.loaded(nx,nz),nid=nc?this.world.getBlockId(nx,ny,nz):null;
     // Unloaded thermal records retain memory but cannot start new heating.
-    if(nc?solid(nid):!loaded)adjacent=Math.max(adjacent,this.rockTemperatureAt(nx,ny,nz)*.8);
+    const neighbor=nc?terrainThermalMaterial(nid):(!loaded?fallback:null);
+    if(neighbor)adjacent=Math.max(adjacent,terrainFaceHeat(this.rockTemperatureAt(nx,ny,nz),neighbor,material));
     if(loaded&&nc&&solid(nid)&&s.temperature>180&&!this.rockHeat.has(nk)&&Math.abs(nx)<=100000&&Math.abs(nz)<=100000){
-     const heat=s.temperature*.8,prior=frontier.get(nk);
+     const heat=terrainFaceHeat(s.temperature,material,neighbor),prior=frontier.get(nk);
      if(!prior||heat>prior.heat)frontier.set(nk,{x:nx,y:ny,z:nz,heat});
     }
     // A solid face never acts as a liquid heat source. Account for the
@@ -107,7 +111,7 @@ export class RegionalLavaRuntime{
     }
    }
    const ambient=loaded?ambientAt(s.x,s.y,s.z):15;
-   const temperature=rockThermalStep(s.temperature,ambient,step,adjacent);
+   const temperature=terrainThermalStep(s.temperature,ambient,step,adjacent,material);
    staged.push({s,k,id,loaded,temperature,adjacent});
   }
   for(const entry of staged){
@@ -128,7 +132,7 @@ export class RegionalLavaRuntime{
    const k=f.x+','+f.y+','+f.z;
    if(this.rockHeat.has(k)||!this.loaded(f.x,f.z)||!solid(this.world.getBlockId(f.x,f.y,f.z)))continue;
    const ambient=Math.max(0,Math.min(MAGMA_T,ambientAt(f.x,f.y,f.z)));
-   const temperature=rockThermalStep(ambient,ambient,step,f.heat);
+   const temperature=terrainThermalStep(ambient,ambient,step,f.heat,terrainThermalMaterial(this.world.getBlockId(f.x,f.y,f.z)));
    if(temperature<=ambient)continue;
    this.rockHeat.set(k,{x:f.x,y:f.y,z:f.z,temperature,formed:false});added++;changed=true;
   }
