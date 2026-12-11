@@ -66,7 +66,8 @@ export class WaterThermalMemory{
   const before=Math.max(0,total-admitted);
   const old=before>0?this.temperature({...s,top:s.bottom+before},a):a;
   const temperature=waterAmbient((old*before+waterAmbient(incoming)*admitted)/total);
-  if(Math.abs(temperature-a)<.5)return this.remove(s.x,s.z,spanKey(s));
+  // Preserve even a small real spring contribution until it can accumulate.
+  if(Math.abs(temperature-a)<.0001)return this.remove(s.x,s.z,spanKey(s));
   return this.set({x:s.x,z:s.z,bottom:s.bottom,domain:s.domain,temperature,volume:total});
  }
  evaporated(s,removed,ambient){
@@ -81,7 +82,7 @@ export class WaterThermalMemory{
   const volume=s.top-s.bottom,a=waterAmbient(ambient),old=this.get(s);
   if(!(volume>.001)||volume>256||!Number.isFinite(dt)||dt<=0||Math.abs(s.x)>100000||Math.abs(s.z)>100000||!Number.isInteger(s.bottom*2)||s.bottom<0||s.bottom>255)return false;
   const t=waterThermalStep(this.temperature(s,a),a,source,volume,dt);
-  if(Math.abs(t-a)<.5&&Math.max(a,waterAmbient(source))-a<.5){
+  if(Math.abs(t-a)<.0001&&Math.max(a,waterAmbient(source))-a<.0001){
    return this.remove(s.x,s.z,spanKey(s));
   }
   if(old&&old.temperature===t&&old.volume===volume)return false;
