@@ -1,3 +1,4 @@
+import {terrainThermalMaterial} from './lavaThermal.js';
 // Rendering/inspection only. No liquid or temperature mutations.
 import {thermalWaterState} from './waterThermal.js';
 export const THERMAL_PARTICLE_MAX=96;
@@ -48,9 +49,19 @@ export function inspectThermalTarget(world,ray,selected,ambient=15){
    if(t!==null&&Number.isFinite(t))return {kind:'water',temperature:t};
   }
  }
- if(selected&&runtime?.rockHeat?.has([selected.x,selected.y,selected.z].join(','))){
+ if(selected&&runtime?.rockHeat?.has([selected.x,selected.y,selected.z].join(','))&&terrainThermalMaterial(world.getBlockId(selected.x,selected.y,selected.z))&&world.getChunk?.(Math.floor(selected.x/(world.chunkSize?.width??32)),Math.floor(selected.z/(world.chunkSize?.width??32)))?.loaded){
   const t=runtime.rockTemperatureAt(selected.x,selected.y,selected.z);
   if(Number.isFinite(t))return {kind:'rock',temperature:t};
  }
  return null;
+}
+
+export function geyserDroplet(e,index,time,isOpen){
+ if(!e.geyser||e.life<=0)return null;
+ const age=((time*.65+index*.381966)%1+1)%1,angle=index*2.399963;
+ const rise=4*age*(1-age)*Math.min(3,1+2*e.strength);
+ const x=e.x+Math.cos(angle)*age*.4,y=e.y+rise,z=e.z+Math.sin(angle)*age*.4;
+ for(let h=Math.floor(e.y+.5);h<=Math.floor(y+.5);h++)
+  if(!isOpen(Math.round(e.x),h,Math.round(e.z)))return null;
+ return [x,y,z];
 }
