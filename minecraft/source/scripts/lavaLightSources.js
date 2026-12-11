@@ -54,13 +54,12 @@ export function exposedLavaLight(x,z,bottom,top,isOpen){
  // full-height flow. Never place it inside a solid ceiling.
  // A raised source illuminates a broader area without a white point on
  // the molten surface. In cramped caves lower it conservatively.
- let best=null;
- for(const offset of [.16,.40,.65,.90,1.15]){
-  const y=top+offset;
-  if(!isOpen(x,Math.floor(y+.5),z))break;
-  best={x,y,z};
+ let free=0;
+ for(const offset of [.16,.40,.65,.90,1.15,1.40,1.60]){
+  if(!isOpen(x,Math.floor(top+offset+.5),z))break;
+  free=offset;
  }
- if(best)return best;
+ if(free>0)return {x,y:top+Math.min(1.15,free===.16?.16:free*.72),z};
  const wetY=Math.floor(top-.001+.5),sy=Math.max(bottom+.01,Math.min(top-.01,wetY));
  if(!isOpen(x,wetY,z))return null;
  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])
