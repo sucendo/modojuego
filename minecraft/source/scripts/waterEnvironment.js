@@ -422,7 +422,11 @@ export class WaterEnvironment {
     };
     const basins=w.hydrology?.basins;
     if(basins?.ownsColumn(x,z)){
-      for(const c of basins.columns.get(key(x,z))?.nodes??[])
+      const column=basins.columns.get(key(x,z));
+      // Parked basin water still exists; do not prune thermal memory until
+      // its actual geometry is available for inspection.
+      if(!column)return null;
+      for(const c of column.nodes??[])
         add(c.bottom,c.bottom+Math.min(c.volume,c.roof-c.bottom),'basin',c.kind);
     }else{
       const surface=surfaceWater(w,x,z);
@@ -447,6 +451,7 @@ export class WaterEnvironment {
         const x=s.x+dx,yy=y+dy,z=s.z+dz;if(yy<0||yy>=height||!loaded(x,z))continue;
         const id=w.getBlockId(x,yy,z);
         if(terrainThermalMaterial(id)){
+          if(dy===1&&s.top<y+.5-1e-8||dy===-1&&s.bottom>y-.5+1e-8)continue;
           heat=Math.max(heat,(r.rockTemperatureAt?.(x,yy,z)||0)*.15);continue;
         }
         // Direct liquid contact only at a genuinely wet height, never
