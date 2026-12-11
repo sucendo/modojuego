@@ -11,7 +11,7 @@ const MESSAGES = {
     perfAutoVisibility:'Distancia de visión automática',perfViewRadius:'Radio visible',perfChunksUnit:'chunks',perfAutoStatus:'Visibilidad auto',perfAutoOn:'Sí',perfAutoOff:'No',
     perfFrame:'Fotograma',perfChunks:'Chunks',perfPending:'Pendientes',perfVoxelMemory:'RAM voxel',
     perfDrawCalls:'Dibujados',perfTriangles:'Triángulos',perfClouds:'Nubes',perfChunkBuild:'Últ. chunk',
-    cloudStyle:'Estilo de nubes',cloudFast:'Rápidas (planas)',cloudFancy:'Detalladas (3D)',cloudAdvanced:'Avanzadas (2 capas)',weatherEffects:'Efectos meteorológicos',weatherForecastHelp:'Meteorología según el mundo y la hora de juego',weather_clear:'Despejado',weather_cloudy:'Nublado',weather_rain:'Lluvia',weather_storm:'Tormenta',weather_snow:'Nevando',weather_dust:'Polvo en suspensión',weather_ash:'Ceniza volcánica',
+    cloudStyle:'Estilo de nubes',cloudFast:'Rápidas (planas)',cloudFancy:'Detalladas (3D)',cloudAdvanced:'Avanzadas (2 capas)',weatherEffects:'Efectos meteorológicos',thermalInspectWater:'Agua:',thermalInspectRock:'Roca:',weatherForecastHelp:'Meteorología según el mundo y la hora de juego',weather_clear:'Despejado',weather_cloudy:'Nublado',weather_rain:'Lluvia',weather_storm:'Tormenta',weather_snow:'Nevando',weather_dust:'Polvo en suspensión',weather_ash:'Ceniza volcánica',
     mapEnablePlaces:'Activar lugares especiales en este mundo',mapEnableWarning:'¿Añadir pequeñas ruinas, campamentos y miradores a este mundo anterior? Se conservan tus bloques editados, pero se modificarán áreas aún no construidas.',mapPlacesEnabled:'Lugares especiales activados.',
 
     mapMiniHint:'M · Mapa',openWorldMap:'Mapa y puntos de interés (M)',mapTitle:'Mapa del mundo',
@@ -218,7 +218,7 @@ const MESSAGES = {
     perfAutoVisibility:'Adaptive view distance',perfViewRadius:'View radius',perfChunksUnit:'chunks',perfAutoStatus:'Auto visibility',perfAutoOn:'On',perfAutoOff:'Off',
     perfFrame:'Frame',perfChunks:'Chunks',perfPending:'Pending',perfVoxelMemory:'Voxel RAM',
     perfDrawCalls:'Draw calls',perfTriangles:'Triangles',perfClouds:'Clouds',perfChunkBuild:'Last chunk',
-    cloudStyle:'Cloud style',cloudFast:'Fast (flat)',cloudFancy:'Fancy (3D)',cloudAdvanced:'Advanced (2 layers)',weatherEffects:'Weather effects',weatherForecastHelp:'Weather based on world and game time',weather_clear:'Clear',weather_cloudy:'Cloudy',weather_rain:'Rain',weather_storm:'Thunderstorm',weather_snow:'Snow',weather_dust:'Dust',weather_ash:'Volcanic ash',
+    cloudStyle:'Cloud style',cloudFast:'Fast (flat)',cloudFancy:'Fancy (3D)',cloudAdvanced:'Advanced (2 layers)',weatherEffects:'Weather effects',thermalInspectWater:'Water:',thermalInspectRock:'Rock:',weatherForecastHelp:'Weather based on world and game time',weather_clear:'Clear',weather_cloudy:'Cloudy',weather_rain:'Rain',weather_storm:'Thunderstorm',weather_snow:'Snow',weather_dust:'Dust',weather_ash:'Volcanic ash',
     mapEnablePlaces:'Enable special places in this world',mapEnableWarning:'Add ruins, camps and lookouts to this older world? Your edited blocks stay, but previously unmodified terrain can change.',mapPlacesEnabled:'Special places enabled.',
 
     mapMiniHint:'M · Map',openWorldMap:'World map and landmarks (M)',mapTitle:'World map',
@@ -412,7 +412,7 @@ const MESSAGES = {
     perfAutoVisibility:'Distance de vue automatique',perfViewRadius:'Rayon visible',perfChunksUnit:'chunks',perfAutoStatus:'Visibilité auto',perfAutoOn:'Oui',perfAutoOff:'Non',
     perfFrame:'Image',perfChunks:'Chunks',perfPending:'Attente',perfVoxelMemory:'RAM voxel',
     perfDrawCalls:'Dessins',perfTriangles:'Triangles',perfClouds:'Nuages',perfChunkBuild:'Dern. chunk',
-    cloudStyle:'Style des nuages',cloudFast:'Rapides (plats)',cloudFancy:'Détaillés (3D)',cloudAdvanced:'Avancés (2 couches)',weatherEffects:'Effets météo',weatherForecastHelp:'Météo selon le monde et l’heure du jeu',weather_clear:'Dégagé',weather_cloudy:'Nuageux',weather_rain:'Pluie',weather_storm:'Orage',weather_snow:'Neige',weather_dust:'Poussière',weather_ash:'Cendres volcaniques',
+    cloudStyle:'Style des nuages',cloudFast:'Rapides (plats)',cloudFancy:'Détaillés (3D)',cloudAdvanced:'Avancés (2 couches)',weatherEffects:'Effets météo',thermalInspectWater:'Eau :',thermalInspectRock:'Roche :',weatherForecastHelp:'Météo selon le monde et l’heure du jeu',weather_clear:'Dégagé',weather_cloudy:'Nuageux',weather_rain:'Pluie',weather_storm:'Orage',weather_snow:'Neige',weather_dust:'Poussière',weather_ash:'Cendres volcaniques',
     mapEnablePlaces:'Activer des lieux spéciaux dans ce monde',mapEnableWarning:'Ajouter des ruines, camps et belvédères à cet ancien monde ? Vos blocs modifiés restent, mais le terrain non modifié peut changer.',mapPlacesEnabled:'Lieux spéciaux activés.',
 
     mapMiniHint:'M · Carte',openWorldMap:'Carte et lieux à découvrir (M)',mapTitle:'Carte du monde',
