@@ -197,7 +197,7 @@ function animate() {
   diagnostics.end('atmosphere',phase);phase=diagnostics.begin();
   world.hydrology?.environment.update(dt,player.position,weather,player.controls.isLocked&&!document.hidden);
   if(player.controls.isLocked&&!document.hidden)world.hydrology?.regionalLava.update(dt,player.position,saves.dayNight,weather);
-  environmentVisuals.updateGeothermal(world.hydrology.environment,player.position,currentTime/1000);
+  environmentVisuals.updateGeothermal(world.hydrology.environment,player.position,currentTime/1000,performancePanel.quality);
   diagnostics.end('environmentSimulation',phase);phase=diagnostics.begin();
   lighting.update(saves.dayNight,player.position,world.type,currentTime,false,weather);
   fogAtmosphere.update(weather,player.position,dt,false,atmosphere.precipitation.underRoof);
