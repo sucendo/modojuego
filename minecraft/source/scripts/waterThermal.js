@@ -81,7 +81,7 @@ export class WaterThermalMemory{
   const volume=s.top-s.bottom,a=waterAmbient(ambient),old=this.get(s);
   if(!(volume>.001)||volume>256||!Number.isFinite(dt)||dt<=0||Math.abs(s.x)>100000||Math.abs(s.z)>100000||!Number.isInteger(s.bottom*2)||s.bottom<0||s.bottom>255)return false;
   const t=waterThermalStep(this.temperature(s,a),a,source,volume,dt);
-  if(Math.abs(t-a)<.5&&(!old||Math.abs(waterAmbient(source)-a)<.5)){
+  if(Math.abs(t-a)<.5&&Math.max(a,waterAmbient(source))-a<.5){
    return this.remove(s.x,s.z,spanKey(s));
   }
   if(old&&old.temperature===t&&old.volume===volume)return false;
