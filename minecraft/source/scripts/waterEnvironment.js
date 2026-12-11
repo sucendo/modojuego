@@ -1,4 +1,4 @@
-import {WaterThermalMemory,waterAmbient} from './waterThermal.js';
+import {WaterThermalMemory,waterAmbient,springTemperature,thermalWaterState,thermalEvaporation} from './waterThermal.js';
 import {terrainThermalMaterial,lavaTemperature} from './lavaThermal.js';
 import {geothermalAt,geothermalDischarge} from './regionalGeothermal.js';
 import {naturalProfileAt,regionalProcessEnabled} from './worldRegions.js';
@@ -468,7 +468,17 @@ export class WaterEnvironment {
     let changed=this.waterHeat.retain(c.x,c.z,spans);
     if(spans.length){
       const s=spans[round%spans.length],local=weather.localWeatherAt?.(s.x,s.z,Math.floor(s.bottom+.5))??weather;
-      changed=this.waterHeat.update(s,waterAmbient(local.temperature),this.waterHeatSource(s),dt)||changed;
+      const ambient=waterAmbient(local.temperature),source=this.waterHeatSource(s);
+      changed=this.waterHeat.update(s,ambient,source,dt)||changed;
+      // Only debit finite, authoritative volumes. Legacy prescribed surface
+      // reservoirs are not treated as infinite evaporated-water supplies.
+      if(s.domain!=='surface'&&this.waterHeat.get(s)){
+        const request=thermalEvaporation(this.waterHeat.temperature(s,ambient),source,s.top-s.bottom,dt);
+        if(request>0){
+          const removed=this.takeLavaWater({...s,lavaDomain:s.domain},request);
+          if(removed>0){this.waterHeat.evaporated(s,removed,ambient);changed=true;}
+        }
+      }
     }
     if(changed)this.onChange();return changed;
   }
@@ -478,6 +488,19 @@ export class WaterEnvironment {
     if(!spans||!OPEN.has(this.world.getBlockId(x,Math.floor(y+.5),z)))return null;
     const s=spans.find(s=>y>=s.bottom&&y<s.top);
     return s?this.waterHeat.temperature(s,ambient):null;
+  }
+  thermalWaterStateAt(x,y,z,ambient=15){
+    const t=this.waterTemperatureAt(x,y,z,ambient);
+    return t===null?null:thermalWaterState(t);
+  }
+  // Existing geothermal outlets supply stored aquifer water only. A
+  // successful basin admission is the sole source of new spring heat.
+  warmSpringAdmission(x,z,bottom,admitted,ambient,heat){
+    if(!(admitted>0))return false;
+    const span=this.thermalSpans(x,z)?.find(s=>s.domain==='basin'&&Math.abs(s.bottom-bottom)<.001);
+    if(!span)return false;
+    const changed=this.waterHeat.admit(span,ambient,admitted,springTemperature(ambient,heat));
+    if(changed)this.onChange();return changed;
   }
   // Basin nodes are authoritative, even when their last rendered surface
   // has not yet been updated. Never seed or load a chunk to look for contact.
@@ -593,7 +616,12 @@ export class WaterEnvironment {
         w.hydrology.basins.seedColumn(c.x,c.z);
         admitted=Math.max(0,w.hydrology.basins.exchange(c.x,c.z,c.top+.5,request));
       }
-      if(admitted){if(macro)regional.withdraw(c.x,c.z,admitted,true);else this.aquifer.set(k,stored-admitted);this.regionalLedger.geothermal+=admitted;this.onChange();}
+      if(admitted){
+        if(macro)regional.withdraw(c.x,c.z,admitted,true);else this.aquifer.set(k,stored-admitted);
+        this.regionalLedger.geothermal+=admitted;
+        this.warmSpringAdmission(c.x,c.z,c.top+.5,admitted,weather.temperature,geothermal.heat);
+        this.onChange();
+      }
       // Fumaroles are volcanic gas; water jets require actual admitted water.
       const event={x:c.x,y:c.top+.6,z:c.z,life:8,strength:geothermal.heat,geyser:geothermal.geyser&&admitted>0},oldEvent=this.geothermalEvents.findIndex(e=>e.x===c.x&&e.z===c.z);
       if(oldEvent>=0)this.geothermalEvents[oldEvent]=event;else this.geothermalEvents.push(event);
