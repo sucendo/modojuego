@@ -93,3 +93,23 @@ test('large pools count connected molten neighbors only, never different floors 
  assert.equal(lavaClusterSize({...p,rock:true},lookup),1);
  assert.equal(lavaClusterSize({...p,bottom:8.5,top:9.5},lookup),1);
 });
+
+test('an occluded lava column cannot suppress a visible alternative in the same light bin',()=>{
+ const {chunk,world,lighting}=fixture(),position={x:0,y:4,z:4};
+ chunk.dynamicRegionalLavaLayers=[new Map([
+  [4*32+4,{bottom:2.5,top:3.5,kind:'lava',thermalBand:3}],
+  [6*32+4,{bottom:2.5,top:3.5,kind:'lava',thermalBand:3}]
+ ])];
+ world.getBlockId=(x,y,z)=>x===2&&y===4&&z===4?3:0;
+ const hidden={x:4,y:3.66,z:4},visible={x:4,y:3.66,z:6};
+ const open=(x,y,z)=>world.getBlockId(x,y,z)===0;
+ assert.equal(lightPathOpen(position,hidden,open),false);
+ assert.equal(lightPathOpen(position,visible,open),true);
+ lighting.update(position,1000,'low');
+ assert.equal(lighting.targets.length,1);
+ assert.equal(lighting.targets[0].z,6);
+ assert.equal(lighting.lights[0].visible,true);
+ assert.equal(lighting.lights[0].position.z,6);
+ lighting.update(position,1250,'low');
+ assert.ok(lighting.lights[0].intensity>20);
+});
