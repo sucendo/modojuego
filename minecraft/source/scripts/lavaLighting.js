@@ -1,3 +1,4 @@
+import {terrainThermalMaterial} from './lavaThermal.js';
 import * as THREE from 'three';
 import {lavaSparkOffset,volcanicPlumeOffset,volcanicPlumeStrength,hotRockLightCandidate} from './lavaVisuals.js';
 export class LavaLighting{
@@ -47,6 +48,8 @@ export class LavaLighting{
   const runtime=w.hydrology?.regionalLava;
   const isOpen=(x,y,z)=>y>=0&&y<w.chunkSize.height&&!!w.getChunk(Math.floor(x/n),Math.floor(z/n))?.loaded&&w.getBlockId(x,y,z)===0;
   for(const s of runtime?.rockHeat.values()??[]){
+   if((s.x-position.x)**2+(s.y-position.y)**2+(s.z-position.z)**2>100)continue;
+   if(!w.getChunk(Math.floor(s.x/n),Math.floor(s.z/n))?.loaded||!terrainThermalMaterial(w.getBlockId(s.x,s.y,s.z))?.rock)continue;
    const p=hotRockLightCandidate(s,position,isOpen);if(p)consider(p.x,p.y,p.z,p.band);
   }
   const picked=[];
