@@ -6,7 +6,7 @@
 export function makeFadeMaterial(source, uniform){
   const clone=mat=>{
     const material=mat.clone();
-    const previous=material.onBeforeCompile;
+    const previous=mat.onBeforeCompile;
     material.onBeforeCompile=(shader,renderer)=>{
       previous.call(material,shader,renderer);
       shader.uniforms.chunkFade=uniform;
@@ -20,7 +20,7 @@ export function makeFadeMaterial(source, uniform){
         '}\n'
       );
     };
-    const previousKey=material.customProgramCacheKey.bind(material);
+    const previousKey=mat.customProgramCacheKey.bind(mat);
     material.customProgramCacheKey=()=>`voxelChunkFade1|${previousKey()}`;
     return material;
   };
