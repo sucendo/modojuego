@@ -315,3 +315,18 @@ test('small temperature gains accumulate; evaporation requires both high tempera
  assert.equal(thermalWaterState(98),'boiling');
  assert.ok(springTemperature(15,1)>springTemperature(15,.4));
 });
+
+test('small spring admissions retain sub-degree warming across normal cooling',()=>{
+ const {world}=worldFixture(),m=new WaterEnvironment(world);
+ const node={bottom:2.5,roof:6.5,volume:4,kind:'river'};
+ world.hydrology={environment:m,basins:{ownsColumn:()=>true,columns:new Map([['0,0',{nodes:[node]}]])}};
+ for(let i=0;i<100;i++){
+  // Replace only the admitted amount in a steady-volume pool, as a flowing
+  // spring would: 0.013 is the low-pressure discharge over 6.5 seconds.
+  assert.ok(m.warmSpringAdmission(0,0,2.5,.013,15,1));
+  m.updateWaterTemperature({x:0,z:0},{temperature:15},6.5);
+ }
+ assert.ok(m.waterTemperatureAt(0,3,0)>17);
+ assert.equal(node.volume,4);
+ assert.equal(m.regionalLedger.vaporized,0);
+});
