@@ -1,3 +1,4 @@
+import {TORCH_FLAME_Y,updateTorchFlame} from './furniture.js';
 import * as THREE from 'three';
 import {StableLightPool,activationFade,lightDistance2} from './stableLightPool.js';
 import {lightPathOpen} from './lavaLightSources.js';
@@ -19,6 +20,7 @@ export class TorchLighting {
     this.matrix=new THREE.Matrix4();this.point=new THREE.Vector3();
   }
   update(position,now=performance.now()) {
+    updateTorchFlame(now);
     const w=this.world,identity=w.hydrology?.regionalLava?.cells??w.hydrology;
     if(this.identity!==identity){this.identity=identity;this.stable.clear();this.nextUpdate=0;}
     const moved=!this.lastPosition||lightDistance2(position,this.lastPosition)>2.25;
@@ -39,8 +41,8 @@ export class TorchLighting {
         const distance2=lightDistance2(position,point);
         if(distance2>=TORCH_ACTIVATION**2)continue;
         const key=[Math.round(point.x),Math.round(point.y),Math.round(point.z)].join(',');
-        const target={key,x:point.x,y:point.y+.30,z:point.z,color:0xffbd65,range:TORCH_RANGE,intensity:5.5,
-          activationWeight:activationFade(Math.sqrt(distance2),TORCH_ACTIVATION),score:distance2*(retained.has(key)?.78:1)};
+        const target={key,x:point.x,y:point.y+TORCH_FLAME_Y,z:point.z,color:0xffbd65,range:TORCH_RANGE,intensity:5.5,
+          activationWeight:activationFade(Math.sqrt(distance2),TORCH_ACTIVATION),score:distance2*(retained.has(key)?.55:1)};
         if(nearest.length>=96&&target.score>=nearest[nearest.length-1].score)continue;
         nearest.push(target);nearest.sort((a,b)=>a.score-b.score);if(nearest.length>96)nearest.pop();
       }

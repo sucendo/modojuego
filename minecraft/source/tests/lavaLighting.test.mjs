@@ -15,7 +15,7 @@ test('every quality retains light and thermal intensity, range and warm tint var
  for(let t=0;t<10000;t+=100)assert.ok(Math.abs(thermalLightPulse(t,3)-1)<=.054);
 });
 test('sources are outside solid roofs and sealed rooms do not activate nearby lights',()=>{
- assert.ok(Math.abs(exposedLavaLight(0,0,2.5,3.5,()=>true).y-3.66)<1e-8);
+ assert.ok(Math.abs(exposedLavaLight(0,0,2.5,3.5,()=>true).y-4.65)<1e-8);
  assert.equal(exposedLavaLight(0,0,2.5,3.5,()=>false),null);
  const side=exposedLavaLight(0,0,2.5,3.5,(x,y,z)=>y===3&&z===0&&(x===0||x===1));
  assert.equal(side.x,.62);assert.equal(side.y,3);
@@ -44,27 +44,36 @@ function fixture(){
 }
 test('real Three.js light objects stay active on low quality and reset when a world changes',()=>{
  const {chunk,runtime,lighting,scene}=fixture(),position={x:4,y:5,z:4};
- lighting.update(position,1000,'low');lighting.update(position,1250,'low');
+ for(let t=1000;t<=2000;t+=250)lighting.update(position,t,'low');
  assert.equal(lighting.lights.filter(l=>l.visible).length,1);
  const first=lighting.lights[0];assert.ok(first.isPointLight&&first.intensity>20&&first.distance>=12);
  assert.equal(first.castShadow,false);
- lighting.update(position,1260,'high');lighting.update(position,1510,'high');
+ lighting.update(position,2010,'high');lighting.update(position,2260,'high');
  assert.equal(lighting.lights.filter(l=>l.visible).length,3);
- lighting.update(position,1520,'medium');
+ lighting.update(position,2270,'medium');
  assert.equal(lighting.lights.filter(l=>l.visible).length,2);
  chunk.dynamicRegionalLavaLayers=[new Map()];runtime.cells=new Map();
- lighting.update(position,1530,'medium');
+ lighting.update(position,2280,'medium');
  assert.ok(lighting.lights.every(l=>!l.visible&&l.intensity===0));
  assert.equal(scene.children.filter(l=>l.isPointLight).length,3);
 });
-test('hot rock keeps emitting when nearby lava is gone; cold or excavated rock does not',()=>{
+test('hot rock does not create floating light sources; the thermal simulation remains independent',()=>{
  const {chunk,runtime,world,lighting}=fixture(),position={x:4,y:5,z:4};
  chunk.dynamicRegionalLavaLayers=[new Map()];
  const rock={x:4,y:3,z:4,temperature:900};runtime.rockHeat.set('4,3,4',rock);
  world.getBlockId=(x,y,z)=>x===4&&y===3&&z===4?3:0;
- lighting.update(position,1000,'low');assert.equal(lighting.lights[0].visible,true);
- rock.temperature=100;lighting.update(position,1400,'low');lighting.update(position,1650,'low');assert.equal(lighting.lights[0].visible,false);
- rock.temperature=900;world.getBlockId=()=>0;lighting.update(position,1800,'low');assert.equal(lighting.lights[0].visible,false);
+ for(let t=1000;t<=2250;t+=250)lighting.update(position,t,'low');
+ assert.equal(lighting.lights[0].visible,false);
+ assert.equal(rock.temperature,900);
+ assert.equal(lavaLightProfile(3,1,true).intensity,0);
+});
+test('lava emitter elevation falls back under ceilings rather than entering solid blocks',()=>{
+ const open=(x,y,z)=>y<5;
+ const p=exposedLavaLight(0,0,2.5,3.5,open);
+ assert.ok(p.y>3.5&&p.y<4.4);
+ assert.ok(open(0,Math.floor(p.y+.5),0));
+ const result=selectLavaLights([{...p,band:3,volume:1,clearance:p.y-3.5}],{x:0,y:4,z:0},'low',open);
+ assert.ok(result[0].intensity<lavaLightProfile(3).intensity);
 });
 
 test('lava activation begins outside the lighting radius, including hot pools up to 56 blocks',()=>{
@@ -101,7 +110,7 @@ test('an occluded lava column cannot suppress a visible alternative in the same 
   [6*32+4,{bottom:2.5,top:3.5,kind:'lava',thermalBand:3}]
  ])];
  world.getBlockId=(x,y,z)=>x===2&&y===4&&z===4?3:0;
- const hidden={x:4,y:3.66,z:4},visible={x:4,y:3.66,z:6};
+ const hidden={x:4,y:4.65,z:4},visible={x:4,y:4.65,z:6};
  const open=(x,y,z)=>world.getBlockId(x,y,z)===0;
  assert.equal(lightPathOpen(position,hidden,open),false);
  assert.equal(lightPathOpen(position,visible,open),true);
@@ -110,6 +119,6 @@ test('an occluded lava column cannot suppress a visible alternative in the same 
  assert.equal(lighting.targets[0].z,6);
  assert.equal(lighting.lights[0].visible,true);
  assert.equal(lighting.lights[0].position.z,6);
- lighting.update(position,1250,'low');
+ for(let t=1250;t<=2000;t+=250)lighting.update(position,t,'low');
  assert.ok(lighting.lights[0].intensity>20);
 });

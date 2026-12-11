@@ -29,12 +29,12 @@ export function lavaClusterSize(source,lookup,isOpen=()=>true){
 }
 export function lavaLightProfile(band,volume=1,rock=false,cluster=1){
  const b=clamp(Math.round(Number(band)||0),0,3),v=clamp(Number(volume)||0,.025,4);
- const strength=rock?.65:clamp(.65+.35*Math.sqrt(v),.7,1.35);
+ const strength=rock?0:clamp(.65+.35*Math.sqrt(v),.7,1.35);
  const lake=rock?0:clamp((cluster-4)/12,0,1),hot=b===3;
  const range=rock?[6,7,8,10][b]:[8,12,18,24][b]+(hot?8*lake:0);
  const activation=rock?24:[28,28,36,44][b]+(hot?12*lake:0);
  return {color:[0xb94019,0xe85219,0xff7926,0xffa148][b],
-  intensity:(rock?[5,9,16,24][b]:[9,22,48,72][b]*(1+(hot?.65:.3)*lake))*strength,range,activation};
+  intensity:(rock?[5,9,16,24][b]:[5,12,24,36][b]*(1+(hot?.45:.2)*lake))*strength,range,activation};
 }
 export function thermalLightPulse(now,phase){
  return 1+.035*Math.sin(now*.0018+phase)+.018*Math.sin(now*.0031+phase*.7);
@@ -52,8 +52,14 @@ export function exposedLavaLight(x,z,bottom,top,isOpen){
  if(![x,z,bottom,top].every(Number.isFinite)||top-bottom<=.025)return null;
  // Place the light just above the surface, or on an exposed side of a
  // full-height flow. Never place it inside a solid ceiling.
- const y=top+.16;
- if(isOpen(x,Math.floor(y+.5),z))return {x,y,z};
+ // A raised source illuminates a broader area without a white point on
+ // the molten surface. In cramped caves lower it conservatively.
+ let free=0;
+ for(const offset of [.16,.40,.65,.90,1.15,1.40,1.60]){
+  if(!isOpen(x,Math.floor(top+offset+.5),z))break;
+  free=offset;
+ }
+ if(free>0)return {x,y:top+Math.min(1.15,free===.16?.16:free*.72),z};
  const wetY=Math.floor(top-.001+.5),sy=Math.max(bottom+.01,Math.min(top-.01,wetY));
  if(!isOpen(x,wetY,z))return null;
  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])
@@ -63,12 +69,13 @@ export function exposedLavaLight(x,z,bottom,top,isOpen){
 export function selectLavaLights(candidates,position,quality,isOpen,retained=new Set()){
  const limit=lavaLightBudget(quality),ranked=[];
  for(const p of candidates){
-  if(![p.x,p.y,p.z,p.band,p.volume].every(Number.isFinite)||p.band<0)continue;
+  if(![p.x,p.y,p.z,p.band,p.volume].every(Number.isFinite)||p.band<0||p.rock)continue;
   const key=p.key??[p.x,p.y,p.z].join(',');
   const profile=lavaLightProfile(p.band,p.volume,p.rock,p.cluster),d=distance2(p,position);
+  if(Number.isFinite(p.clearance))profile.intensity*=clamp(.3+Math.max(0,p.clearance)*.7,.3,1);
   if(d>=profile.activation**2)continue;
   const activationWeight=activationFade(Math.sqrt(d),profile.activation);
-  const score=d/(.6+profile.intensity/35)*(retained.has(key)?.78:1);
+  const score=d/(.6+profile.intensity/35)*(retained.has(key)?.55:1);
   ranked.push({...p,...profile,key,activationWeight,score});
  }
  ranked.sort((a,b)=>a.score-b.score);

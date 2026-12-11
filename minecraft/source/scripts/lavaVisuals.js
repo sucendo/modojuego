@@ -56,6 +56,8 @@
    vec4 lavaAppearance=${expression};
    diffuseColor.rgb=lavaAppearance.rgb;
    totalEmissiveRadiance=lavaAppearance.rgb*lavaAppearance.a;`);
+  shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',
+   '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= mix(1.0, 0.18, clamp(lavaAppearance.a,0.0,1.0));');
  }
  export function applyRegionalLavaLook(material,band){
   const settings=lavaLookSettings(band);

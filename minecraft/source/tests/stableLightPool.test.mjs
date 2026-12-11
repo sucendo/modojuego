@@ -8,14 +8,17 @@ test('light slots keep identities when ranking changes and fade to zero before m
  const lights=[new THREE.PointLight(),new THREE.PointLight()];
  const pool=new StableLightPool(lights),a=target('a',1),b=target('b',2),c=target('c',9);
  pool.select([a,b]);pool.tick(0);assert.ok(lights[0].intensity>0&&lights[0].intensity<6);
- pool.tick(250);pool.tick(500);assert.equal(lights[0].intensity,6);
- pool.select([b,a]);pool.tick(520);
+ for(let t=250;t<=1000;t+=250)pool.tick(t);
+ assert.ok(Math.abs(lights[0].intensity-6)<1e-8);
+ pool.select([b,a]);pool.tick(1020);
  assert.equal(lights[0].position.x,1);assert.equal(lights[1].position.x,2);
- pool.select([b,c]);pool.tick(600);
+ pool.select([b,c]);pool.tick(1100);
  assert.equal(lights[0].position.x,1);assert.ok(lights[0].intensity<6);
- pool.tick(850);assert.equal(lights[0].position.x,9);assert.ok(lights[0].intensity<6);
- pool.tick(1100);pool.tick(1350);assert.equal(lights[0].intensity,6);
- pool.select([b],1);pool.tick(1400);assert.equal(lights[1].visible,false);
+ for(let t=1350;t<=1850;t+=250){pool.tick(t);assert.equal(lights[0].position.x,1);}
+ pool.tick(2100);pool.tick(2350);assert.equal(lights[0].position.x,9);assert.ok(lights[0].intensity<6);
+ for(let t=2600;t<=3350;t+=250)pool.tick(t);
+ assert.ok(Math.abs(lights[0].intensity-6)<1e-8);
+ pool.select([b],1);pool.tick(3400);assert.equal(lights[1].visible,false);
  pool.clear();assert.ok(lights.every(l=>!l.visible&&l.intensity===0));
 });
 test('activation weight is full inside the lighting radius and continuous near the discovery boundary',()=>{
@@ -34,8 +37,16 @@ test('torch is selected outside its light range and fades after removal or depar
  lamps.update(p,0);lamps.update(p,250);lamps.update(p,500);
  assert.ok(lamps.pool[0].visible&&lamps.pool[0].intensity>0);
  assert.equal(lamps.pool[0].distance,12);assert.equal(lamps.pool[0].position.x,22);
- mesh.count=0;lamps.update(p,900);lamps.update(p,1150);
+ mesh.count=0;for(let t=750;t<=2000;t+=250)lamps.update(p,t);
  assert.ok(lamps.pool.every(l=>!l.visible));
- mesh.count=1;lamps.update(p,1500);world.hydrology.regionalLava.cells=new Map();mesh.count=0;
- lamps.update(p,1510);assert.ok(lamps.pool.every(l=>!l.visible));
+ mesh.count=1;lamps.update(p,2400);world.hydrology.regionalLava.cells=new Map();mesh.count=0;
+ lamps.update(p,2410);assert.ok(lamps.pool.every(l=>!l.visible));
+});
+
+test('retained emitter intensity and range changes are smoothed, not stepped',()=>{
+ const light=new THREE.PointLight(),pool=new StableLightPool([light]),a=target('a',1);
+ pool.select([a]);for(let t=0;t<=1000;t+=250)pool.tick(t);
+ pool.select([{...a,intensity:12,range:24}]);pool.tick(1016);
+ assert.ok(light.intensity>6&&light.intensity<7);
+ assert.ok(light.distance>12&&light.distance<13);
 });

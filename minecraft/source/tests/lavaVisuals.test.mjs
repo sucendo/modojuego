@@ -68,3 +68,9 @@ test('incandescent rock lighting is confined to nearby exposed faces',async()=>{
  assert.equal(hotRockLightCandidate({...s,temperature:100},p,()=>true),null);
  assert.equal(hotRockLightCandidate(s,{x:100,y:100,z:100},()=>true),null);
 });
+
+test('lava direct light is attenuated to preserve the molten pattern under local light',()=>{
+ const shader=fake();shader.fragmentShader=shader.fragmentShader.replace('}', '#include <lights_fragment_end>\n}');
+ applyRegionalLavaLook({},3).onBeforeCompile(shader);
+ assert.match(shader.fragmentShader,/reflectedLight\.directDiffuse \*= mix\(1\.0, 0\.18/);
+});

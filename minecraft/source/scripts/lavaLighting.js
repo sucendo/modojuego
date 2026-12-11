@@ -1,9 +1,8 @@
 import {StableLightPool} from './stableLightPool.js';
 import {LAVA_LIGHT_MAX,lavaLightBudget,lavaLightProfile,lavaClusterSize,exposedLavaLight,selectLavaLights,thermalLightPulse} from './lavaLightSources.js';
 import {voxelWaterColumn} from './waterVoxelsV1134.js';
-import {terrainThermalMaterial} from './lavaThermal.js';
 import * as THREE from 'three';
-import {lavaSparkOffset,volcanicPlumeOffset,volcanicPlumeStrength,hotRockLightCandidate} from './lavaVisuals.js';
+import {lavaSparkOffset,volcanicPlumeOffset,volcanicPlumeStrength} from './lavaVisuals.js';
 export class LavaLighting{
  constructor(scene,world){
   this.world=world;this.next=0;this.emitters=[];this.plumes=[];this.targets=[];this.identity=null;this.lastPosition=null;this.lastQuality=null;
@@ -11,7 +10,7 @@ export class LavaLighting{
   this.sparks=new THREE.Points(geometry,new THREE.PointsMaterial({color:0xff9a27,size:.095,transparent:true,opacity:.85,depthWrite:false,blending:THREE.AdditiveBlending}));this.sparks.visible=false;this.sparks.frustumCulled=false;scene.add(this.sparks);
   const plumeGeo=new THREE.BufferGeometry();plumeGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(96*3),3));plumeGeo.setDrawRange(0,0);
   this.gases=new THREE.Points(plumeGeo,new THREE.PointsMaterial({color:0x79716c,size:.48,transparent:true,opacity:.32,depthWrite:false}));this.gases.visible=false;this.gases.frustumCulled=false;scene.add(this.gases);
-  this.lights=Array.from({length:LAVA_LIGHT_MAX},()=>{const l=new THREE.PointLight(0xff7926,0,12,2);l.castShadow=false;l.visible=false;scene.add(l);return l;});
+  this.lights=Array.from({length:LAVA_LIGHT_MAX},()=>{const l=new THREE.PointLight(0xff7926,0,12,1.5);l.castShadow=false;l.visible=false;scene.add(l);return l;});
   this.lightPool=new StableLightPool(this.lights);
  }
  updateSparks(position,now,quality){
@@ -42,7 +41,7 @@ export class LavaLighting{
    const d=(p.x-position.x)**2+(p.y-position.y)**2+(p.z-position.z)**2;
    const profile=lavaLightProfile(p.band,p.volume,p.rock,p.rock||p.fall?1:16);
    if(d>=profile.activation**2)return;
-   const score=d/(.6+profile.intensity/35)*(retained.has(p.key)?.78:1);
+   const score=d/(.6+profile.intensity/35)*(retained.has(p.key)?.55:1);
    p.score=score;
    const bin=[Math.floor(p.x/4),Math.floor(p.y/4),Math.floor(p.z/4)].join(',');
    // Keep several alternatives: the closest emitter may be behind a wall.
@@ -56,7 +55,7 @@ export class LavaLighting{
    if((x-position.x)**2+(z-position.z)**2>56*56||Math.abs(top-position.y)>56)return;
    const p=exposedLavaLight(x,z,bottom,top,isOpen);
    if(!p)return;
-   const source={...p,key:[fall?'fall':'lava',x,z,bottom].join(','),columnX:x,columnZ:z,bottom,top,band,volume:top-bottom,fall};
+   const source={...p,key:[fall?'fall':'lava',x,z,bottom].join(','),columnX:x,columnZ:z,bottom,top,band,volume:top-bottom,fall,clearance:p.y-top};
    if(!fall){
     const k=x+','+z,items=columns.get(k)??[];items.push(source);columns.set(k,items);
    }
@@ -75,12 +74,7 @@ export class LavaLighting{
    }
    if(w.type==='lava')for(let i=0;i<(chunk.waterColumns?.length??0);i++){const c=chunk.waterColumns[i];if(c?.kind!=='lava'||(c.coolingStage??0)>=2)continue;const span=voxelWaterColumn(c,chunk.hydrologyGround?.[i]);if(span)considerSpan(chunk.position.x+i%n,chunk.position.z+Math.floor(i/n),span.bottom,span.top,3);}
   }
-  // Same bounded pool for exposed hot rock; no permanent lights per voxel.
-  for(const s of runtime?.rockHeat.values()??[]){
-   if((s.x-position.x)**2+(s.y-position.y)**2+(s.z-position.z)**2>24*24)continue;
-   if(!w.getChunk(Math.floor(s.x/n),Math.floor(s.z/n))?.loaded||!terrainThermalMaterial(w.getBlockId(s.x,s.y,s.z))?.rock)continue;
-   const p=hotRockLightCandidate(s,position,isOpen,24);if(p)consider({...p,key:['rock',s.x,s.y,s.z,p.x,p.y,p.z].join(','),volume:1,rock:true});
-  }
+  // Hot rock retains its physical thermal tint, never a floating point light.
   const nearest=[...bins.values()].flat().sort((a,b)=>a.score-b.score).slice(0,128);
   for(const p of nearest)p.cluster=lavaClusterSize(p,(x,z)=>columns.get(x+','+z),isOpen);
   this.targets=selectLavaLights(nearest,position,quality,isOpen,retained);
