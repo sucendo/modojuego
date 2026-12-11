@@ -1,3 +1,4 @@
+import {terrainThermalMaterial} from './lavaThermal.js';
 import { waterFlowVector, bindWaterFlow, refreshWaterFlowAttribute } from './waterFlow.js';
 import { continuousCorner, connectedWater, WaterTransitions, WATER_TRANSITION_SECONDS, waterTime } from './continuousWater.js';
 import * as THREE from 'three';
@@ -962,7 +963,7 @@ export class WorldChunk extends THREE.Group {
   setRockHeatTint(x,y,z,rgb){
     if(!this.inBounds(x,y,z)||!this.voxels)return false;
     const k=this.voxels.index(x,y,z),id=this.getBlockId(x,y,z);
-    if(![3,19,57,58,59,60,61].includes(id)){
+    if(!terrainThermalMaterial(id)?.rock){
       this.rockHeatTints?.delete(k);return false;
     }
     const index=this.getBlock(x,y,z)?.instanceId;
