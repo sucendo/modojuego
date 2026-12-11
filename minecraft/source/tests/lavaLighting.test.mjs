@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {LavaLighting} from '../scripts/lavaLighting.js';
-import {lavaLightBudget,lavaLightProfile,exposedLavaLight,selectLavaLights,lightPathOpen,thermalLightPulse} from '../scripts/lavaLightSources.js';
+import {lavaLightBudget,lavaLightProfile,lavaClusterSize,exposedLavaLight,selectLavaLights,lightPathOpen,thermalLightPulse} from '../scripts/lavaLightSources.js';
 test('every quality retains light and thermal intensity, range and warm tint vary by band',()=>{
  assert.deepEqual(['low','medium','high'].map(lavaLightBudget),[1,2,3]);
  for(let b=1;b<=3;b++){
@@ -30,7 +30,7 @@ test('nearest exposed sources share a bounded pool instead of one light per liqu
  for(const quality of ['low','medium','high']){
   const result=selectLavaLights(sources,p,quality,()=>true);
   assert.equal(result.length,lavaLightBudget(quality));
-  assert.ok(result.every(s=>s.intensity>=30&&s.range<=15));
+  assert.ok(result.every(s=>s.intensity>=30&&s.range<=32));
   assert.ok(result.every((s,i)=>result.slice(0,i).every(q=>(q.x-s.x)**2+(q.y-s.y)**2+(q.z-s.z)**2>=12)));
  }
 });
@@ -44,16 +44,16 @@ function fixture(){
 }
 test('real Three.js light objects stay active on low quality and reset when a world changes',()=>{
  const {chunk,runtime,lighting,scene}=fixture(),position={x:4,y:5,z:4};
- lighting.update(position,1000,'low');
+ lighting.update(position,1000,'low');lighting.update(position,1250,'low');
  assert.equal(lighting.lights.filter(l=>l.visible).length,1);
  const first=lighting.lights[0];assert.ok(first.isPointLight&&first.intensity>20&&first.distance>=12);
  assert.equal(first.castShadow,false);
- lighting.update(position,1010,'high');
+ lighting.update(position,1260,'high');lighting.update(position,1510,'high');
  assert.equal(lighting.lights.filter(l=>l.visible).length,3);
- lighting.update(position,1020,'medium');
+ lighting.update(position,1520,'medium');
  assert.equal(lighting.lights.filter(l=>l.visible).length,2);
  chunk.dynamicRegionalLavaLayers=[new Map()];runtime.cells=new Map();
- lighting.update(position,1030,'medium');
+ lighting.update(position,1530,'medium');
  assert.ok(lighting.lights.every(l=>!l.visible&&l.intensity===0));
  assert.equal(scene.children.filter(l=>l.isPointLight).length,3);
 });
@@ -63,6 +63,33 @@ test('hot rock keeps emitting when nearby lava is gone; cold or excavated rock d
  const rock={x:4,y:3,z:4,temperature:900};runtime.rockHeat.set('4,3,4',rock);
  world.getBlockId=(x,y,z)=>x===4&&y===3&&z===4?3:0;
  lighting.update(position,1000,'low');assert.equal(lighting.lights[0].visible,true);
- rock.temperature=100;lighting.update(position,1400,'low');assert.equal(lighting.lights[0].visible,false);
+ rock.temperature=100;lighting.update(position,1400,'low');lighting.update(position,1650,'low');assert.equal(lighting.lights[0].visible,false);
  rock.temperature=900;world.getBlockId=()=>0;lighting.update(position,1800,'low');assert.equal(lighting.lights[0].visible,false);
+});
+
+test('lava activation begins outside the lighting radius, including hot pools up to 56 blocks',()=>{
+ const p={x:0,y:4,z:0};
+ for(const [band,range,activation] of [[0,8,28],[1,12,28],[2,18,36],[3,24,44]]){
+  const profile=lavaLightProfile(band);
+  assert.equal(profile.range,range);assert.equal(profile.activation,activation);
+  assert.equal(selectLavaLights([{x:activation-4,y:4,z:0,band,volume:1}],p,'low',()=>true).length,1);
+  assert.equal(selectLavaLights([{x:activation,y:4,z:0,band,volume:1}],p,'low',()=>true).length,0);
+ }
+ const lake=lavaLightProfile(3,1,false,16);
+ assert.equal(lake.range,32);assert.equal(lake.activation,56);
+ assert.equal(selectLavaLights([{x:50,y:4,z:0,band:3,volume:1,cluster:16}],p,'low',()=>true).length,1);
+ assert.equal(selectLavaLights([{x:50,y:4,z:0,band:3,volume:1,cluster:16}],p,'low',x=>x!==35).length,0);
+});
+test('large pools count connected molten neighbors only, never different floors or solid partitions',()=>{
+ const cells=new Map();
+ for(let x=0;x<5;x++)for(let z=0;z<5;z++){
+  const p={key:x+','+z,x,z,columnX:x,columnZ:z,bottom:2.5,top:3.5,band:3,volume:1};
+  cells.set(p.key,[p]);
+ }
+ const lookup=(x,z)=>cells.get(x+','+z);
+ const p=lookup(2,2)[0];
+ assert.equal(lavaClusterSize(p,lookup),16);
+ assert.equal(lavaClusterSize(p,lookup,(x,y,z)=>x===2&&z===2),1);
+ assert.equal(lavaClusterSize({...p,rock:true},lookup),1);
+ assert.equal(lavaClusterSize({...p,bottom:8.5,top:9.5},lookup),1);
 });
