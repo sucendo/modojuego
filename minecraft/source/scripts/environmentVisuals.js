@@ -1,3 +1,4 @@
+import {THERMAL_PARTICLE_MAX,thermalBudget,nearbyThermalSpans,thermalSteamEvents,thermalBubble} from './thermalVisuals.js';
 import {memoizePass,shouldPlanSnow} from './hydrologyPerformance.js';
 import {snowSurfaces} from './snowSurfaces.js';
 import { waterFlowVector, bindWaterFlow, refreshWaterFlowAttribute } from './waterFlow.js';
@@ -80,6 +81,7 @@ export class EnvironmentVisuals {
     this.group.add(this.gasPoints);this.gasPoints.frustumCulled=false;
     // Dedicated contact steam is allocated lazily, never during world load.
     this.contactSteam=null;this.steamNext=0;this.steamIdentity=null;
+    this.thermalPoints=null;this.thermalNext=0;this.thermalIdentity=null;this.thermalSteam=[];
 
   }
   updateGeothermal(model,position,time,quality='high'){
@@ -93,10 +95,47 @@ export class EnvironmentVisuals {
       }
     }
     attr.needsUpdate=true;this.gasPoints.geometry.setDrawRange(0,n);this.gasPoints.visible=n>0;
+    this.updateThermalWater(model,position,time,quality);
     this.updateContactSteam(position,time,quality);
   }
+  updateThermalWater(model,position,time,quality){
+    if(this.thermalIdentity!==model.waterHeat){
+      this.thermalIdentity=model.waterHeat;this.thermalNext=0;this.thermalSteam=[];
+      if(this.thermalPoints)this.thermalPoints.visible=false;
+    }
+    if(!model.waterHeat?.size){this.thermalSteam=[];if(this.thermalPoints)this.thermalPoints.visible=false;this.thermalNext=0;return;}
+    if(time<this.thermalNext)return;
+    this.thermalNext=time+.20;
+    const w=this.world,width=w.chunkSize?.width??32;
+    const isOpen=(x,y,z)=>y>=0&&y<w.chunkSize.height&&!!w.getChunk?.(Math.floor(x/width),Math.floor(z/width))?.loaded&&w.getBlockId(x,y,z)===0;
+    const spans=nearbyThermalSpans(model,position,quality);
+    this.thermalSteam=thermalSteamEvents(spans,isOpen);
+    if(!spans.length){if(this.thermalPoints)this.thermalPoints.visible=false;return;}
+    if(!this.thermalPoints){
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(THERMAL_PARTICLE_MAX*3),3));
+      geo.setAttribute('color',new THREE.BufferAttribute(new Float32Array(THERMAL_PARTICLE_MAX*3),3));
+      const texture=new THREE.DataTexture(steamSpritePixels(),16,16);
+      texture.magFilter=THREE.NearestFilter;texture.minFilter=THREE.NearestFilter;texture.needsUpdate=true;
+      this.thermalPoints=new THREE.Points(geo,new THREE.PointsMaterial({map:texture,size:.09,vertexColors:true,transparent:true,opacity:.8,depthWrite:false,alphaTest:.05}));
+      this.thermalPoints.frustumCulled=false;this.group.add(this.thermalPoints);
+    }
+    const p=this.thermalPoints,attr=p.geometry.getAttribute('position'),colors=p.geometry.getAttribute('color'),limit=thermalBudget(quality);
+    let count=0;
+    for(const s of spans){
+      const quota=s.temperature>=98?12:s.temperature>=75?8:3;
+      const rgb=s.temperature>=98?[1,.95,.8]:s.temperature>=75?[.85,.96,1]:[.42,.85,.85];
+      for(let j=0;j<quota&&count<limit;j++){
+        const point=thermalBubble(s,j,time,isOpen);
+        if(point){attr.setXYZ(count,...point);colors.setXYZ(count,...rgb);count++;}
+      }
+      if(count>=limit)break;
+    }
+    p.geometry.setDrawRange(0,count);p.visible=count>0;
+    if(count){attr.needsUpdate=true;colors.needsUpdate=true;}
+  }
   updateContactSteam(position,time,quality){
-    const runtime=this.world.hydrology?.regionalLava,events=runtime?.steam;
+    const runtime=this.world.hydrology?.regionalLava,events=[...(runtime?.steam??[]),...this.thermalSteam];
     if(this.steamIdentity!==runtime?.cells){
       this.steamIdentity=runtime?.cells;this.steamNext=0;
       if(this.contactSteam)this.contactSteam.visible=false;
