@@ -46,3 +46,29 @@ const ROCK_HEAT_TINTS=[[1,1,1],[1,.91,.85],[1,.76,.65],[1,.60,.42],[1,.46,.25],[
 export function rockHeatTint(t){
  return ROCK_HEAT_TINTS[t>=1000?5:t>=800?4:t>=550?3:t>=350?2:t>=100?1:0];
 }
+
+// Relative gameplay coefficients, not measured SI material constants.
+// Capacity slows temperature change; conductivity controls face coupling.
+// Only full mineral/soil voxels are enabled in this phase.
+const terrainProfile=(conductivity,capacity,rock=false)=>Object.freeze({conductivity,capacity,rock});
+const STONE=terrainProfile(1,1,true),ORE=terrainProfile(.95,1.15,true),SOIL=terrainProfile(.42,.85),BASALT=terrainProfile(1,1.15,true);
+const TERRAIN_THERMAL=new Map([
+ [1,SOIL],[2,SOIL],[3,STONE],[4,ORE],[5,ORE],
+ [8,terrainProfile(.22,.7)],[16,terrainProfile(.7,1,true)],[19,BASALT],
+ [27,terrainProfile(.9,1.25,true)],[29,ORE],[30,ORE],[31,ORE],
+ [54,terrainProfile(.48,1.3)],[55,terrainProfile(.6,1.1)],[56,terrainProfile(.53,.85)],
+ [57,terrainProfile(1.1,1,true)],[58,terrainProfile(.85,1.05,true)],
+ [59,terrainProfile(.68,.95,true)],[60,terrainProfile(.5,1.3,true)],
+ [61,terrainProfile(.9,1.45,true)],[62,ORE]
+]);
+export const terrainThermalMaterial=id=>TERRAIN_THERMAL.get(id)??null;
+export function terrainFaceHeat(temperature,from,to){
+ if(!from||!to||!Number.isFinite(temperature))return 0;
+ return clamp(temperature,0,MAGMA_T)*Math.min(.9,.8*Math.min(from.conductivity,to.conductivity));
+}
+export function terrainThermalStep(temperature,ambient,dt,neighborHeat,material){
+ const p=material??STONE;
+ const target=Math.max(ambient,neighborHeat);
+ const rate=(target>temperature?p.conductivity:1)/p.capacity;
+ return rockThermalStep(temperature,ambient,dt*rate,neighborHeat);
+}
