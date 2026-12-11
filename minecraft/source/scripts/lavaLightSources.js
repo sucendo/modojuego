@@ -38,7 +38,7 @@ export function exposedLavaLight(x,z,bottom,top,isOpen){
 export function selectLavaLights(candidates,position,quality,isOpen){
  const limit=lavaLightBudget(quality),ranked=[];
  for(const p of candidates){
-  if(![p.x,p.y,p.z,p.band,p.volume].every(Number.isFinite)||p.band<1)continue;
+  if(![p.x,p.y,p.z,p.band,p.volume].every(Number.isFinite)||p.band<0)continue;
   const profile=lavaLightProfile(p.band,p.volume,p.rock),d=distance2(p,position);
   if(d>profile.range**2)continue;
   const score=d/(.6+profile.intensity/35);
