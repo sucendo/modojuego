@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {StableLightPool,activationFade} from '../scripts/stableLightPool.js';
+import {TorchLighting,TORCH_ACTIVATION,TORCH_RANGE} from '../scripts/torchLighting.js';
+const target=(key,x)=>({key,x,y:4,z:0,color:0xffbd65,range:12,intensity:6});
+test('light slots keep identities when ranking changes and fade to zero before moving',()=>{
+ const lights=[new THREE.PointLight(),new THREE.PointLight()];
+ const pool=new StableLightPool(lights),a=target('a',1),b=target('b',2),c=target('c',9);
+ pool.select([a,b]);pool.tick(0);assert.ok(lights[0].intensity>0&&lights[0].intensity<6);
+ pool.tick(250);pool.tick(500);assert.equal(lights[0].intensity,6);
+ pool.select([b,a]);pool.tick(520);
+ assert.equal(lights[0].position.x,1);assert.equal(lights[1].position.x,2);
+ pool.select([b,c]);pool.tick(600);
+ assert.equal(lights[0].position.x,1);assert.ok(lights[0].intensity<6);
+ pool.tick(850);assert.equal(lights[0].position.x,9);assert.ok(lights[0].intensity<6);
+ pool.tick(1100);pool.tick(1350);assert.equal(lights[0].intensity,6);
+ pool.select([b],1);pool.tick(1400);assert.equal(lights[1].visible,false);
+ pool.clear();assert.ok(lights.every(l=>!l.visible&&l.intensity===0));
+});
+test('activation weight is full inside the lighting radius and continuous near the discovery boundary',()=>{
+ assert.equal(activationFade(12,28),1);
+ assert.equal(activationFade(28,28),0);
+ assert.ok(activationFade(24,28)>0&&activationFade(24,28)<1);
+ assert.ok(activationFade(22,28)>activationFade(26,28));
+});
+test('torch is selected outside its light range and fades after removal or departure',()=>{
+ const matrix=new THREE.Matrix4().makeTranslation(22,4,0);
+ const mesh={name:'21',isInstancedMesh:true,count:1,getMatrixAt:(i,m)=>m.copy(matrix)};
+ const chunk={loaded:true,position:new THREE.Vector3(),children:[mesh]};
+ const world={children:[chunk],chunkSize:{width:32,height:80},getChunk:()=>chunk,getBlockId:()=>0,hydrology:{regionalLava:{cells:new Map()}}};
+ const lamps=new TorchLighting(new THREE.Scene(),world),p={x:0,y:4,z:0};
+ assert.equal(TORCH_ACTIVATION,28);assert.equal(TORCH_RANGE,12);
+ lamps.update(p,0);lamps.update(p,250);lamps.update(p,500);
+ assert.ok(lamps.pool[0].visible&&lamps.pool[0].intensity>0);
+ assert.equal(lamps.pool[0].distance,12);assert.equal(lamps.pool[0].position.x,22);
+ mesh.count=0;lamps.update(p,900);lamps.update(p,1150);
+ assert.ok(lamps.pool.every(l=>!l.visible));
+ mesh.count=1;lamps.update(p,1500);world.hydrology.regionalLava.cells=new Map();mesh.count=0;
+ lamps.update(p,1510);assert.ok(lamps.pool.every(l=>!l.visible));
+});
