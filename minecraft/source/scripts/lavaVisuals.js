@@ -137,10 +137,10 @@ export function visibleSteamPuff(e,offset,isOpen){
   if(!isOpen(Math.round(e.x+dx*j/steps),Math.round(y),Math.round(e.z+dz*j/steps)))return null;
  return [x,y,z];
 }
-export function hotRockLightCandidate(s,position,isOpen){
+export function hotRockLightCandidate(s,position,isOpen,maxDistance=10){
  if(!Number.isFinite(s.temperature)||s.temperature<550)return null;
  const d=(s.x-position.x)**2+(s.y-position.y)**2+(s.z-position.z)**2;
- if(d>100)return null;
+ if(d>maxDistance*maxDistance)return null;
  let best=null,dist=Infinity;
  for(const [dx,dy,dz] of [[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,-1,0]]){
   const x=s.x+dx,y=s.y+dy,z=s.z+dz;
