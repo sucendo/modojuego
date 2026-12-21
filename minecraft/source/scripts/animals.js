@@ -29,6 +29,14 @@ function createModel(type){
     if(type==='cow'){
       part(g,0x43332f,[.24,.22,.30],[.22,.20,.31]);
       part(g,0x43332f,[-.28,-.13,-.10],[.18,.25,.35]);
+      // Larger bovine silhouette, broad muzzle, ears and short horns.
+      part(g,0xb69b87,[0,-.015,-.89],[.43,.25,.20]);
+      for(const side of [-1,1]){
+        part(g,p.head,[side*.32,.28,-.57],[.20,.12,.19]);
+        part(g,0xe4d8b8,[side*.23,.47,-.57],[.10,.23,.12]);
+        part(g,p.face,[side*.11,-.015,-.995],[.055,.055,.025]);
+      }
+      g.scale.setScalar(1.5);
     }
     if(type==='sheep')for(const x of [-.30,.30])part(g,0xf8f5e9,[x,.34,.08],[.29,.23,.91]);
   }
@@ -76,7 +84,7 @@ export class Animals {
           const types=this.world.type==='snow'?['sheep','chicken']:this.world.type==='jungle'?['pig','chicken','cow']:TYPES;
           const type=types[Math.floor(randomFrom(x,z,26)*types.length)];
           const {group:mesh,legs}=createModel(type);
-          mesh.position.set(x,top+1.35,z);mesh.rotation.y=randomFrom(x,z,38)*Math.PI*2;
+          mesh.position.set(x,top+1.35+(type==='cow'?.365:0),z);mesh.rotation.y=randomFrom(x,z,38)*Math.PI*2;
           mesh.userData.animalId=id;
           this.group.add(mesh);
           this.entries.set(id,{id,type,mesh,legs,base:mesh.position.clone(),phase:randomFrom(x,z,47)*10,angle:mesh.rotation.y});
