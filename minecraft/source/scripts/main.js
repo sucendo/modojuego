@@ -28,6 +28,7 @@ import { DistantTerrain } from './distantTerrain.js';
 import { updateWaterAnimation } from './waterVisuals.js';
 import {updateLavaAnimation} from './lavaVisuals.js';
 import {LavaLighting} from './lavaLighting.js';
+import {LightingDiagnostics} from './lightingDiagnostics.js';
 import { EnvironmentVisuals, UnderwaterVision } from './environmentVisuals.js';
 import {WaterImpactVisuals} from './waterImpactVisuals.js';
 import {playerTouchesLava} from './lavaContact.js';
@@ -67,6 +68,7 @@ const player = new Player(scene, world);
 const physics = new Physics(scene);
 const torchLighting = new TorchLighting(scene,world);
 const lavaLighting=new LavaLighting(scene,world);
+const lightingDiagnostics=new LightingDiagnostics(lavaLighting,torchLighting);
 const animals = new Animals(scene,world);
 player.animals=animals;
 // The save manager generates the active world once after restoring its seed.
@@ -219,7 +221,7 @@ function animate() {
   lavaLighting.update(player.position,currentTime,performancePanel.quality,weather);
   diagnostics.end('lightingAndFog',phase);phase=diagnostics.begin();
   distantTerrain.update(player.position,dt,weather);diagnostics.end('distantTerrain',phase);phase=diagnostics.begin();
-  torchLighting.update(player.position,currentTime);diagnostics.end('torches',phase);phase=diagnostics.begin();
+  torchLighting.update(player.position,currentTime);lightingDiagnostics.update(currentTime,player.position);diagnostics.end('torches',phase);phase=diagnostics.begin();
   environmentVisuals.update(dt,player.position);diagnostics.end('environmentMeshes',phase);phase=diagnostics.begin();
   waterImpacts.update(dt,player.position,currentTime*.001,performancePanel.quality,performancePanel.renderLevel,player.controls.isLocked);diagnostics.end('waterImpacts',phase);phase=diagnostics.begin();
   underwaterVision.update(player.controls.isLocked ? player.camera : orbitCamera);
