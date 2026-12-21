@@ -72,7 +72,13 @@ function createModel(type,variant){
     if(type==='sheep')for(const x of [-.30,.30])part(g,0xf8f5e9,[x,.34,.08],[.29,.23,.91]);
   }
   // simple pixel eyes
-  for(const x of [-.13,.13])part(g,0x202022,[x,.26,type==='chicken' ? -.56 : -.86],[.07,.08,.08]);
+  if(type==='cow'){
+    // Keep eyes fully ahead of the head and the Highland/yak fringe.
+    const eyeZ=p.shaggy ? -.956 : -.896;
+    for(const x of [-.17,.17])part(g,0x202022,[x,.26,eyeZ],[.09,.10,.08]);
+  }else{
+    for(const x of [-.13,.13])part(g,0x202022,[x,.26,type==='chicken' ? -.56 : -.86],[.07,.08,.08]);
+  }
   return {group:g,legs};
 }
 function randomFrom(...values){
