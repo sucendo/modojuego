@@ -31,7 +31,7 @@ import {LavaLighting} from './lavaLighting.js';
 import { EnvironmentVisuals, UnderwaterVision } from './environmentVisuals.js';
 import {WaterImpactVisuals} from './waterImpactVisuals.js';
 import {playerTouchesLava} from './lavaContact.js';
-import {rememberSafePosition,findSafeRespawn} from './safeRespawn.js';
+import {rememberSafePosition,findSafeRespawn,raisedRespawn} from './safeRespawn.js';
 import {ENVIRONMENT_LIMIT,WATER_HISTORY_LIMIT,SNOW_HISTORY_LIMIT} from './waterEnvironment.js';
 import {PerformanceCapture} from './performanceCapture.js';
 import packageInfo from '../package.json';
@@ -166,7 +166,7 @@ function animate() {
     diagnostics.end('physics',phase);phase=diagnostics.begin();
     if((world.type==='lava'||world.regions?.volcanoVersion===1&&world.regions.regions.some(r=>r.id==='volcanic')) && playerTouchesLava(world,player)){
       const point=findSafeRespawn(world,player,physics);
-      player.respawn(point??player.respawnPoint);
+      player.respawn(raisedRespawn(world,player,physics,point??player.respawnPoint));
       player.safePositionElapsed=0;
       saves.progress.resetMovement(player.position);
       saves.markDirty();

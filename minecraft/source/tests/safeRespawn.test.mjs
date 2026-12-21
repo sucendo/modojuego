@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isSafeRespawn,rememberSafePosition,findSafeRespawn} from '../scripts/safeRespawn.js';
+import {isSafeRespawn,rememberSafePosition,findSafeRespawn,raisedRespawn} from '../scripts/safeRespawn.js';
 import {staticLavaColumn} from '../scripts/lavaContact.js';
 function fixture(){
  const chunk={loaded:true,position:{x:0,z:0},waterColumns:Array(1024).fill(null),hydrologyGround:new Float32Array(1024).fill(10.5)};
@@ -35,4 +35,19 @@ test('no recorded history: finds a nearby safe floor and does not change the bed
  assert.ok(p&&Math.hypot(p[0]-10,p[2]-10)<=3);
  assert.ok(isSafeRespawn(world,player,physics,p));
  assert.deepEqual(player.respawnPoint,[31,40,31]);
+});
+
+test('respawn drops ten blocks in open air and stops below the first ceiling',()=>{
+ const {world,physics,player,edits}=fixture(),p=[10,12.25,10];
+ assert.deepEqual(raisedRespawn(world,player,physics,p),[10,22.25,10]);
+ edits.set('10,14,10',19);
+ const q=raisedRespawn(world,player,physics,p);
+ assert.ok(q[1]>p[1]&&q[1]<13.5);
+ edits.set('10,13,10',19);
+ assert.ok(raisedRespawn(world,player,physics,p)[1]<12.5);
+});
+test('unsafe or unloaded fallback is never raised',()=>{
+ const {world,physics,player,chunk}=fixture(),p=[10,12.25,10];
+ chunk.loaded=false;
+ assert.deepEqual(raisedRespawn(world,player,physics,p),p);
 });

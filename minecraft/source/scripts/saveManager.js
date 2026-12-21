@@ -391,15 +391,17 @@ export class SaveManager {
       if(SPAWN_GROUND_IDS.has(world.getBlockId(32,y,32))){surface=y;break;}
     }
     if(surface<0)return;
-    const height=Math.min(V10_HEIGHT-2,surface+4);
+    const ground=surface+.5+this.player.height+.001;
+    const height=Math.min(world.chunkSize.height-.55,ground+10);
     const spawn=[32,height,32];
+    const landing=[32,ground,32];
     this.player.position.fromArray(spawn);
-    this.player.respawnPoint=[...spawn];
+    this.player.respawnPoint=[...landing];
     this.player.lastSafePosition=null;
     this.player.recentSafePositions=[];
     this.player.safePositionElapsed=0;
     this.progress.resetMovement(this.player.position);
-    if(snapshot){snapshot.player.position=[...spawn];snapshot.player.respawnPoint=[...spawn];delete snapshot.player.lastSafePosition;}
+    if(snapshot){snapshot.player.position=[...spawn];snapshot.player.respawnPoint=[...landing];delete snapshot.player.lastSafePosition;}
   }
 
   markDirty() { this.dirty = true; }
