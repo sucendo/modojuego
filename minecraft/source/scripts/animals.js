@@ -94,7 +94,7 @@ const bovineHabitats={
   Temperate:[['brown',5],['spotted',5],['white',2],['black_bull',1],['aurochs',.2]],
   Tundra:[['highland',5],['yak',3]], Jungle:[['zebu',1]], Desert:[], Volcanic:[]
 };
-function chooseBovine(habitat,roll){
+export function chooseBovine(habitat,roll){
   const pool=bovineHabitats[habitat]||[];
   let target=roll*pool.reduce((sum,row)=>sum+row[1],0);
   for(const [id,weight] of pool){target-=weight;if(target<0)return bovineVariants.find(v=>v.id===id);}
