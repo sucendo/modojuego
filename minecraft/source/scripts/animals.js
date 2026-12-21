@@ -5,6 +5,12 @@ const palette={
   pig:{body:0xe49fa1,head:0xe8afb1,leg:0xd68a8f,face:0x874d55},
   chicken:{body:0xf1eee1,head:0xf5efe3,leg:0xe9a440,face:0xe39825}
 };
+const bovineVariants=[
+  {id:'brown',body:0x98603b,head:0x875032,leg:0x68402c,face:0x382820,scale:1.5},
+  {id:'spotted',body:0xf2eee3,head:0xe9e4da,leg:0x403b37,face:0x302823,scale:1.5,spots:true},
+  {id:'white',body:0xeee9db,head:0xe3dac8,leg:0xb5aa98,face:0x51443b,scale:1.5},
+  {id:'black_bull',body:0x292827,head:0x242322,leg:0x222120,face:0x151515,scale:1.8,bull:true}
+];
 const materials={};
 const geometry=new THREE.BoxGeometry(1,1,1);
 function material(color){if(!materials[color])materials[color]=new THREE.MeshLambertMaterial({color});return materials[color];}
@@ -12,8 +18,8 @@ function part(parent,color,position,size){
   const mesh=new THREE.Mesh(geometry,material(color));mesh.position.set(...position);mesh.scale.set(...size);mesh.castShadow=true;mesh.receiveShadow=true;
   parent.add(mesh);return mesh;
 }
-function createModel(type){
-  const g=new THREE.Group(),p=palette[type],legs=[];
+function createModel(type,variant){
+  const g=new THREE.Group(),p=variant||palette[type],legs=[];
   if(type==='chicken'){
     part(g,p.body,[0,0,0],[.63,.60,.75]);
     part(g,p.head,[0,.38,-.33],[.45,.44,.44]);
@@ -27,16 +33,19 @@ function createModel(type){
     else part(g,p.face,[0,-.02,-.87],[.35,.22,.10]);
     for(const x of [-.28,.28])for(const z of [-.34,.38])legs.push(part(g,p.leg,[x,-.48,z],[.19,.49,.19]));
     if(type==='cow'){
-      part(g,0x43332f,[.24,.22,.30],[.22,.20,.31]);
-      part(g,0x43332f,[-.28,-.13,-.10],[.18,.25,.35]);
+      if(p.spots){
+        part(g,0x302c29,[.405,.10,.27],[.025,.40,.48]);
+        part(g,0x302c29,[-.405,-.08,-.14],[.025,.38,.42]);
+        part(g,0x302c29,[.12,.365,.15],[.34,.025,.42]);
+      }
       // Larger bovine silhouette, broad muzzle, ears and short horns.
       part(g,0xb69b87,[0,-.015,-.89],[.43,.25,.20]);
       for(const side of [-1,1]){
         part(g,p.head,[side*.32,.28,-.57],[.20,.12,.19]);
-        part(g,0xe4d8b8,[side*.23,.47,-.57],[.10,.23,.12]);
+        part(g,0xe4d8b8,[side*(p.bull?.34:.23),p.bull?.52:.47,-.57],[p.bull?.32:.10,p.bull?.30:.23,.12]);
         part(g,p.face,[side*.11,-.015,-.995],[.055,.055,.025]);
       }
-      g.scale.setScalar(1.5);
+      g.scale.setScalar(p.scale||1.5);
     }
     if(type==='sheep')for(const x of [-.30,.30])part(g,0xf8f5e9,[x,.34,.08],[.29,.23,.91]);
   }
@@ -83,11 +92,12 @@ export class Animals {
         if(!this.entries.has(id)){
           const types=this.world.type==='snow'?['sheep','chicken']:this.world.type==='jungle'?['pig','chicken','cow']:TYPES;
           const type=types[Math.floor(randomFrom(x,z,26)*types.length)];
-          const {group:mesh,legs}=createModel(type);
-          mesh.position.set(x,top+1.35+(type==='cow'?.365:0),z);mesh.rotation.y=randomFrom(x,z,38)*Math.PI*2;
+          const variant=type==='cow'?bovineVariants[Math.floor(randomFrom(x,z,93,this.world.params.seed)*bovineVariants.length)]:null;
+          const {group:mesh,legs}=createModel(type,variant);
+          mesh.position.set(x,top+1.35+(variant?(variant.scale-1)*.73:0),z);mesh.rotation.y=randomFrom(x,z,38)*Math.PI*2;
           mesh.userData.animalId=id;
           this.group.add(mesh);
-          this.entries.set(id,{id,type,mesh,legs,base:mesh.position.clone(),phase:randomFrom(x,z,47)*10,angle:mesh.rotation.y});
+          this.entries.set(id,{id,type,variant:variant?.id,mesh,legs,base:mesh.position.clone(),phase:randomFrom(x,z,47)*10,angle:mesh.rotation.y});
           this.onSpotted(type);
         }
       }
