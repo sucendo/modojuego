@@ -65,3 +65,20 @@ export function findSafeRespawn(world,player,physics){
  for(const p of newest)if(valid(p)&&isSafeRespawn(world,player,physics,p))return [...p];
  return null;
 }
+
+ // Lift only above a verified safe landing, sweeping the entire vertical path.
+export function raisedRespawn(world,player,physics,p){
+ if(!isSafeRespawn(world,player,physics,p))return p;
+ const [x,y,z]=p,r=player.radius??.5;
+ let lift=Math.max(0,Math.min(4,world.chunkSize.height-.55-y));
+ const swept=pose(player,[x,y+lift,z]);swept.height+=lift;
+ for(const b of physics.broadPhase(swept,world)){
+  if(!overlap(x,z,r,b))continue;
+  const h=b.hitbox??{halfX:.5,halfY:.5,halfZ:.5};
+  const bottom=b.y+(h.offsetY||0)-h.halfY,top=bottom+2*h.halfY;
+  if(top>y-player.height+.015&&bottom>=y-.015)lift=Math.min(lift,Math.max(0,bottom-y-.05));
+ }
+ const result=[x,y+lift,z];
+ const danger=pose(player,result,r+.35);danger.height+=lift+.12;
+ return playerTouchesLava(world,danger)?p:result;
+}
