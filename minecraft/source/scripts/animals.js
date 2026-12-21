@@ -1,10 +1,23 @@
 import * as THREE from 'three';
+import {regionAt} from './worldRegions.js';
+import {SimplexNoise} from 'three/addons/math/SimplexNoise.js';
+import {RNG} from './rng.js';
 const palette={
   sheep:{body:0xe8e5d9,head:0xd2c8af,leg:0x756d5d,face:0x443f3b},
   cow:{body:0xcfc4b4,head:0xa18e7c,leg:0x695144,face:0x302823},
   pig:{body:0xe49fa1,head:0xe8afb1,leg:0xd68a8f,face:0x874d55},
   chicken:{body:0xf1eee1,head:0xf5efe3,leg:0xe9a440,face:0xe39825}
 };
+const bovineVariants=[
+  {id:'brown',body:0x98603b,head:0x875032,leg:0x68402c,face:0x382820,scale:1.5},
+  {id:'spotted',body:0xf2eee3,head:0xe9e4da,leg:0x403b37,face:0x302823,scale:1.5,spots:true},
+  {id:'white',body:0xeee9db,head:0xe3dac8,leg:0xb5aa98,face:0x51443b,scale:1.5},
+  {id:'black_bull',body:0x292827,head:0x242322,leg:0x222120,face:0x151515,scale:1.8,bull:true},
+  {id:'highland',body:0xa45b2c,head:0x9b5025,leg:0x73401e,face:0x473024,scale:1.6,shaggy:true,longHorns:true},
+  {id:'zebu',body:0xcac5b9,head:0xb6b0a5,leg:0x9c958b,face:0x514b44,scale:1.55,hump:true,longEars:true},
+  {id:'yak',body:0x392d26,head:0x302620,leg:0x29221e,face:0x201c19,scale:1.75,shaggy:true,longHorns:true},
+  {id:'aurochs',body:0x48392e,head:0x352a23,leg:0x30251e,face:0x201b17,scale:2.0,bull:true,longHorns:true}
+];
 const materials={};
 const geometry=new THREE.BoxGeometry(1,1,1);
 function material(color){if(!materials[color])materials[color]=new THREE.MeshLambertMaterial({color});return materials[color];}
@@ -12,8 +25,8 @@ function part(parent,color,position,size){
   const mesh=new THREE.Mesh(geometry,material(color));mesh.position.set(...position);mesh.scale.set(...size);mesh.castShadow=true;mesh.receiveShadow=true;
   parent.add(mesh);return mesh;
 }
-function createModel(type){
-  const g=new THREE.Group(),p=palette[type],legs=[];
+function createModel(type,variant){
+  const g=new THREE.Group(),p=variant||palette[type],legs=[];
   if(type==='chicken'){
     part(g,p.body,[0,0,0],[.63,.60,.75]);
     part(g,p.head,[0,.38,-.33],[.45,.44,.44]);
@@ -27,8 +40,34 @@ function createModel(type){
     else part(g,p.face,[0,-.02,-.87],[.35,.22,.10]);
     for(const x of [-.28,.28])for(const z of [-.34,.38])legs.push(part(g,p.leg,[x,-.48,z],[.19,.49,.19]));
     if(type==='cow'){
-      part(g,0x43332f,[.24,.22,.30],[.22,.20,.31]);
-      part(g,0x43332f,[-.28,-.13,-.10],[.18,.25,.35]);
+      if(p.spots){
+        part(g,0x302c29,[.405,.10,.27],[.025,.40,.48]);
+        part(g,0x302c29,[-.405,-.08,-.14],[.025,.38,.42]);
+        part(g,0x302c29,[.12,.365,.15],[.34,.025,.42]);
+      }
+      // Larger bovine silhouette, broad muzzle, ears and short horns.
+      part(g,0xb69b87,[0,-.015,-.89],[.43,.25,.20]);
+      for(const side of [-1,1]){
+        part(g,p.head,[side*.32,.28,-.57],[.20,.12,.19]);
+        part(g,0xe4d8b8,[side*(p.bull?.34:.23),p.bull?.52:.47,-.57],[p.bull?.32:.10,p.bull?.30:.23,.12]);
+        part(g,p.face,[side*.11,-.015,-.995],[.055,.055,.025]);
+      }
+      if(p.shaggy){
+        for(const side of [-1,1]){
+          for(let i=0;i<4;i++)part(g,p.body,[side*.39,-.27,-.32+i*.25],[.16,.48,.26]);
+        }
+        part(g,p.head,[0,.30,-.85],[.46,.29,.12]);
+      }
+      if(p.hump){
+        part(g,p.body,[0,.43,-.25],[.55,.40,.48]);
+        part(g,p.head,[0,-.22,-.48],[.18,.40,.25]);
+      }
+      if(p.longEars)for(const side of [-1,1])part(g,p.head,[side*.39,.15,-.57],[.18,.30,.15]);
+      if(p.longHorns)for(const side of [-1,1]){
+        part(g,0xe4d8b8,[side*.43,.48,-.57],[.32,.12,.13]);
+        part(g,0xe4d8b8,[side*.57,.60,-.57],[.11,.25,.12]);
+      }
+      g.scale.setScalar(p.scale||1.5);
     }
     if(type==='sheep')for(const x of [-.30,.30])part(g,0xf8f5e9,[x,.34,.08],[.29,.23,.91]);
   }
@@ -41,6 +80,25 @@ function randomFrom(...values){
   for(const value of values){seed=Math.imul(seed ^ (value|0),16777619)>>>0;}
   seed ^= seed>>>16;seed=Math.imul(seed,2246822507)>>>0;seed^=seed>>>13;
   return (seed>>>0)/4294967296;
+}
+const bovineHabitats={
+  snowMountain:[['yak',6],['highland',4]], tundra:[['yak',3],['highland',1]],
+  taiga:[['highland',7],['yak',1]], dryMountain:[['zebu',1]],
+  temperate:[['brown',6],['spotted',4],['aurochs',.3]],
+  prairie:[['brown',5],['spotted',6],['white',2]],
+  steppe:[['brown',4],['white',4],['black_bull',1]],
+  mediterranean:[['brown',4],['white',4],['black_bull',2],['aurochs',.2]],
+  savanna:[['zebu',8],['white',2]], jungle:[['zebu',1]],
+  swamp:[['spotted',3],['brown',1]], islands:[['brown',3],['spotted',3]],
+  desert:[], canyon:[], volcanic:[], glacier:[],
+  Temperate:[['brown',5],['spotted',5],['white',2],['black_bull',1],['aurochs',.2]],
+  Tundra:[['highland',5],['yak',3]], Jungle:[['zebu',1]], Desert:[], Volcanic:[]
+};
+export function chooseBovine(habitat,roll){
+  const pool=bovineHabitats[habitat]||[];
+  let target=roll*pool.reduce((sum,row)=>sum+row[1],0);
+  for(const [id,weight] of pool){target-=weight;if(target<0)return bovineVariants.find(v=>v.id===id);}
+  return null;
 }
 const SURFACE=new Set([1,2,8,10,14,19]);
 const TYPES=['sheep','cow','pig','chicken'];
@@ -55,6 +113,7 @@ export class Animals {
     const cx=Math.floor(player.x/this.world.chunkSize.width);
     const cz=Math.floor(player.z/this.world.chunkSize.width);
     const wanted=new Set();
+    const simplex=new SimplexNoise(new RNG(this.world.params.seed));
     if(this.world.type!=='lava')for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
       const chunk=this.world.getChunk(cx+dx,cz+dz);
       if(!chunk?.loaded)continue;
@@ -73,13 +132,18 @@ export class Animals {
         if(top < 0 || top <=this.world.params.terrain.waterOffset)continue;
         wanted.add(id);
         if(!this.entries.has(id)){
-          const types=this.world.type==='snow'?['sheep','chicken']:this.world.type==='jungle'?['pig','chicken','cow']:TYPES;
+          const region=chunk.regions?regionAt(chunk.regions,this.world.params.seed,x,z):null;
+          const habitat=region?.id??chunk.getBiome(simplex,localX,localZ);
+          const variantCandidate=chooseBovine(habitat,randomFrom(x,z,93,this.world.params.seed));
+          const originalTypes=this.world.type==='snow'?['sheep','chicken','cow']:this.world.type==='jungle'?['pig','chicken','cow']:TYPES;
+          const types=variantCandidate?originalTypes:originalTypes.filter(t=>t!=='cow');
           const type=types[Math.floor(randomFrom(x,z,26)*types.length)];
-          const {group:mesh,legs}=createModel(type);
-          mesh.position.set(x,top+1.35,z);mesh.rotation.y=randomFrom(x,z,38)*Math.PI*2;
+          const variant=type==='cow'?variantCandidate:null;
+          const {group:mesh,legs}=createModel(type,variant);
+          mesh.position.set(x,top+1.35+(variant?(variant.scale-1)*.73:0),z);mesh.rotation.y=randomFrom(x,z,38)*Math.PI*2;
           mesh.userData.animalId=id;
           this.group.add(mesh);
-          this.entries.set(id,{id,type,mesh,legs,base:mesh.position.clone(),phase:randomFrom(x,z,47)*10,angle:mesh.rotation.y});
+          this.entries.set(id,{id,type,variant:variant?.id,mesh,legs,base:mesh.position.clone(),phase:randomFrom(x,z,47)*10,angle:mesh.rotation.y});
           this.onSpotted(type);
         }
       }
