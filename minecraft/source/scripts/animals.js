@@ -9,7 +9,11 @@ const bovineVariants=[
   {id:'brown',body:0x98603b,head:0x875032,leg:0x68402c,face:0x382820,scale:1.5},
   {id:'spotted',body:0xf2eee3,head:0xe9e4da,leg:0x403b37,face:0x302823,scale:1.5,spots:true},
   {id:'white',body:0xeee9db,head:0xe3dac8,leg:0xb5aa98,face:0x51443b,scale:1.5},
-  {id:'black_bull',body:0x292827,head:0x242322,leg:0x222120,face:0x151515,scale:1.8,bull:true}
+  {id:'black_bull',body:0x292827,head:0x242322,leg:0x222120,face:0x151515,scale:1.8,bull:true},
+  {id:'highland',body:0xa45b2c,head:0x9b5025,leg:0x73401e,face:0x473024,scale:1.6,shaggy:true,longHorns:true},
+  {id:'zebu',body:0xcac5b9,head:0xb6b0a5,leg:0x9c958b,face:0x514b44,scale:1.55,hump:true,longEars:true},
+  {id:'yak',body:0x392d26,head:0x302620,leg:0x29221e,face:0x201c19,scale:1.75,shaggy:true,longHorns:true},
+  {id:'aurochs',body:0x48392e,head:0x352a23,leg:0x30251e,face:0x201b17,scale:2.0,bull:true,longHorns:true}
 ];
 const materials={};
 const geometry=new THREE.BoxGeometry(1,1,1);
@@ -44,6 +48,21 @@ function createModel(type,variant){
         part(g,p.head,[side*.32,.28,-.57],[.20,.12,.19]);
         part(g,0xe4d8b8,[side*(p.bull?.34:.23),p.bull?.52:.47,-.57],[p.bull?.32:.10,p.bull?.30:.23,.12]);
         part(g,p.face,[side*.11,-.015,-.995],[.055,.055,.025]);
+      }
+      if(p.shaggy){
+        for(const side of [-1,1]){
+          for(let i=0;i<4;i++)part(g,p.body,[side*.39,-.27,-.32+i*.25],[.16,.48,.26]);
+        }
+        part(g,p.head,[0,.30,-.85],[.46,.29,.12]);
+      }
+      if(p.hump){
+        part(g,p.body,[0,.43,-.25],[.55,.40,.48]);
+        part(g,p.head,[0,-.22,-.48],[.18,.40,.25]);
+      }
+      if(p.longEars)for(const side of [-1,1])part(g,p.head,[side*.39,.15,-.57],[.18,.30,.15]);
+      if(p.longHorns)for(const side of [-1,1]){
+        part(g,0xe4d8b8,[side*.43,.48,-.57],[.32,.12,.13]);
+        part(g,0xe4d8b8,[side*.57,.60,-.57],[.11,.25,.12]);
       }
       g.scale.setScalar(p.scale||1.5);
     }
