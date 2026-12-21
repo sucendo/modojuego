@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import {regionAt} from './worldRegions.js';
+import {SimplexNoise} from 'three/addons/math/SimplexNoise.js';
+import {RNG} from './rng.js';
 const palette={
   sheep:{body:0xe8e5d9,head:0xd2c8af,leg:0x756d5d,face:0x443f3b},
   cow:{body:0xcfc4b4,head:0xa18e7c,leg:0x695144,face:0x302823},
@@ -78,6 +81,25 @@ function randomFrom(...values){
   seed ^= seed>>>16;seed=Math.imul(seed,2246822507)>>>0;seed^=seed>>>13;
   return (seed>>>0)/4294967296;
 }
+const bovineHabitats={
+  snowMountain:[['yak',6],['highland',4]], tundra:[['yak',3],['highland',1]],
+  taiga:[['highland',7],['yak',1]], dryMountain:[['zebu',1]],
+  temperate:[['brown',6],['spotted',4],['aurochs',.3]],
+  prairie:[['brown',5],['spotted',6],['white',2]],
+  steppe:[['brown',4],['white',4],['black_bull',1]],
+  mediterranean:[['brown',4],['white',4],['black_bull',2],['aurochs',.2]],
+  savanna:[['zebu',8],['white',2]], jungle:[['zebu',1]],
+  swamp:[['spotted',3],['brown',1]], islands:[['brown',3],['spotted',3]],
+  desert:[], canyon:[], volcanic:[], glacier:[],
+  Temperate:[['brown',5],['spotted',5],['white',2],['black_bull',1],['aurochs',.2]],
+  Tundra:[['highland',5],['yak',3]], Jungle:[['zebu',1]], Desert:[], Volcanic:[]
+};
+function chooseBovine(habitat,roll){
+  const pool=bovineHabitats[habitat]||[];
+  let target=roll*pool.reduce((sum,row)=>sum+row[1],0);
+  for(const [id,weight] of pool){target-=weight;if(target<0)return bovineVariants.find(v=>v.id===id);}
+  return null;
+}
 const SURFACE=new Set([1,2,8,10,14,19]);
 const TYPES=['sheep','cow','pig','chicken'];
 export class Animals {
@@ -91,6 +113,7 @@ export class Animals {
     const cx=Math.floor(player.x/this.world.chunkSize.width);
     const cz=Math.floor(player.z/this.world.chunkSize.width);
     const wanted=new Set();
+    const simplex=new SimplexNoise(new RNG(this.world.params.seed));
     if(this.world.type!=='lava')for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
       const chunk=this.world.getChunk(cx+dx,cz+dz);
       if(!chunk?.loaded)continue;
@@ -109,9 +132,13 @@ export class Animals {
         if(top < 0 || top <=this.world.params.terrain.waterOffset)continue;
         wanted.add(id);
         if(!this.entries.has(id)){
-          const types=this.world.type==='snow'?['sheep','chicken']:this.world.type==='jungle'?['pig','chicken','cow']:TYPES;
+          const region=chunk.regions?regionAt(chunk.regions,this.world.params.seed,x,z):null;
+          const habitat=region?.id??chunk.getBiome(simplex,localX,localZ);
+          const variantCandidate=chooseBovine(habitat,randomFrom(x,z,93,this.world.params.seed));
+          const originalTypes=this.world.type==='snow'?['sheep','chicken','cow']:this.world.type==='jungle'?['pig','chicken','cow']:TYPES;
+          const types=variantCandidate?originalTypes:originalTypes.filter(t=>t!=='cow');
           const type=types[Math.floor(randomFrom(x,z,26)*types.length)];
-          const variant=type==='cow'?bovineVariants[Math.floor(randomFrom(x,z,93,this.world.params.seed)*bovineVariants.length)]:null;
+          const variant=type==='cow'?variantCandidate:null;
           const {group:mesh,legs}=createModel(type,variant);
           mesh.position.set(x,top+1.35+(variant?(variant.scale-1)*.73:0),z);mesh.rotation.y=randomFrom(x,z,38)*Math.PI*2;
           mesh.userData.animalId=id;
