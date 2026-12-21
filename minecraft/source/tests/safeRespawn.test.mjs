@@ -37,9 +37,9 @@ test('no recorded history: finds a nearby safe floor and does not change the bed
  assert.deepEqual(player.respawnPoint,[31,40,31]);
 });
 
-test('respawn drops four blocks in open air and stops below the first ceiling',()=>{
+test('respawn drops ten blocks in open air and stops below the first ceiling',()=>{
  const {world,physics,player,edits}=fixture(),p=[10,12.25,10];
- assert.deepEqual(raisedRespawn(world,player,physics,p),[10,16.25,10]);
+ assert.deepEqual(raisedRespawn(world,player,physics,p),[10,22.25,10]);
  edits.set('10,14,10',19);
  const q=raisedRespawn(world,player,physics,p);
  assert.ok(q[1]>p[1]&&q[1]<13.5);
