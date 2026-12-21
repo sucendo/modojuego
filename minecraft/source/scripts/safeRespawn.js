@@ -70,7 +70,7 @@ export function findSafeRespawn(world,player,physics){
 export function raisedRespawn(world,player,physics,p){
  if(!isSafeRespawn(world,player,physics,p))return p;
  const [x,y,z]=p,r=player.radius??.5;
- let lift=Math.max(0,Math.min(4,world.chunkSize.height-.55-y));
+ let lift=Math.max(0,Math.min(10,world.chunkSize.height-.55-y));
  const swept=pose(player,[x,y+lift,z]);swept.height+=lift;
  for(const b of physics.broadPhase(swept,world)){
   if(!overlap(x,z,r,b))continue;
