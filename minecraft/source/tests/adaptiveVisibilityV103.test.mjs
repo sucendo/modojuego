@@ -178,3 +178,17 @@ test('world forwards chunk edits in world coordinates and clears cache on regene
  assert.equal(events[0].minX,-w+2);assert.equal(events[0].maxZ,w+3);assert.equal(events[0].minY,7);
  cache.cache.set('sentinel',{});world.generate(false,{x:0,y:20,z:0});assert.equal(cache.cache.size,0);
 });
+
+test('chunk light invalidation follows availability rather than fade target',()=>{
+ const World=loadWorldWithStubs(),world=new World();world.asyncLoading=false;
+ world.generate(false,{x:0,y:20,z:0});
+ const events=[];world.voxelLightRegions.invalidateChunk=(x,z)=>events.push(x+','+z);
+ for(let i=0;i<10;i++)world.updateTransitions(.1);
+ world.setAdaptiveDrawDistance(2);world.update({position:{x:0,y:20,z:0}});
+ assert.equal(events.length,0);
+ for(let i=0;i<10;i++)world.updateTransitions(.1);
+ assert.ok(events.includes('3,3'));assert.ok(events.includes('-3,-3'));
+ assert.ok(!world.getChunk(3,3));
+ events.length=0;world.setAdaptiveDrawDistance(3);world.update({position:{x:0,y:20,z:0}});
+ assert.ok(events.includes('3,3'));assert.ok(world.getChunk(3,3).loaded);
+});
