@@ -659,7 +659,11 @@ export class HydrologyEngine {
         }
       }
       if (needsWaterMeshRefresh(chunk.waterColumns[index], next)) changed = true;
+      const previous=chunk.waterColumns[index];
       chunk.waterColumns[index] = next;
+      if(this.world.voxelLightRegions?.cache.size && (previous?.kind==='lava'||next?.kind==='lava'||previous?.depth!==next?.depth||previous?.bed!==next?.bed)){
+        this.world.voxelLightRegions.invalidate({minX:x0+x,maxX:x0+x,minY:0,maxY:this.world.chunkSize.height-1,minZ:z0+z,maxZ:z0+z});
+      }
     }
     if (changed||forceMesh) {
       this.basins.meshQueue.add(chunk);
