@@ -29,10 +29,19 @@ export class StableLightPool{
    if(free)free.wanted=t;
   }
  }
- tick(now,pulse=()=>1){
+ tick(now,pulse=()=>1,isValid=()=>true){
   const dt=this.last===null?16:Math.max(0,Math.min(250,now-this.last));this.last=now;
+  let invalidated=false;
   for(let i=0;i<this.slots.length;i++){
    const s=this.slots[i],l=this.lights[i];
+   // Physical invalidation is unlike a ranking change: never fade an absent or
+   // occluded emitter. Keep a different valid replacement in its slot.
+   const samePoint=s.current&&s.wanted&&s.current.key===s.wanted.key&&
+    s.current.x===s.wanted.x&&s.current.y===s.wanted.y&&s.current.z===s.wanted.z;
+   const wantedValid=!s.wanted||isValid(s.wanted);
+   const currentValid=!s.current||(samePoint?wantedValid:isValid(s.current));
+   if(!wantedValid){s.wanted=null;invalidated=true;}
+   if(!currentValid){s.current=null;s.fade=0;invalidated=true;}
    if(s.current&&s.current.key!==s.wanted?.key){
     s.fade=Math.max(0,s.fade-dt/LIGHT_FADE_OUT_MS);
     if(s.fade===0)s.current=null;
@@ -40,10 +49,16 @@ export class StableLightPool{
    if(!s.current&&s.wanted){s.current={...s.wanted};s.fade=0;}
    if(s.current&&s.current.key===s.wanted?.key){
     const a=1-Math.exp(-dt/420),p=s.current,t=s.wanted;
+    const oldX=p.x,oldY=p.y,oldZ=p.z;
     for(const k of ['x','y','z','range','intensity','activationWeight']){
      const v=t[k]??1;p[k]=mix(p[k]??v,v,a);
     }
-    p.color=t.color;s.fade=Math.min(1,s.fade+dt/LIGHT_FADE_IN_MS);
+    p.color=t.color;
+    // A moving source must not interpolate through an opaque voxel.
+    if((p.x!==oldX||p.y!==oldY||p.z!==oldZ)&&!isValid(p)){
+     s.current={...t};s.fade=0;
+    }
+    s.fade=Math.min(1,s.fade+dt/LIGHT_FADE_IN_MS);
    }
    const p=s.current;
    l.visible=!!p&&s.fade>.001;l.intensity=0;
@@ -52,5 +67,6 @@ export class StableLightPool{
     l.intensity=p.intensity*ease(s.fade)*(p.activationWeight??1)*pulse(p,now);
    }
   }
+  return invalidated;
  }
 }

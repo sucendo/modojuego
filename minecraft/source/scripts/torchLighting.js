@@ -1,7 +1,7 @@
 import {TORCH_FLAME_Y,updateTorchFlame} from './furniture.js';
 import * as THREE from 'three';
 import {StableLightPool,activationFade,lightDistance2} from './stableLightPool.js';
-import {lightPathOpen} from './lavaLightSources.js';
+import {lightPathOpen,lightVoxelQuery} from './lavaLightSources.js';
 export const TORCH_ACTIVATION=28,TORCH_RANGE=12;
 
 // Keep the eight-light budget; nearby emitters retain their slots.
@@ -23,11 +23,13 @@ export class TorchLighting {
     updateTorchFlame(now);
     const w=this.world,identity=w.hydrology?.regionalLava?.cells??w.hydrology;
     if(this.identity!==identity){this.identity=identity;this.stable.clear();this.nextUpdate=0;}
+    const isOpen=lightVoxelQuery(w);
+    const valid=p=>isOpen(p.blockX,p.blockY,p.blockZ)&&w.getBlockId(p.blockX,p.blockY,p.blockZ)===21&&lightPathOpen(position,p,isOpen);
+    const apply=()=>{if(this.stable.tick(now,undefined,valid))this.nextUpdate=0;};
     const moved=!this.lastPosition||lightDistance2(position,this.lastPosition)>2.25;
-    if(now<this.nextUpdate&&!moved){this.stable.tick(now);return;}
+    if(now<this.nextUpdate&&!moved){apply();return;}
     this.nextUpdate=now+350;this.lastPosition={x:position.x,y:position.y,z:position.z};
     const nearest=[],retained=this.stable.keys(),width=w.chunkSize?.width??32;
-    const isOpen=(x,y,z)=>y>=0&&y<(w.chunkSize?.height??80)&&!!w.getChunk(Math.floor(x/width),Math.floor(z/width))?.loaded&&[0,9,21].includes(w.getBlockId(x,y,z));
     for(const chunk of w.children){
       if(!chunk.loaded)continue;
       const mesh=chunk.children.find(child=>child.name==='21');
@@ -40,8 +42,10 @@ export class TorchLighting {
         const point=this.point.setFromMatrixPosition(this.matrix).add(chunk.position);
         const distance2=lightDistance2(position,point);
         if(distance2>=TORCH_ACTIVATION**2)continue;
-        const key=[Math.round(point.x),Math.round(point.y),Math.round(point.z)].join(',');
-        const target={key,x:point.x,y:point.y+TORCH_FLAME_Y,z:point.z,color:0xffbd65,range:TORCH_RANGE,intensity:5.5,
+        const blockX=Math.round(point.x),blockY=Math.round(point.y),blockZ=Math.round(point.z);
+        if(w.getBlockId(blockX,blockY,blockZ)!==21)continue;
+        const key=[blockX,blockY,blockZ].join(',');
+        const target={key,blockX,blockY,blockZ,x:point.x,y:point.y+TORCH_FLAME_Y,z:point.z,color:0xffbd65,range:TORCH_RANGE,intensity:5.5,
           activationWeight:activationFade(Math.sqrt(distance2),TORCH_ACTIVATION),score:distance2*(retained.has(key)?.55:1)};
         if(nearest.length>=96&&target.score>=nearest[nearest.length-1].score)continue;
         nearest.push(target);nearest.sort((a,b)=>a.score-b.score);if(nearest.length>96)nearest.pop();
@@ -52,6 +56,6 @@ export class TorchLighting {
       if(!lightPathOpen(position,target,isOpen))continue;
       selected.push(target);if(selected.length>=this.pool.length)break;
     }
-    this.stable.select(selected);this.stable.tick(now);
+    this.stable.select(selected);apply();
   }
 }

@@ -122,3 +122,58 @@ test('an occluded lava column cannot suppress a visible alternative in the same 
  for(let t=1250;t<=2000;t+=250)lighting.update(position,t,'low');
  assert.ok(lighting.lights[0].intensity>20);
 });
+
+test('voxel traversal rejects a corner leak, negative-coordinate wall, and closed endpoint',()=>{
+ const p={x:0,y:4,z:0},q={x:3,y:7,z:3};
+ assert.equal(lightPathOpen(p,q,(x,y,z)=>!(x===1&&y===4&&z===0)),false);
+ assert.equal(lightPathOpen(p,q,()=>true),true);
+ assert.equal(lightPathOpen({x:-2,y:4,z:0},{x:-5,y:4,z:0},x=>x!==-3),false);
+ assert.equal(lightPathOpen(p,q,(x,y,z)=>!(x===3&&y===7&&z===3)),false);
+ assert.equal(lightPathOpen(p,p,()=>false),false);
+});
+test('a lava light shuts off on cooling, disappearance, solid obstruction and unload before the next selection',()=>{
+ for(const cause of ['crust','removed','wall','roof','unloaded']){
+  const {chunk,world,lighting}=fixture(),position={x:0,y:4,z:4};
+  chunk.dynamicRegionalLavaLayers=[new Map([[4*32+4,{bottom:2.5,top:3.5,thermalBand:3}]])];
+  for(let t=0;t<=1000;t+=250)lighting.update(position,t,'low');
+  assert.ok(lighting.lights[0].intensity>20,cause);
+  const c=chunk.dynamicRegionalLavaLayers[0].get(132);
+  if(cause==='crust')c.crust=true;
+  if(cause==='removed')chunk.dynamicRegionalLavaLayers[0].delete(132);
+  if(cause==='wall')world.getBlockId=(x,y,z)=>x===2?3:0;
+  if(cause==='roof')world.getBlockId=(x,y,z)=>x===4&&y>=4?3:0;
+  if(cause==='unloaded')chunk.loaded=false;
+  lighting.update(position,1010,'low');
+  assert.ok(lighting.lights.every(l=>!l.visible&&l.intensity===0),cause);
+ }
+});
+test('a different liquid layer does not keep a vanished emitter alive',()=>{
+ const {chunk,lighting}=fixture(),position={x:4,y:5,z:4};
+ chunk.dynamicRegionalLavaLayers=[new Map([[132,{bottom:2.5,top:3.5,thermalBand:3}]])];
+ for(let t=0;t<=1000;t+=250)lighting.update(position,t,'low');
+ assert.ok(lighting.lights[0].visible);
+ chunk.dynamicRegionalLavaLayers=[new Map([[132,{bottom:8.5,top:9.5,thermalBand:3}]])];
+ lighting.update(position,1010,'low');assert.equal(lighting.lights[0].visible,false);
+});
+test('waterfall identity stays constant as the sample moves and is invalidated when the fall ends',()=>{
+ const {chunk,lighting}=fixture();
+ const cell={bottom:2.5,top:3.5,fallTop:20,thermalBand:3};
+ chunk.dynamicRegionalLavaLayers=[new Map([[132,cell]])];
+ lighting.update({x:4,y:12,z:4},1000,'low');
+ const key=lighting.targets[0].key;assert.ok(key.startsWith('fall,'));
+ lighting.update({x:4,y:15,z:4},1010,'low');
+ assert.equal(lighting.targets[0].key,key);
+ assert.ok(lighting.lights[0].visible);
+ delete cell.fallTop;lighting.update({x:4,y:15,z:4},1020,'low');
+ assert.equal(lighting.lights[0].visible,false);
+});
+test('legacy lava column cooling invalidates its light between selections',()=>{
+ const {chunk,world,lighting}=fixture(),position={x:4,y:5,z:4};
+ world.type='lava';chunk.dynamicRegionalLavaLayers=[];
+ chunk.waterColumns=[];chunk.hydrologyGround=[];chunk.hydrologyGround[132]=2.5;
+ const cell={kind:'lava',y:3.5,depth:1};chunk.waterColumns[132]=cell;
+ for(let t=0;t<=1000;t+=250)lighting.update(position,t,'low');
+ assert.ok(lighting.lights[0].visible);
+ cell.coolingStage=2;lighting.update(position,1010,'low');
+ assert.equal(lighting.lights[0].visible,false);
+});
