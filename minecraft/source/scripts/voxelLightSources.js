@@ -60,7 +60,7 @@ export function collectVoxelLightSources(world, bounds, maxCells = MAX_SOURCE_QU
     const environment=world.hydrology?.environment;
     const column=environment?.columns?.get(x+','+z);
     if (column?.chunk===chunk) for (const cavity of column.cavities??[]) {
-      if (cavity.kind!=='lava') continue;
+      if (cavity.kind!=='lava' || (cavity.coolingStage??0)>=2) continue;
       const volume=environment.water?.get([x,z,cavity.bottom].join(','))??0;
       if (Number.isFinite(volume) && volume>MIN_LAVA_VOLUME)
         append(cavity.bottom,Math.min(cavity.roof,cavity.bottom+volume),3);

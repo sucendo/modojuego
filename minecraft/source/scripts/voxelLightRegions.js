@@ -8,6 +8,11 @@ export class VoxelLightRegions {
   this.world=world;this.collect=collect;this.maxRegions=maxRegions;this.cache=new Map();
  }
  clear(){this.cache.clear();}
+ invalidateChunk(cx,cz){
+  if(!this.cache.size)return;
+  const {width,height}=this.world.chunkSize;
+  this.invalidate({minX:cx*width,maxX:(cx+1)*width-1,minY:0,maxY:height-1,minZ:cz*width,maxZ:(cz+1)*width-1});
+ }
  invalidate(bounds){
   for(const [k,{bounds:b}] of this.cache){
    if(b.minX<=bounds.maxX&&b.maxX>=bounds.minX&&b.minY<=bounds.maxY&&b.maxY>=bounds.minY&&b.minZ<=bounds.maxZ&&b.maxZ>=bounds.minZ)this.cache.delete(k);
