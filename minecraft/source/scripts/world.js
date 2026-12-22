@@ -158,6 +158,7 @@ export class World extends THREE.Group {
         this.cancelPendingGeneration(chunk);
         chunk.disposeInstances();this.remove(chunk);this.snowChunkRevision++;
         this.chunkIndex.delete(`${chunk.userData.x},${chunk.userData.z}`);
+        this.voxelLightRegions?.invalidateChunk(chunk.userData.x,chunk.userData.z);
       }
     }
   }
@@ -281,6 +282,7 @@ export class World extends THREE.Group {
         this.cancelPendingGeneration(chunk);
         chunk.disposeInstances();this.remove(chunk);this.snowChunkRevision++;
         this.chunkIndex.delete(`${chunk.userData.x},${chunk.userData.z}`);
+        this.voxelLightRegions?.invalidateChunk(chunk.userData.x,chunk.userData.z);
       }else chunk.fadeTarget=0;
     }
   }
@@ -465,6 +467,7 @@ export class World extends THREE.Group {
     const start=performance.now(),trace=this.diagnostics?.begin();
     chunk.generate();
     this.hydrology?.reconcileChunk(chunk);
+    this.voxelLightRegions?.invalidateChunk(chunk.userData.x,chunk.userData.z);
     chunk.setFade(chunk.fade);
     this.generationMsLast=performance.now()-start;
     this.generationMsTotal+=this.generationMsLast;
