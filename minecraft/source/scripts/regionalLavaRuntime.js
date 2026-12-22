@@ -1069,7 +1069,7 @@ export class RegionalLavaRuntime{
     const idx=(s.z-chunk.position.z)*32+s.x-chunk.position.x;let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}
     layer.set(idx,{bottom:s.y-.5,top:s.y-.5+s.volume,kind:'lava',crust:s.temperature<=SOLIDUS,hotSkin:!extractable(s.temperature),thermalBand:thermalBand(s.temperature)});
    }
-   chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);
+   chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];w.voxelLightRegions?.invalidateChunk(cx,cz);chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);
   }
   this.lastUpdateMs=performance.now()-started;this.maxUpdateMs=Math.max(this.maxUpdateMs||0,this.lastUpdateMs);
   if(changed||this.ledger.supplied!==this.lastSupplied){this.lastSupplied=this.ledger.supplied;this.engine.onChange();}
