@@ -1,3 +1,4 @@
+import {bindTerrainLightPreview} from './terrainLightPreview.js';
 import {terrainThermalMaterial} from './lavaThermal.js';
 import { waterFlowVector, bindWaterFlow, refreshWaterFlowAttribute } from './waterFlow.js';
 import { continuousCorner, connectedWater, WaterTransitions, WATER_TRANSITION_SECONDS, waterTime } from './continuousWater.js';
@@ -485,8 +486,13 @@ export class WorldChunk extends THREE.Group {
   }
 
   materialFor(blockType){
-    if(!this.fadeMaterials.has(blockType.id))
-      this.fadeMaterials.set(blockType.id,makeFadeMaterial(blockType.material,this.fadeUniform));
+    if(!this.fadeMaterials.has(blockType.id)){
+      const material=makeFadeMaterial(blockType.material,this.fadeUniform);
+      if(this.terrainLightPreviewUniforms&&!blockType.partial){
+        for(const mat of Array.isArray(material)?material:[material])bindTerrainLightPreview(mat,this.terrainLightPreviewUniforms);
+      }
+      this.fadeMaterials.set(blockType.id,material);
+    }
     return this.fadeMaterials.get(blockType.id);
   }
   setFade(value){
