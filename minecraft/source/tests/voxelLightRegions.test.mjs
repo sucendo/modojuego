@@ -19,3 +19,11 @@ test('invalidation covers neighbouring region halos',()=>{
 test('solid wall blocks light after explicit invalidation',()=>{
  const {cache,wall}=setup();cache.sample(9,8,0);wall();cache.invalidate({minX:8,maxX:8,minY:0,maxY:31,minZ:-20,maxZ:20});assert.deepEqual(cache.sample(9,8,0),[0,0,0]);
 });
+
+test('lava chunk publication invalidates neighbouring halos but retains distant fields',()=>{
+ const {cache,remove,calls}=setup();
+ cache.sample(8,8,0);cache.sample(80,8,0);
+ remove();cache.invalidateChunk(0,0);
+ assert.deepEqual(cache.sample(80,8,0),[0,0,0]);assert.equal(calls(),2);
+ assert.deepEqual(cache.sample(8,8,0),[0,0,0]);assert.equal(calls(),3);
+});
