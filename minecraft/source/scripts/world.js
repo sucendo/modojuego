@@ -1,3 +1,4 @@
+import {VoxelLightRegions} from './voxelLightRegions.js';
 import {naturalProfileAt} from './worldRegions.js';
 import { WaterTransitions } from './continuousWater.js';
 import * as THREE from 'three';
@@ -110,6 +111,7 @@ export class World extends THREE.Group {
   constructor(seed = 0) {
     super();
     this.seed = seed;
+    this.voxelLightRegions = new VoxelLightRegions(this);
     this.hydrology = typeof HydrologyEngine === 'function' ? new HydrologyEngine(this) : null;
   }
 
@@ -164,6 +166,7 @@ export class World extends THREE.Group {
    * Regenerate the world data model and the meshes
    */
   generate(clearCache = false, center = null) {
+    this.voxelLightRegions?.clear();
     this.terrainEpoch++;
     if (clearCache) {
       this.dataStore.clear();
@@ -299,6 +302,10 @@ export class World extends THREE.Group {
       : generator === TERRAIN_HYBRID
         ? protectionNearby(upgraded?this.hybridLegacySet:this.hybridProtectedSet,x,z):null;
     const chunk = new WorldChunk(this.chunkSize, this.params, this.dataStore, this.type, this.landmarksEnabled, generator, nearby);
+    chunk.onVoxelLightEdit=(lx,y,lz)=>{
+      const wx=x*this.chunkSize.width+lx,wz=z*this.chunkSize.width+lz;
+      this.voxelLightRegions?.invalidate({minX:wx,maxX:wx,minY:y,maxY:y,minZ:wz,maxZ:wz});
+    };
     chunk.regions=generator===TERRAIN_HYBRID_V112&&!this.hybridProtectedSet.has(`${x},${z}`)?naturalProfileAt(this.regions,x*32+16,z*32+16):null;
     chunk.regionalProfileLookup=()=>this.regions;
     chunk.waterTransitions=this.waterTransitions;

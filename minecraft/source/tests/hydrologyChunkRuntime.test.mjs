@@ -799,3 +799,14 @@ test('regional caves add dry underground cavities without removing roofs, origin
  }
  assert.ok(opened>0,'must generate new underground space');assert.ok(wet>0);
 });
+
+test('loaded chunk notifies lighting only on changed blocks outside generation',()=>{
+ const c=chunkAt(0,0,'classic',TERRAIN_V112);
+ const events=[];c.onVoxelLightEdit=(...args)=>events.push(args);c.loaded=true;
+ const x=1,y=79,z=1,old=c.getBlockId(x,y,z),next=old===21?0:21;
+ c.setBlockId(x,y,z,next);c.setBlockId(x,y,z,next);
+ assert.deepEqual(events,[[x,y,z]]);
+ c.setBlockId(x,y,z,old);assert.equal(events.length,2);
+ c._generatingTerrain=true;c.setBlockId(x,y,z,next);assert.equal(events.length,2);
+ c._generatingTerrain=false;c.loaded=false;c.setBlockId(x,y,z,old);assert.equal(events.length,2);
+});
