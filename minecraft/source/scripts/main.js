@@ -1,3 +1,4 @@
+import {TerrainLightPreview,PREVIEW_SIZE} from './terrainLightPreview.js';
 import {inspectThermalTarget} from './thermalVisuals.js';
 import {t} from './i18n.js';
 import { setupTouchControls } from './touchControls.js';
@@ -59,6 +60,15 @@ scene.fog = new THREE.Fog(0x80a0e0, DEFAULT_FOG.near, DEFAULT_FOG.far);
 scene.userData.fogPreferences={...DEFAULT_FOG};
 
 const world = new World();
+// Experimental URL-only opt-in: no new save setting or cost in the default path.
+const terrainLightPreview=new URLSearchParams(location.search).get('voxelLight')==='1'?new TerrainLightPreview(world.voxelLightRegions):null;
+let terrainLightTexture;
+if(terrainLightPreview){
+  terrainLightTexture=new THREE.DataTexture(terrainLightPreview.data,PREVIEW_SIZE,PREVIEW_SIZE**2,THREE.RGBAFormat);
+  terrainLightTexture.minFilter=terrainLightTexture.magFilter=THREE.NearestFilter;
+  terrainLightTexture.needsUpdate=true;
+  world.terrainLightPreviewUniforms={voxelPreviewTexture:{value:terrainLightTexture},voxelPreviewOrigin:{value:new THREE.Vector3()}};
+}
 scene.add(world);
 // Visual-only LOD is a sibling, never a physics/collision chunk inside World.
 const distantTerrain=new DistantTerrain(world);
@@ -224,6 +234,10 @@ function animate() {
   torchLighting.update(player.position,currentTime);lightingDiagnostics.update(currentTime,player.position);diagnostics.end('torches',phase);phase=diagnostics.begin();
   environmentVisuals.update(dt,player.position);diagnostics.end('environmentMeshes',phase);phase=diagnostics.begin();
   waterImpacts.update(dt,player.position,currentTime*.001,performancePanel.quality,performancePanel.renderLevel,player.controls.isLocked);diagnostics.end('waterImpacts',phase);phase=diagnostics.begin();
+  if(terrainLightPreview?.update(player.position,currentTime)){
+    world.terrainLightPreviewUniforms.voxelPreviewOrigin.value.fromArray(terrainLightPreview.origin);
+    terrainLightTexture.needsUpdate=true;
+  }
   underwaterVision.update(player.controls.isLocked ? player.camera : orbitCamera);
   renderer.render(scene, player.controls.isLocked ? player.camera : orbitCamera);diagnostics.end('renderSubmit',phase);
   stats.update();
