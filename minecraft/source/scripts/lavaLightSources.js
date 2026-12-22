@@ -1,7 +1,7 @@
 import {activationFade} from './stableLightPool.js';
 // Bounded visual lighting, independent of stored terrain temperature.
 // PointLight intensities use Three.js physical inverse-square attenuation.
-// Source visibility is conservative; these lights do not cast voxel shadows.
+// Exact camera-to-source voxel visibility; not per-surface shadow casting.
 export const LAVA_LIGHT_MAX=3;
 export const lavaLightBudget=quality=>quality==='low'?1:quality==='medium'?2:LAVA_LIGHT_MAX;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -39,14 +39,39 @@ export function lavaLightProfile(band,volume=1,rock=false,cluster=1){
 export function thermalLightPulse(now,phase){
  return 1+.035*Math.sin(now*.0018+phase)+.018*Math.sin(now*.0031+phase*.7);
 }
+// The voxel centers are integer coordinates. Traverse every crossed cell
+// (including grazed edges/corners) instead of sampling at fixed intervals.
 export function lightPathOpen(from,to,isOpen){
  const d=Math.sqrt(distance2(from,to));if(!Number.isFinite(d)||d>56)return false;
- const steps=Math.max(1,Math.ceil(d*4));
- for(let i=1;i<=steps;i++){
-  const t=i/steps,x=Math.floor(from.x+(to.x-from.x)*t+.5),y=Math.floor(from.y+(to.y-from.y)*t+.5),z=Math.floor(from.z+(to.z-from.z)*t+.5);
-  if(!isOpen(x,y,z))return false;
+ const a=[from.x+.5,from.y+.5,from.z+.5],b=[to.x+.5,to.y+.5,to.z+.5];
+ const cell=a.map(Math.floor),end=b.map(Math.floor),delta=b.map((v,i)=>v-a[i]);
+ const step=delta.map(Math.sign),stride=delta.map(v=>v===0?Infinity:Math.abs(1/v));
+ const next=delta.map((v,i)=>v===0?Infinity:((step[i]>0?cell[i]+1:cell[i])-a[i])/v);
+ if(!isOpen(...cell))return false;
+ while(cell.some((v,i)=>v!==end[i])){
+  // Ignore axes already in the endpoint voxel (including boundary endpoints).
+  const t=Math.min(...next.map((v,i)=>cell[i]===end[i]?Infinity:v));
+  if(!Number.isFinite(t)||t>1+1e-10)return false;
+  let axes=0;
+  for(let i=0;i<3;i++)if(cell[i]!==end[i]&&Math.abs(next[i]-t)<1e-10)axes|=1<<i;
+  // Conservative supercover: diagonal touch cannot leak through a corner.
+  for(let mask=1;mask<8;mask++)if((mask&axes)===mask){
+   if(!isOpen(cell[0]+(mask&1?step[0]:0),cell[1]+(mask&2?step[1]:0),cell[2]+(mask&4?step[2]:0)))return false;
+  }
+  for(let i=0;i<3;i++)if(axes&(1<<i)){cell[i]+=step[i];next[i]+=stride[i];}
  }
  return true;
+}
+// Cache only loaded-chunk lookups within this update, never block state
+// across frames: placing a wall or unloading a chunk takes effect at once.
+export function lightVoxelQuery(world){
+ const width=world.chunkSize?.width??32,height=world.chunkSize?.height??80,loaded=new Map();
+ return (x,y,z)=>{
+  if(y<0||y>=height)return false;
+  const cx=Math.floor(x/width),cz=Math.floor(z/width),key=cx+','+cz;
+  if(!loaded.has(key))loaded.set(key,!!world.getChunk(cx,cz)?.loaded);
+  return loaded.get(key)&&[0,9,21].includes(world.getBlockId(x,y,z));
+ };
 }
 export function exposedLavaLight(x,z,bottom,top,isOpen){
  if(![x,z,bottom,top].every(Number.isFinite)||top-bottom<=.025)return null;
