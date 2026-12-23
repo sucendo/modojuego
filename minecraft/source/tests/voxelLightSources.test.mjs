@@ -92,3 +92,16 @@ test('reads actual underground lava volume without altering cavity data, ignores
  assert.deepEqual(collectVoxelLightSources(world,bounds).map(s=>s.key),['0,1,0']);
  assert.equal(water.get('0,0,0.5'),1);
 });
+
+test('legacy surface and cavity emission follows crust stage without volume changes',()=>{
+ const surface={kind:'lava',bed:.5,y:1.25,depth:1,finite:true};
+ const cavity={kind:'lava',bottom:3.5,roof:5.5};
+ const c=chunk({waterColumns:[surface]}),world=makeWorld({'0,0':c});
+ world.hydrology={environment:{columns:new Map([['0,0',{chunk:c,cavities:[cavity]}]]),water:new Map([['0,0,3.5',1]])}};
+ for(const [stage,band] of [[0,3],[1,1],[2,null],[3,null],[0,3]]){
+  surface.coolingStage=cavity.coolingStage=stage;
+  const sources=collectVoxelLightSources(world,bounds);
+  assert.deepEqual(sources.map(s=>[s.key,s.rgb]),band===null?[]:[
+   ['0,1,0',LAVA_VOXEL_RGB[band]],['0,4,0',LAVA_VOXEL_RGB[band]]]);
+ }
+});
