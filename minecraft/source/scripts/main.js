@@ -67,6 +67,7 @@ if(terrainLightPreview){
   terrainLightTexture=new THREE.DataTexture(terrainLightPreview.data,PREVIEW_SIZE,PREVIEW_SIZE**2,THREE.RGBAFormat);
   terrainLightTexture.minFilter=terrainLightTexture.magFilter=THREE.NearestFilter;
   terrainLightTexture.needsUpdate=true;
+  world.terrainLightPreviewSmooth=renderer.capabilities.maxVertexTextures>0&&new URLSearchParams(location.search).get('voxelLightFlat')!=='1';
   world.terrainLightPreviewUniforms={voxelPreviewTexture:{value:terrainLightTexture},voxelPreviewOrigin:{value:new THREE.Vector3()}};
 }
 scene.add(world);
