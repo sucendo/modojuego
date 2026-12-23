@@ -64,7 +64,7 @@ test('shader preserves fade, albedo, existing shader hooks, and uses separate pr
  assert.match(shader.vertexShader,/modelMatrix\*instanceMatrix\*vec4\(position/);
  assert.match(shader.vertexShader,/voxelPreviewCorner\(cell,a,b\)/);
  assert.match(shader.vertexShader,/if\(voxelPreviewChunkActive>0.5\)/);
- assert.match(shader.vertexShader,/lessThan\(localCenter,vec3\(17.0\)\)/);
+ assert.match(shader.vertexShader,/lessThan\(localCenter,vec3\(voxelPreviewSize\+1.0\)\)/);
  assert.match(shader.vertexShader,/if\(x.a>0.5\|\|y.a>0.5\)/);
  assert.match(shader.fragmentShader,/voxelPreviewContribution=diffuseColor.rgb\*vVoxelPreviewRGB/);
  assert.match(shader.fragmentShader,/outgoingLight\+=voxelPreviewContribution\*previewWeight/);
@@ -153,4 +153,30 @@ test('warm atlas reuses region keys and refreshes active LRU entries',()=>{
  assert.equal([...r.cache.keys()].at(-1),'0,0,0');
  assert.equal(r.calls.length,1);
  p.update({x:16,y:8,z:8},2);assert.notEqual(p.keys,keys);
+});
+
+test('expanded atlas covers 27 regions with the same rebuild interval',()=>{
+ const r=cacheFixture(),p=new TerrainLightPreview(r,{size:24});
+ assert.equal(p.data.length,24**3*4);
+ for(let t=0;t<=2600;t+=100)p.update(player,t);
+ assert.equal(r.calls.length,27);assert.equal(p.fields.filter(Boolean).length,27);
+ assert.equal(p.update(player,2700),false);
+ assert.equal(previewTouchesChunk([0,0,0],16,0,8,24),true);
+ assert.equal(previewTouchesChunk([0,0,0],25,0,8,24),false);
+ const old=p.fields[0];
+ r.cache.delete('0,0,0');
+ // After warmup the rebuild budget is available immediately.
+ assert.equal(p.update(player,2701),true);
+ assert.notEqual(p.fields[0],old);
+ assert.equal(p.fields[0],r.cache.get('0,0,0').field);
+ assert.equal(r.calls.length,28);
+ // A second invalidation before the next slot must clear stale texels.
+ r.cache.delete('0,0,0');
+ assert.equal(p.update(player,2702),true);
+ assert.equal(p.fields[0],null);
+ assert.deepEqual(Array.from(p.data.slice(0,4)),[0,0,0,0]);
+ assert.equal(r.calls.length,28);
+ p.update(player,2801);
+ assert.equal(r.calls.length,29);
+ assert.deepEqual(Array.from(p.data.slice(0,4)),[255,153,51,255]);
 });
