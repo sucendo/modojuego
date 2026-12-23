@@ -891,7 +891,7 @@ export class BasinHydrology {
     if(oldColumn?.incomingVisual||incomingVisual||oldCavities.some(c=>(c.renderedVolume||0)>.001)||cavities.some(c=>c.volume>.001||(c.visualIncomingFalls?.length??c.incomingFalls?.length)))caveChanged=true;
     for(const c of cavities)env.water.set(nk(c),c.volume);
     const light=this.world.voxelLightRegions;
-    if(light?.cache.size)light.invalidate({minX:x,maxX:x,minY:0,maxY:this.world.chunkSize.height-1,minZ:z,maxZ:z});
+    if(light?.cache.size)light.invalidateSources({minX:x,maxX:x,minY:0,maxY:this.world.chunkSize.height-1,minZ:z,maxZ:z});
     for(const c of column.nodes){c.renderedVolume=c.volume;c.renderedFallRate=c.fallRate||0;c.renderedFallWidths=fallWidths(c);c.renderedFlow=waterFlowVector(c);}
     this.columnNeighbours(column,refresh);
     return caveChanged;
