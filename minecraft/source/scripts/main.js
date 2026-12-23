@@ -63,14 +63,16 @@ const world = new World();
 // Experimental URL-only opt-in: no new save setting or cost in the default path.
 const voxelLightMode=new URLSearchParams(location.search).get('voxelLight');
 const voxelOnly=voxelLightMode==='only';
-const terrainLightPreview=(voxelLightMode==='1'||voxelOnly)?new TerrainLightPreview(world.voxelLightRegions):null;
+const expandedVoxelLight=new URLSearchParams(location.search).get('voxelLightWide')==='1'&&renderer.capabilities.maxTextureSize>=576;
+if(expandedVoxelLight&&(voxelLightMode==='1'||voxelOnly))world.voxelLightRegions.maxRegions=40;
+const terrainLightPreview=(voxelLightMode==='1'||voxelOnly)?new TerrainLightPreview(world.voxelLightRegions,{size:expandedVoxelLight?24:PREVIEW_SIZE}):null;
 let terrainLightTexture;
 if(terrainLightPreview){
-  terrainLightTexture=new THREE.DataTexture(terrainLightPreview.data,PREVIEW_SIZE,PREVIEW_SIZE**2,THREE.RGBAFormat);
+  terrainLightTexture=new THREE.DataTexture(terrainLightPreview.data,terrainLightPreview.size,terrainLightPreview.size**2,THREE.RGBAFormat);
   terrainLightTexture.minFilter=terrainLightTexture.magFilter=THREE.NearestFilter;
   terrainLightTexture.needsUpdate=true;
   world.terrainLightPreviewSmooth=renderer.capabilities.maxVertexTextures>0&&new URLSearchParams(location.search).get('voxelLightFlat')!=='1';
-  world.terrainLightPreviewUniforms={voxelPreviewTexture:{value:terrainLightTexture},voxelPreviewOrigin:{value:new THREE.Vector3()}};
+  world.terrainLightPreviewUniforms={voxelPreviewSize:{value:terrainLightPreview.size},voxelPreviewTexture:{value:terrainLightTexture},voxelPreviewOrigin:{value:new THREE.Vector3()}};
 }
 scene.add(world);
 // Visual-only LOD is a sibling, never a physics/collision chunk inside World.
