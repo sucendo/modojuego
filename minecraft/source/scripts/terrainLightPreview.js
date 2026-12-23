@@ -37,7 +37,10 @@ export class TerrainLightPreview {
   // A field invalidated by an edit, liquid change or unload is immediately
   // removed from the GPU copy. An old field can never illuminate a new wall.
   for(let i=0;i<8;i++){
-   const field=this.regions.cache.get(this.keyStrings[i])?.field??null;
+   const entry=this.regions.cache.get(this.keyStrings[i]);
+   const field=entry?.field??null;
+   // Active atlas regions must not be evicted before recently abandoned ones.
+   if(entry){this.regions.cache.delete(this.keyStrings[i]);this.regions.cache.set(this.keyStrings[i],entry);}
    if(field!==this.fields[i]){
     this.fields[i]=field;this.writeTile(i,field);changed=true;
    }
