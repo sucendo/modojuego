@@ -50,6 +50,17 @@ try{
  await page.keyboard.up('w');
  assert.equal(errors.length,0,errors.join('\n'));
  console.log('World creation, reload, gameplay startup and keyboard input passed');
+ // Exercise the experimental shader on a separate profile; normal startup above stays unchanged.
+ const preview=await browser.newPage({viewport:{width:960,height:600}});
+ const previewErrors=[];
+ preview.on('pageerror',e=>previewErrors.push(e.message));
+ preview.on('console',m=>{if(/THREE\.WebGLProgram|shader error|VALIDATE_STATUS/i.test(m.text()))previewErrors.push(m.text());});
+ await preview.goto(url+'?voxelLight=1',{waitUntil:'domcontentloaded'});
+ await preview.locator('.world-row.active').waitFor({timeout:120000});
+ await preview.waitForTimeout(1500);
+ assert.equal(previewErrors.length,0,previewErrors.join('\n'));
+ await preview.close();
+ console.log('Opt-in voxel terrain preview startup and shader compilation passed');
  if(previous){
   // Separate synthetic profile, same origin and IndexedDB across both releases.
   const migration=await browser.newPage({viewport:{width:960,height:600}});
