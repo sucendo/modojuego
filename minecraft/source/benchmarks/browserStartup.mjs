@@ -59,8 +59,13 @@ try{
  await preview.locator('.world-row.active').waitFor({timeout:120000});
  await preview.waitForTimeout(1500);
  assert.equal(previewErrors.length,0,previewErrors.join('\n'));
+ console.log('Opt-in voxel terrain smooth preview startup and shader compilation passed');
+ await preview.goto(url+'?voxelLight=1&voxelLightFlat=1',{waitUntil:'domcontentloaded'});
+ await preview.locator('.world-row.active').waitFor({timeout:120000});
+ await preview.waitForTimeout(1500);
+ assert.equal(previewErrors.length,0,previewErrors.join('\n'));
  await preview.close();
- console.log('Opt-in voxel terrain preview startup and shader compilation passed');
+ console.log('Opt-in flat fallback startup and shader compilation passed');
  if(previous){
   // Separate synthetic profile, same origin and IndexedDB across both releases.
   const migration=await browser.newPage({viewport:{width:960,height:600}});
