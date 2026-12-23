@@ -1,4 +1,4 @@
-import {VoxelLightRegions} from '../scripts/voxelLightRegions.js';
+import {VoxelLightRegions,voxelLightBlockAffectsField} from '../scripts/voxelLightRegions.js';
 import { WaterTransitions } from '../scripts/continuousWater.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -114,7 +114,7 @@ function loadWorldWithStubs(){
     disposeInstances(){this.disposed=true;}
   }
   return vm.runInNewContext(fakeSource,{
-    VoxelLightRegions,WaterTransitions,THREE:{Group},WorldChunk:FakeChunk,DataStore:class {clear(){}},
+    VoxelLightRegions,voxelLightBlockAffectsField,WaterTransitions,THREE:{Group},WorldChunk:FakeChunk,DataStore:class {clear(){}},
     normalizeWorldType:x=>x,LEGACY_HEIGHT:32,V10_HEIGHT:80,
     TERRAIN_V10:2,TERRAIN_HYBRID:3,TERRAIN_HYBRID_V112:6,
     generatorForChunk:()=>1,protectionNearby:()=>null,
@@ -172,10 +172,14 @@ test('world forwards chunk edits in world coordinates and clears cache on regene
  world.generate(false,{x:0,y:20,z:0});
  const cache=world.voxelLightRegions,events=[];
  cache.invalidate=b=>events.push(b);
- world.getChunk(-1,1).onVoxelLightEdit(2,7,3);
+ const edit=world.getChunk(-1,1).onVoxelLightEdit;
+ edit(2,7,3,3,61);
+ assert.equal(events.length,0,'opaque-to-opaque does not change propagation');
+ edit(2,7,3,0,3);
  const w=world.chunkSize.width;
  assert.equal(events.length,1);
  assert.equal(events[0].minX,-w+2);assert.equal(events[0].maxZ,w+3);assert.equal(events[0].minY,7);
+ edit(2,7,3,21,0);assert.equal(events.length,2,'torch removal invalidates even though both cells are open');
  cache.cache.set('sentinel',{});world.generate(false,{x:0,y:20,z:0});assert.equal(cache.cache.size,0);
 });
 
