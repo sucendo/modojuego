@@ -1,4 +1,4 @@
-import {VoxelLightRegions} from './voxelLightRegions.js';
+import {VoxelLightRegions,voxelLightBlockAffectsField} from './voxelLightRegions.js';
 import {naturalProfileAt} from './worldRegions.js';
 import { WaterTransitions } from './continuousWater.js';
 import * as THREE from 'three';
@@ -306,7 +306,8 @@ export class World extends THREE.Group {
     const chunk = new WorldChunk(this.chunkSize, this.params, this.dataStore, this.type, this.landmarksEnabled, generator, nearby);
     chunk.terrainLightPreviewUniforms=this.terrainLightPreviewUniforms?{...this.terrainLightPreviewUniforms,voxelPreviewChunkActive:{value:0}}:null;
     chunk.terrainLightPreviewSmooth=this.terrainLightPreviewSmooth;
-    chunk.onVoxelLightEdit=(lx,y,lz)=>{
+    chunk.onVoxelLightEdit=(lx,y,lz,before,after)=>{
+      if(!voxelLightBlockAffectsField(before,after))return;
       const wx=x*this.chunkSize.width+lx,wz=z*this.chunkSize.width+lz;
       this.voxelLightRegions?.invalidate({minX:wx,maxX:wx,minY:y,maxY:y,minZ:wz,maxZ:wz});
     };
