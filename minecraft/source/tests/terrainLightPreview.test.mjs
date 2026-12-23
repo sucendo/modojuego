@@ -143,3 +143,14 @@ test('preview budget preserves existing light and limits additive RGB headroom',
  assert.equal(previewBlendWeight([0,0,0]),1);
  assert.equal(previewBlendWeight([0,1,0]),0);
 });
+
+test('warm atlas reuses region keys and refreshes active LRU entries',()=>{
+ const r=cacheFixture(),p=new TerrainLightPreview(r);
+ p.update(player,0);const keys=p.keys;
+ r.cache.set('99,99,99',{field:{}});
+ assert.equal(p.update(player,1),false);
+ assert.equal(p.keys,keys);
+ assert.equal([...r.cache.keys()].at(-1),'0,0,0');
+ assert.equal(r.calls.length,1);
+ p.update({x:16,y:8,z:8},2);assert.notEqual(p.keys,keys);
+});

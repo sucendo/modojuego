@@ -7,7 +7,7 @@ export class TerrainLightPreview {
  constructor(regions){
   this.regions=regions;
   this.data=new Uint8Array(PREVIEW_SIZE**3*4);
-  this.origin=null;this.fields=new Array(8).fill(null);this.litTiles=new Uint8Array(8);this.cursor=0;this.nextBuild=0;
+  this.origin=null;this.keys=null;this.fields=new Array(8).fill(null);this.litTiles=new Uint8Array(8);this.cursor=0;this.nextBuild=0;
  }
  writeTile(i,field){
   const [dx,dy,dz]=offsets[i].map(v=>v*TILE),[ox,oy,oz]=this.origin;
@@ -30,12 +30,17 @@ export class TerrainLightPreview {
   let changed=false;
   if(!this.origin||origin.some((v,i)=>v!==this.origin[i])){
    this.origin=origin;this.data.fill(0);this.fields.fill(null);this.litTiles.fill(0);this.cursor=0;changed=true;
+   this.keys=offsets.map(o=>o.map((v,i)=>v+origin[i]/TILE));
+   this.keyStrings=this.keys.map(k=>k.join(','));
   }
-  const keys=offsets.map(o=>o.map((v,i)=>v+origin[i]/TILE));
+  const keys=this.keys;
   // A field invalidated by an edit, liquid change or unload is immediately
   // removed from the GPU copy. An old field can never illuminate a new wall.
   for(let i=0;i<8;i++){
-   const field=this.regions.cache.get(keys[i].join(','))?.field??null;
+   const entry=this.regions.cache.get(this.keyStrings[i]);
+   const field=entry?.field??null;
+   // Active atlas regions must not be evicted before recently abandoned ones.
+   if(entry){this.regions.cache.delete(this.keyStrings[i]);this.regions.cache.set(this.keyStrings[i],entry);}
    if(field!==this.fields[i]){
     this.fields[i]=field;this.writeTile(i,field);changed=true;
    }
