@@ -805,8 +805,8 @@ test('loaded chunk notifies lighting only on changed blocks outside generation',
  const events=[];c.onVoxelLightEdit=(...args)=>events.push(args);c.loaded=true;
  const x=1,y=79,z=1,old=c.getBlockId(x,y,z),next=old===21?0:21;
  c.setBlockId(x,y,z,next);c.setBlockId(x,y,z,next);
- assert.deepEqual(events,[[x,y,z]]);
- c.setBlockId(x,y,z,old);assert.equal(events.length,2);
+ assert.deepEqual(events,[[x,y,z,old,next]]);
+ c.setBlockId(x,y,z,old);assert.deepEqual(events,[[x,y,z,old,next],[x,y,z,next,old]]);
  c._generatingTerrain=true;c.setBlockId(x,y,z,next);assert.equal(events.length,2);
  c._generatingTerrain=false;c.loaded=false;c.setBlockId(x,y,z,old);assert.equal(events.length,2);
 });
