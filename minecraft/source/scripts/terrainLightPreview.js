@@ -15,6 +15,8 @@ export class TerrainLightPreview {
    const j=4*((z*PREVIEW_SIZE+y)*PREVIEW_SIZE+x);
    const rgb=field?.sample(ox+x,oy+y,oz+z);
    for(let c=0;c<3;c++)this.data[j+c]=rgb?Math.round(rgb[c]*255/15):0;
+   // Alpha records traversability; dark air and solid rock are different.
+   this.data[j+3]=field?.isOpen(ox+x,oy+y,oz+z)?255:0;
   }
  }
  update(position,time){
@@ -50,12 +52,13 @@ export class TerrainLightPreview {
 // Patch only cloned opaque Lambert terrain materials, after chunk fading.
 // RGB increases emissive radiance using the textured albedo; neither the
 // existing soil/thermal instance colors nor sun/fog/shadows are overwritten.
-export function bindTerrainLightPreview(material,uniforms){
+export function bindTerrainLightPreview(material,uniforms,{smooth=true}={}){
  if(!material.isMeshLambertMaterial||material.transparent||material.alphaTest>0)return;
  const before=material.onBeforeCompile,priorKey=material.customProgramCacheKey.bind(material);
  material.onBeforeCompile=(shader,renderer)=>{
   before.call(material,shader,renderer);
   Object.assign(shader.uniforms,uniforms);
+  if(smooth){bindSmoothShader(shader);return;}
   shader.vertexShader='varying vec3 vVoxelPreviewPosition;\nvarying vec3 vVoxelPreviewNormal;\n'+shader.vertexShader;
   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
    vec4 previewPosition=vec4(position,1.0);
@@ -82,5 +85,62 @@ varying vec3 vVoxelPreviewNormal;
    }
   `);
  };
- material.customProgramCacheKey=()=>priorKey()+'|voxelTerrainPreview1';
+ material.customProgramCacheKey=()=>priorKey()+(smooth?'|voxelTerrainPreviewSmooth2':'|voxelTerrainPreview1');
+}
+
+// Each corner considers the four air cells in the plane just outside the face.
+// Average only the component connected to the face's own cell by edge steps;
+// diagonally touching air separated by two solid blockers cannot leak light.
+export function connectedCornerRGB(base,a,b,d){
+ if(!base[3])return [0,0,0];
+ const cells=[base];
+ if(a[3])cells.push(a);
+ if(b[3])cells.push(b);
+ if(d[3]&&(a[3]||b[3]))cells.push(d);
+ return [0,1,2].map(c=>cells.reduce((sum,v)=>sum+v[c],0)/cells.length);
+}
+
+function bindSmoothShader(shader){
+ shader.vertexShader=`uniform sampler2D voxelPreviewTexture;
+uniform vec3 voxelPreviewOrigin;
+varying vec3 vVoxelPreviewRGB;
+vec4 voxelPreviewRead(vec3 worldCell){
+ vec3 cell=worldCell-voxelPreviewOrigin;
+ if(any(lessThan(cell,vec3(0.0)))||any(greaterThanEqual(cell,vec3(16.0))))return vec4(0.0);
+ return texture2D(voxelPreviewTexture,vec2((cell.x+0.5)/16.0,(cell.z*16.0+cell.y+0.5)/256.0));
+}
+vec3 voxelPreviewCorner(vec3 cell,vec3 a,vec3 b){
+ vec4 base=voxelPreviewRead(cell);
+ if(base.a<0.5)return vec3(0.0);
+ vec4 x=voxelPreviewRead(cell+a),y=voxelPreviewRead(cell+b);
+ vec3 total=base.rgb;
+ float count=1.0;
+ if(x.a>0.5){total+=x.rgb;count+=1.0;}
+ if(y.a>0.5){total+=y.rgb;count+=1.0;}
+ if(x.a>0.5||y.a>0.5){
+  vec4 d=voxelPreviewRead(cell+a+b);
+  if(d.a>0.5){total+=d.rgb;count+=1.0;}
+ }
+ return total/count;
+}
+`+shader.vertexShader;
+ shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+  vVoxelPreviewRGB=vec3(0.0);
+  #ifdef USE_INSTANCING
+   vec3 center=(modelMatrix*instanceMatrix*vec4(0.0,0.0,0.0,1.0)).xyz;
+   vec3 vertex=(modelMatrix*instanceMatrix*vec4(position,1.0)).xyz;
+   vec3 n=floor(normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal)+0.5);
+   vec3 cell=floor(center+0.5)+n;
+   vec3 tangent=sign(vertex-center)*(vec3(1.0)-abs(n));
+   vec3 a,b;
+   if(abs(n.x)>0.5){a=vec3(0.0,tangent.y,0.0);b=vec3(0.0,0.0,tangent.z);}
+   else if(abs(n.y)>0.5){a=vec3(tangent.x,0.0,0.0);b=vec3(0.0,0.0,tangent.z);}
+   else{a=vec3(tangent.x,0.0,0.0);b=vec3(0.0,tangent.y,0.0);}
+   vVoxelPreviewRGB=voxelPreviewCorner(cell,a,b);
+  #endif
+ `);
+ shader.fragmentShader='varying vec3 vVoxelPreviewRGB;\n'+shader.fragmentShader;
+ shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+  totalEmissiveRadiance+=diffuseColor.rgb*vVoxelPreviewRGB*0.35;
+ `);
 }
