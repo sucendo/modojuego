@@ -1,0 +1,21 @@
+name: Minecraft lighting performance
+on:
+  pull_request:
+    paths:
+      - 'minecraft/source/**'
+      - '.github/workflows/minecraft-light-performance.yml'
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: minecraft/source
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Measure synthetic lighting CPU cost
+        run: node benchmarks/voxelLightPerformance.mjs
