@@ -85,6 +85,8 @@ try{
  await checkPreview('Normal reference','');
  await checkPreview('Opt-in smooth preview','?voxelLight=1');
  await checkPreview('Opt-in flat fallback','?voxelLight=1&voxelLightFlat=1');
+ await checkPreview('Stable candidate, wide atlas','?voxelLight=stable');
+ await checkPreview('Stable candidate, narrow flat atlas','?voxelLight=only&voxelLightWide=0&voxelLightFlat=1');
  // A tiny deterministic lit scene exercises actual shader sampling, not
  // just a dark spawn/menu with the gate disabled.
  const fixture=await browser.newPage({viewport:{width:64,height:64}});
@@ -92,7 +94,7 @@ try{
   await fixture.goto(url+'__voxel_test.html');
   const result=await fixture.evaluate(async()=>{
    const T=await import('./__voxel_three.js');
-   const {bindTerrainLightPreview}=await import('./__voxel_preview.js');
+   const {bindTerrainLightPreview,TerrainLightPreview}=await import('./__voxel_preview.js');
    const renderer=new T.WebGLRenderer({antialias:false});renderer.setSize(32,32);
    const target=new T.WebGLRenderTarget(32,32);
    const data=new Uint8Array(16**3*4);
@@ -102,7 +104,8 @@ try{
    const output={};
    for(const smooth of [false,true]){
     const active={value:1},material=new T.MeshLambertMaterial({color:0xffffff});
-    bindTerrainLightPreview(material,{voxelPreviewTexture:{value:texture},voxelPreviewOrigin:{value:new T.Vector3()},voxelPreviewChunkActive:active},{smooth});
+    const textureUniform={value:texture};
+    bindTerrainLightPreview(material,{voxelPreviewTexture:textureUniform,voxelPreviewOrigin:{value:new T.Vector3()},voxelPreviewChunkActive:active},{smooth});
     const mesh=new T.InstancedMesh(new T.BoxGeometry(),material,1);
     mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(4,4,4));
     const scene=new T.Scene();scene.add(mesh);
@@ -111,7 +114,41 @@ try{
     active.value=1;mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(40,4,4));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();
     camera.position.set(40,4,9);camera.lookAt(40,4,4);const outside=read();
     camera.position.set(4,4,9);camera.lookAt(4,4,4);
-    output[smooth?'smooth':'flat']={lit,disabled,outside};
+    mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(4,4,4));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();
+    // Alpha zero must block light even if the RGB bytes are nonzero.
+    for(let i=3;i<data.length;i+=4)data[i]=0;texture.needsUpdate=true;
+    const blocked=read();
+    for(let i=3;i<data.length;i+=4)data[i]=255;texture.needsUpdate=true;
+    // Drive the real atlas transition through the actual shader, not just
+    // test shader strings or rely on a dark game spawn.
+    let rgb=[15,9,4];
+    const regions={cache:new Map(),region(...coords){
+     const key=coords.join(','),entry=this.cache.get(key)??{};
+     if(!entry.field||entry.sourceDirty){
+      const snapshot=rgb.slice();
+      entry.field={sample:()=>snapshot,isOpen:()=>true};entry.sourceDirty=false;
+      this.cache.set(key,entry);
+     }
+     return entry.field;
+    }};
+    const atlas=new TerrainLightPreview(regions);
+    const atlasTexture=new T.DataTexture(atlas.data,16,256,T.RGBAFormat);
+    atlasTexture.minFilter=atlasTexture.magFilter=T.NearestFilter;
+    textureUniform.value=atlasTexture;
+    const tick=t=>{if(atlas.update({x:8,y:8,z:8},t))atlasTexture.needsUpdate=true;return read();};
+    for(let t=0;t<=1100;t+=100)tick(t);
+    const warm=read(),entry=regions.cache.get('0,0,0');
+    // Simulate frequent publications with an unchanged source field.
+    entry.sourceDirty=true;const unchanged=tick(1200);
+    rgb=[0,0,0];entry.sourceDirty=true;
+    const transitionStart=tick(1300),transitionMiddle=tick(1440),transitionEnd=tick(1580);
+    // Reactivate then hard-invalidate before the next build slot.
+    rgb=[15,9,4];entry.sourceDirty=true;
+    tick(1700);tick(1980);
+    regions.cache.delete('0,0,0');
+    const hardCleared=tick(1981);
+    atlasTexture.dispose();textureUniform.value=texture;
+    output[smooth?'smooth':'flat']={lit,disabled,outside,blocked,warm,unchanged,transitionStart,transitionMiddle,transitionEnd,hardCleared};
     mesh.geometry.dispose();material.dispose();mesh.dispose?.();
    }
    renderCleanup();
@@ -119,8 +156,13 @@ try{
    return output;
   });
   for(const [mode,readings] of Object.entries(result)){
-   assert.ok(readings.lit[0]>20&&readings.lit[1]<10,mode+' must sample visible red light: '+JSON.stringify(readings));
-   assert.ok(readings.disabled[0]<10&&readings.outside[0]<10,mode+' must not light gated or outside geometry: '+JSON.stringify(readings));
+   assert.ok(readings.lit[0]>20&&readings.lit[0]>readings.lit[1]&&readings.lit[1]>readings.lit[2],mode+' must sample a warm red light: '+JSON.stringify(readings));
+   assert.ok(readings.disabled[0]<10&&readings.outside[0]<10&&readings.blocked[0]<10,mode+' must not light gated, outside or blocked geometry: '+JSON.stringify(readings));
+   assert.ok(readings.warm[0]>20,mode+' warm atlas must illuminate the face');
+   assert.deepEqual(readings.unchanged,readings.warm,mode+' unchanged fluid must not flash');
+   assert.deepEqual(readings.transitionStart,readings.warm,mode+' must not clear the previous light on source refresh');
+   assert.ok(readings.transitionMiddle[0]>5&&readings.transitionMiddle[0]<readings.warm[0],mode+' must render an intermediate brightness: '+JSON.stringify(readings));
+   assert.ok(readings.transitionEnd[0]<10&&readings.hardCleared[0]<10,mode+' must fully clear cooled lava and hard edits');
   }
   console.log('Actual GPU shader light/gating fixture passed',JSON.stringify(result));
  }finally{await fixture.close();}
