@@ -304,7 +304,7 @@ export class World extends THREE.Group {
       : generator === TERRAIN_HYBRID
         ? protectionNearby(upgraded?this.hybridLegacySet:this.hybridProtectedSet,x,z):null;
     const chunk = new WorldChunk(this.chunkSize, this.params, this.dataStore, this.type, this.landmarksEnabled, generator, nearby);
-    chunk.terrainLightPreviewUniforms=this.terrainLightPreviewUniforms;
+    chunk.terrainLightPreviewUniforms=this.terrainLightPreviewUniforms?{...this.terrainLightPreviewUniforms,voxelPreviewChunkActive:{value:0}}:null;
     chunk.terrainLightPreviewSmooth=this.terrainLightPreviewSmooth;
     chunk.onVoxelLightEdit=(lx,y,lz)=>{
       const wx=x*this.chunkSize.width+lx,wz=z*this.chunkSize.width+lz;
