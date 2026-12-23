@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {TerrainLightPreview,bindTerrainLightPreview,connectedCornerRGB,previewTouchesChunk,updateTerrainLightChunks} from '../scripts/terrainLightPreview.js';
+import {previewBlendWeight,PREVIEW_GAIN,TerrainLightPreview,bindTerrainLightPreview,connectedCornerRGB,previewTouchesChunk,updateTerrainLightChunks} from '../scripts/terrainLightPreview.js';
 import {VoxelLightRegions} from '../scripts/voxelLightRegions.js';
 import {makeFadeMaterial} from '../scripts/chunkFade.js';
 
@@ -57,7 +57,7 @@ test('shader preserves fade, albedo, existing shader hooks, and uses separate pr
  const src={isMeshLambertMaterial:true,clone(){return {...this}},onBeforeCompile(){},customProgramCacheKey(){return 'lambert'}};
  const fade={value:1},uniforms={voxelPreviewTexture:{value:{}},voxelPreviewOrigin:{value:{}}};
  const mat=makeFadeMaterial(src,fade);bindTerrainLightPreview(mat,uniforms);
- const shader={uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <emissivemap_fragment>\n#include <dithering_fragment>\n}'};
+ const shader={uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <emissivemap_fragment>\n#include <opaque_fragment>\n#include <dithering_fragment>\n}'};
  mat.onBeforeCompile(shader);
  assert.equal(shader.uniforms.chunkFade,fade);
  assert.equal(shader.uniforms.voxelPreviewTexture,uniforms.voxelPreviewTexture);
@@ -66,10 +66,11 @@ test('shader preserves fade, albedo, existing shader hooks, and uses separate pr
  assert.match(shader.vertexShader,/if\(voxelPreviewChunkActive>0.5\)/);
  assert.match(shader.vertexShader,/lessThan\(localCenter,vec3\(17.0\)\)/);
  assert.match(shader.vertexShader,/if\(x.a>0.5\|\|y.a>0.5\)/);
- assert.match(shader.fragmentShader,/totalEmissiveRadiance\+=diffuseColor.rgb\*vVoxelPreviewRGB/);
+ assert.match(shader.fragmentShader,/voxelPreviewContribution=diffuseColor.rgb\*vVoxelPreviewRGB/);
+ assert.match(shader.fragmentShader,/outgoingLight\+=voxelPreviewContribution\*previewWeight/);
  assert.ok(shader.fragmentShader.startsWith('varying vec3 vVoxelPreviewRGB;\n'));
  assert.match(shader.fragmentShader,/discard/);
- assert.match(mat.customProgramCacheKey(),/voxelChunkFade.*voxelTerrainPreviewSmooth3/);
+ assert.match(mat.customProgramCacheKey(),/voxelChunkFade.*voxelTerrainPreviewSmooth4/);
  const glass={...src,transparent:true};const before=glass.onBeforeCompile;
  bindTerrainLightPreview(glass,uniforms);assert.equal(glass.onBeforeCompile,before);
  assert.equal(src.customProgramCacheKey(),'lambert');
@@ -78,11 +79,11 @@ test('shader preserves fade, albedo, existing shader hooks, and uses separate pr
 test('fallback retains the original flat shader for unsupported vertex textures and custom geometry',()=>{
  const material={isMeshLambertMaterial:true,onBeforeCompile(){},customProgramCacheKey(){return 'lambert'}};
  bindTerrainLightPreview(material,{},{smooth:false});
- const shader={uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <emissivemap_fragment>\n}'};
+ const shader={uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <emissivemap_fragment>\n#include <opaque_fragment>\n}'};
  material.onBeforeCompile(shader);
- assert.match(shader.fragmentShader,/totalEmissiveRadiance\+=diffuseColor.rgb\*voxelRGB/);
+ assert.match(shader.fragmentShader,/voxelPreviewContribution=diffuseColor.rgb\*voxelRGB/);
  assert.doesNotMatch(shader.vertexShader,/texture2D/);
- assert.match(material.customProgramCacheKey(),/voxelTerrainPreviewFlat2/);
+ assert.match(material.customProgramCacheKey(),/voxelTerrainPreviewFlat3/);
 });
 test('four connected open cells average RGB without changing the level scale',()=>{
  assert.deepEqual(connectedCornerRGB([12,8,4,1],[8,4,0,1],[4,0,0,1],[0,0,0,1]),[6,3,1]);
@@ -131,4 +132,14 @@ test('traversable but dark voxels do not enable a chunk',()=>{
  };
  const p=new TerrainLightPreview(r);p.update(player,0);
  assert.equal(alphaAt(p,0,0,0),255);assert.equal(p.hasLight,false);
+});
+
+test('preview budget preserves existing light and limits additive RGB headroom',()=>{
+ for(const peak of [0,.2,.5,.9,1,2]){
+  const w=previewBlendWeight([peak,0,0]);
+  assert.ok(w>=0&&w<=1);
+  assert.ok(peak+PREVIEW_GAIN*w<=Math.max(1,peak));
+ }
+ assert.equal(previewBlendWeight([0,0,0]),1);
+ assert.equal(previewBlendWeight([0,1,0]),0);
 });
