@@ -489,7 +489,7 @@ export class WorldChunk extends THREE.Group {
     if(!this.fadeMaterials.has(blockType.id)){
       const material=makeFadeMaterial(blockType.material,this.fadeUniform);
       if(this.terrainLightPreviewUniforms&&!blockType.partial){
-        for(const mat of Array.isArray(material)?material:[material])bindTerrainLightPreview(mat,this.terrainLightPreviewUniforms);
+        for(const mat of Array.isArray(material)?material:[material])bindTerrainLightPreview(mat,this.terrainLightPreviewUniforms,{smooth:!!this.terrainLightPreviewSmooth&&!blockType.geometry});
       }
       this.fadeMaterials.set(blockType.id,material);
     }

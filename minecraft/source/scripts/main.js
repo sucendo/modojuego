@@ -1,4 +1,4 @@
-import {TerrainLightPreview,PREVIEW_SIZE} from './terrainLightPreview.js';
+import {TerrainLightPreview,PREVIEW_SIZE,updateTerrainLightChunks} from './terrainLightPreview.js';
 import {inspectThermalTarget} from './thermalVisuals.js';
 import {t} from './i18n.js';
 import { setupTouchControls } from './touchControls.js';
@@ -67,6 +67,7 @@ if(terrainLightPreview){
   terrainLightTexture=new THREE.DataTexture(terrainLightPreview.data,PREVIEW_SIZE,PREVIEW_SIZE**2,THREE.RGBAFormat);
   terrainLightTexture.minFilter=terrainLightTexture.magFilter=THREE.NearestFilter;
   terrainLightTexture.needsUpdate=true;
+  world.terrainLightPreviewSmooth=renderer.capabilities.maxVertexTextures>0&&new URLSearchParams(location.search).get('voxelLightFlat')!=='1';
   world.terrainLightPreviewUniforms={voxelPreviewTexture:{value:terrainLightTexture},voxelPreviewOrigin:{value:new THREE.Vector3()}};
 }
 scene.add(world);
@@ -234,9 +235,14 @@ function animate() {
   torchLighting.update(player.position,currentTime);lightingDiagnostics.update(currentTime,player.position);diagnostics.end('torches',phase);phase=diagnostics.begin();
   environmentVisuals.update(dt,player.position);diagnostics.end('environmentMeshes',phase);phase=diagnostics.begin();
   waterImpacts.update(dt,player.position,currentTime*.001,performancePanel.quality,performancePanel.renderLevel,player.controls.isLocked);diagnostics.end('waterImpacts',phase);phase=diagnostics.begin();
-  if(terrainLightPreview?.update(player.position,currentTime)){
-    world.terrainLightPreviewUniforms.voxelPreviewOrigin.value.fromArray(terrainLightPreview.origin);
-    terrainLightTexture.needsUpdate=true;
+  if(terrainLightPreview){
+    const playing=player.controls.isLocked;
+    if(playing&&terrainLightPreview.update(player.position,currentTime)){
+      world.terrainLightPreviewUniforms.voxelPreviewOrigin.value.fromArray(terrainLightPreview.origin);
+      terrainLightTexture.needsUpdate=true;
+    }
+    updateTerrainLightChunks(world.chunkIndex.values(),terrainLightPreview,playing);
+    diagnostics.end('voxelLightPreview',phase);phase=diagnostics.begin();
   }
   underwaterVision.update(player.controls.isLocked ? player.camera : orbitCamera);
   renderer.render(scene, player.controls.isLocked ? player.camera : orbitCamera);diagnostics.end('renderSubmit',phase);

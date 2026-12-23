@@ -33,9 +33,20 @@ export class VoxelLightRegions {
    const id=chunk.getBlockId(x-cx*width,y,z-cz*width);return id===0||id===9||id===21;
   };
   const full=propagateVoxelLight({bounds,sources:this.collect(this.world,bounds),isOpen});
+  // Keep only the interior RGB and occupancy, not the 36-cube work halo.
+  const core=new Uint8Array(SIZE**3*4),ox=rx*SIZE,oy=ry*SIZE,oz=rz*SIZE;
+  const localIndex=(x,y,z)=>{
+   if(![x,y,z].every(Number.isSafeInteger)||x<ox||x>=ox+SIZE||y<oy||y>=oy+SIZE||z<oz||z>=oz+SIZE)return -1;
+   return 4*(((z-oz)*SIZE+y-oy)*SIZE+x-ox);
+  };
+  for(let z=oz;z<oz+SIZE;z++)for(let y=oy;y<oy+SIZE;y++)for(let x=ox;x<ox+SIZE;x++){
+   const i=localIndex(x,y,z);
+   core.set(full.sample(x,y,z),i);core[i+3]=full.isOpen(x,y,z)?1:0;
+  }
   const field={sample(x,y,z){
-   if(![x,y,z].every(Number.isSafeInteger)||Math.floor(x/SIZE)!==rx||Math.floor(y/SIZE)!==ry||Math.floor(z/SIZE)!==rz)return [0,0,0];
-   return full.sample(x,y,z);
+   const i=localIndex(x,y,z);return i<0?[0,0,0]:[core[i],core[i+1],core[i+2]];
+  },isOpen(x,y,z){
+   const i=localIndex(x,y,z);return i>=0&&core[i+3]===1;
   }};
   this.cache.set(k,{bounds,field});
   if(this.cache.size>this.maxRegions)this.cache.delete(this.cache.keys().next().value);

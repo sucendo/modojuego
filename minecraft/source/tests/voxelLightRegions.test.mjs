@@ -27,3 +27,18 @@ test('lava chunk publication invalidates neighbouring halos but retains distant 
  assert.deepEqual(cache.sample(80,8,0),[0,0,0]);assert.equal(calls(),2);
  assert.deepEqual(cache.sample(8,8,0),[0,0,0]);assert.equal(calls(),3);
 });
+
+test('occupancy is a bounded region snapshot across chunks, including dark air',()=>{
+ const {cache,wall}=setup();
+ const left=cache.region(0,1,0),right=cache.region(1,1,0);
+ assert.equal(left.isOpen(7,8,0),true);
+ assert.equal(left.isOpen(8,8,0),false,'outside core is not sampled');
+ assert.equal(right.isOpen(8,8,0),true);
+ assert.equal(right.isOpen(8.5,8,0),false);
+ wall();cache.invalidateChunk(1,0);
+ const fresh=cache.region(1,1,0);
+ assert.equal(fresh.isOpen(8,8,0),false);
+ assert.equal(fresh.isOpen(9,8,0),true);
+ assert.deepEqual(fresh.sample(9,8,0),[0,0,0]);
+ assert.equal(right.isOpen(8,8,0),true,'old snapshot stays immutable until replaced');
+});

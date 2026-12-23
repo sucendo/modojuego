@@ -7,23 +7,29 @@ export class TerrainLightPreview {
  constructor(regions){
   this.regions=regions;
   this.data=new Uint8Array(PREVIEW_SIZE**3*4);
-  this.origin=null;this.fields=new Array(8).fill(null);this.cursor=0;this.nextBuild=0;
+  this.origin=null;this.fields=new Array(8).fill(null);this.litTiles=new Uint8Array(8);this.cursor=0;this.nextBuild=0;
  }
  writeTile(i,field){
   const [dx,dy,dz]=offsets[i].map(v=>v*TILE),[ox,oy,oz]=this.origin;
+  let lit=false;
   for(let z=dz;z<dz+TILE;z++)for(let y=dy;y<dy+TILE;y++)for(let x=dx;x<dx+TILE;x++){
    const j=4*((z*PREVIEW_SIZE+y)*PREVIEW_SIZE+x);
    const rgb=field?.sample(ox+x,oy+y,oz+z);
    for(let c=0;c<3;c++)this.data[j+c]=rgb?Math.round(rgb[c]*255/15):0;
+   // Alpha records traversability; dark air and solid rock are different.
+   this.data[j+3]=field?.isOpen(ox+x,oy+y,oz+z)?255:0;
+   if(this.data[j]||this.data[j+1]||this.data[j+2])lit=true;
   }
+  this.litTiles[i]=lit?1:0;
  }
+ get hasLight(){return this.litTiles.some(Boolean);}
  update(position,time){
   const p=[position.x,position.y,position.z];
   if(!p.every(Number.isFinite)||!Number.isFinite(time))return false;
   const origin=p.map(v=>(Math.floor((v+4)/TILE)-1)*TILE);
   let changed=false;
   if(!this.origin||origin.some((v,i)=>v!==this.origin[i])){
-   this.origin=origin;this.data.fill(0);this.fields.fill(null);this.cursor=0;changed=true;
+   this.origin=origin;this.data.fill(0);this.fields.fill(null);this.litTiles.fill(0);this.cursor=0;changed=true;
   }
   const keys=offsets.map(o=>o.map((v,i)=>v+origin[i]/TILE));
   // A field invalidated by an edit, liquid change or unload is immediately
@@ -47,17 +53,35 @@ export class TerrainLightPreview {
  }
 }
 
+// A face can sample an adjacent cell one block beyond the chunk.
+// Use world coordinates, including negative chunk origins.
+export function previewTouchesChunk(origin,x,z,width){
+ return !!origin&&x-1<=origin[0]+PREVIEW_SIZE-1&&x+width>=origin[0]&&
+  z-1<=origin[2]+PREVIEW_SIZE-1&&z+width>=origin[2];
+}
+export function updateTerrainLightChunks(chunks,preview,playing){
+ const enabled=playing&&preview.hasLight;
+ for(const chunk of chunks){
+  const u=chunk.terrainLightPreviewUniforms?.voxelPreviewChunkActive;
+  if(u)u.value=enabled&&chunk.loaded&&previewTouchesChunk(preview.origin,chunk.position.x,chunk.position.z,chunk.size.width)?1:0;
+ }
+}
+
 // Patch only cloned opaque Lambert terrain materials, after chunk fading.
 // RGB increases emissive radiance using the textured albedo; neither the
 // existing soil/thermal instance colors nor sun/fog/shadows are overwritten.
-export function bindTerrainLightPreview(material,uniforms){
+export function bindTerrainLightPreview(material,uniforms,{smooth=true}={}){
  if(!material.isMeshLambertMaterial||material.transparent||material.alphaTest>0)return;
  const before=material.onBeforeCompile,priorKey=material.customProgramCacheKey.bind(material);
  material.onBeforeCompile=(shader,renderer)=>{
   before.call(material,shader,renderer);
   Object.assign(shader.uniforms,uniforms);
-  shader.vertexShader='varying vec3 vVoxelPreviewPosition;\nvarying vec3 vVoxelPreviewNormal;\n'+shader.vertexShader;
+  shader.uniforms.voxelPreviewChunkActive=uniforms.voxelPreviewChunkActive??{value:0};
+  if(smooth){bindSmoothShader(shader);return;}
+  shader.vertexShader='uniform float voxelPreviewChunkActive;\nvarying vec3 vVoxelPreviewPosition;\nvarying vec3 vVoxelPreviewNormal;\n'+shader.vertexShader;
   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   vVoxelPreviewPosition=vec3(0.0);vVoxelPreviewNormal=vec3(0.0);
+   if(voxelPreviewChunkActive>0.5){
    vec4 previewPosition=vec4(position,1.0);
    vec3 previewNormal=normal;
    #ifdef USE_INSTANCING
@@ -66,21 +90,88 @@ export function bindTerrainLightPreview(material,uniforms){
    #endif
    vVoxelPreviewPosition=(modelMatrix*previewPosition).xyz;
    vVoxelPreviewNormal=normalize(mat3(modelMatrix)*previewNormal);
+   }
   `);
-  shader.fragmentShader=`uniform sampler2D voxelPreviewTexture;
+  shader.fragmentShader=`uniform float voxelPreviewChunkActive;
+uniform sampler2D voxelPreviewTexture;
 uniform vec3 voxelPreviewOrigin;
 varying vec3 vVoxelPreviewPosition;
 varying vec3 vVoxelPreviewNormal;
 `+shader.fragmentShader;
   shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
    // Face samples the adjacent open voxel, not the opaque block itself.
+   if(voxelPreviewChunkActive>0.5){
    vec3 cell=floor(vVoxelPreviewPosition+normalize(vVoxelPreviewNormal)*0.025+0.5)-voxelPreviewOrigin;
    if(all(greaterThanEqual(cell,vec3(0.0))) && all(lessThan(cell,vec3(16.0)))){
     vec2 uv=vec2((cell.x+0.5)/16.0,(cell.z*16.0+cell.y+0.5)/256.0);
     vec3 voxelRGB=texture2D(voxelPreviewTexture,uv).rgb;
     totalEmissiveRadiance+=diffuseColor.rgb*voxelRGB*0.35;
    }
+   }
   `);
  };
- material.customProgramCacheKey=()=>priorKey()+'|voxelTerrainPreview1';
+ material.customProgramCacheKey=()=>priorKey()+(smooth?'|voxelTerrainPreviewSmooth3':'|voxelTerrainPreviewFlat2');
+}
+
+// Each corner considers the four air cells in the plane just outside the face.
+// Average only the component connected to the face's own cell by edge steps;
+// diagonally touching air separated by two solid blockers cannot leak light.
+export function connectedCornerRGB(base,a,b,d){
+ if(!base[3])return [0,0,0];
+ const cells=[base];
+ if(a[3])cells.push(a);
+ if(b[3])cells.push(b);
+ if(d[3]&&(a[3]||b[3]))cells.push(d);
+ return [0,1,2].map(c=>cells.reduce((sum,v)=>sum+v[c],0)/cells.length);
+}
+
+function bindSmoothShader(shader){
+ shader.vertexShader=`uniform float voxelPreviewChunkActive;
+uniform sampler2D voxelPreviewTexture;
+uniform vec3 voxelPreviewOrigin;
+varying vec3 vVoxelPreviewRGB;
+vec4 voxelPreviewRead(vec3 worldCell){
+ vec3 cell=worldCell-voxelPreviewOrigin;
+ if(any(lessThan(cell,vec3(0.0)))||any(greaterThanEqual(cell,vec3(16.0))))return vec4(0.0);
+ return texture2D(voxelPreviewTexture,vec2((cell.x+0.5)/16.0,(cell.z*16.0+cell.y+0.5)/256.0));
+}
+vec3 voxelPreviewCorner(vec3 cell,vec3 a,vec3 b){
+ vec4 base=voxelPreviewRead(cell);
+ if(base.a<0.5)return vec3(0.0);
+ vec4 x=voxelPreviewRead(cell+a),y=voxelPreviewRead(cell+b);
+ vec3 total=base.rgb;
+ float count=1.0;
+ if(x.a>0.5){total+=x.rgb;count+=1.0;}
+ if(y.a>0.5){total+=y.rgb;count+=1.0;}
+ if(x.a>0.5||y.a>0.5){
+  vec4 d=voxelPreviewRead(cell+a+b);
+  if(d.a>0.5){total+=d.rgb;count+=1.0;}
+ }
+ return total/count;
+}
+`+shader.vertexShader;
+ shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+  vVoxelPreviewRGB=vec3(0.0);
+  #ifdef USE_INSTANCING
+   if(voxelPreviewChunkActive>0.5){
+   vec3 center=(modelMatrix*instanceMatrix[3]).xyz;
+   vec3 localCenter=floor(center+0.5)-voxelPreviewOrigin;
+   if(all(greaterThanEqual(localCenter,vec3(-1.0)))&&all(lessThan(localCenter,vec3(17.0)))){
+   vec3 vertex=(modelMatrix*instanceMatrix*vec4(position,1.0)).xyz;
+   vec3 n=floor(normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal)+0.5);
+   vec3 cell=floor(center+0.5)+n;
+   vec3 tangent=sign(vertex-center)*(vec3(1.0)-abs(n));
+   vec3 a,b;
+   if(abs(n.x)>0.5){a=vec3(0.0,tangent.y,0.0);b=vec3(0.0,0.0,tangent.z);}
+   else if(abs(n.y)>0.5){a=vec3(tangent.x,0.0,0.0);b=vec3(0.0,0.0,tangent.z);}
+   else{a=vec3(tangent.x,0.0,0.0);b=vec3(0.0,tangent.y,0.0);}
+   vVoxelPreviewRGB=voxelPreviewCorner(cell,a,b);
+   }
+   }
+  #endif
+ `);
+ shader.fragmentShader='varying vec3 vVoxelPreviewRGB;\n'+shader.fragmentShader;
+ shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+  totalEmissiveRadiance+=diffuseColor.rgb*vVoxelPreviewRGB*0.35;
+ `);
 }

@@ -13,6 +13,12 @@ const server=createServer(async(req,res)=>{
  try{
   const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
   if(!pathname.startsWith(mount)){res.writeHead(404);return res.end();}
+  // Local-only fixture routes, never part of the production distribution.
+  const fixture=pathname.slice(mount.length);
+  if(fixture==='__voxel_test.html'){res.setHeader('content-type','text/html');return res.end('<!doctype html><title>Voxel shader fixture</title>');}
+  if(fixture==='__voxel_three.js'||fixture==='__voxel_preview.js'){
+   res.setHeader('content-type','text/javascript');return res.end(await readFile(fixture==='__voxel_three.js'?resolve('node_modules/three/build/three.module.js'):resolve('scripts/terrainLightPreview.js')));
+  }
   let path=resolve(root,pathname.slice(mount.length));
   res.setHeader('cache-control','no-store');
   if(path!==root&&!path.startsWith(root+sep)){res.writeHead(403);return res.end();}
@@ -50,17 +56,74 @@ try{
  await page.keyboard.up('w');
  assert.equal(errors.length,0,errors.join('\n'));
  console.log('World creation, reload, gameplay startup and keyboard input passed');
- // Exercise the experimental shader on a separate profile; normal startup above stays unchanged.
- const preview=await browser.newPage({viewport:{width:960,height:600}});
- const previewErrors=[];
- preview.on('pageerror',e=>previewErrors.push(e.message));
- preview.on('console',m=>{if(/THREE\.WebGLProgram|shader error|VALIDATE_STATUS/i.test(m.text()))previewErrors.push(m.text());});
- await preview.goto(url+'?voxelLight=1',{waitUntil:'domcontentloaded'});
- await preview.locator('.world-row.active').waitFor({timeout:120000});
- await preview.waitForTimeout(1500);
- assert.equal(previewErrors.length,0,previewErrors.join('\n'));
- await preview.close();
- console.log('Opt-in voxel terrain preview startup and shader compilation passed');
+ // Do not run two software-rendered game instances simultaneously.
+ await page.close();
+ // Fresh, independent profiles for both experimental modes. Keep the 30s
+ // navigation limit; log menu startup and gameplay RAF timings separately.
+ async function checkPreview(label,query){
+  const preview=await browser.newPage({viewport:{width:960,height:600}});
+  const failures=[];
+  preview.on('pageerror',e=>failures.push(e.message));
+  preview.on('console',m=>{if(/THREE\.WebGLProgram|shader error|VALIDATE_STATUS/i.test(m.text()))failures.push(m.text());});
+  preview.on('response',r=>{if(r.status()>=400&&r.url().endsWith('.js'))failures.push('Script HTTP '+r.status()+': '+r.url());});
+  try{
+   const begin=performance.now();
+   await preview.goto(url+query,{waitUntil:'domcontentloaded',timeout:30000});
+   await preview.locator('.world-row.active').waitFor({timeout:120000});
+   const menuMs=Math.round(performance.now()-begin);
+   await preview.locator('#start-game').click({timeout:30000});
+   await preview.waitForFunction(()=>document.querySelector('#overlay')?.hidden===true,{},{timeout:30000});
+   const frames=await preview.waitForFunction(()=>{
+    const state=window.__previewSmokeFrames??={last:performance.now(),deltas:[]};
+    const now=performance.now();state.deltas.push(now-state.last);state.last=now;
+    return state.deltas.length>=6?state.deltas.slice(1):false;
+   },{},{timeout:30000,polling:'raf'}).then(h=>h.jsonValue());
+   assert.equal(failures.length,0,failures.join('\n'));
+   console.log(label+' menuMs='+menuMs+' gameplayFrameMs='+JSON.stringify(frames.map(Math.round)));
+  }finally{await preview.close();}
+ }
+ await checkPreview('Normal reference','');
+ await checkPreview('Opt-in smooth preview','?voxelLight=1');
+ await checkPreview('Opt-in flat fallback','?voxelLight=1&voxelLightFlat=1');
+ // A tiny deterministic lit scene exercises actual shader sampling, not
+ // just a dark spawn/menu with the gate disabled.
+ const fixture=await browser.newPage({viewport:{width:64,height:64}});
+ try{
+  await fixture.goto(url+'__voxel_test.html');
+  const result=await fixture.evaluate(async()=>{
+   const T=await import('./__voxel_three.js');
+   const {bindTerrainLightPreview}=await import('./__voxel_preview.js');
+   const renderer=new T.WebGLRenderer({antialias:false});renderer.setSize(32,32);
+   const target=new T.WebGLRenderTarget(32,32);
+   const data=new Uint8Array(16**3*4);
+   for(let i=0;i<data.length;i+=4){data[i]=255;data[i+3]=255;}
+   const texture=new T.DataTexture(data,16,256,T.RGBAFormat);texture.needsUpdate=true;
+   const camera=new T.OrthographicCamera(-1,1,1,-1,.1,20);camera.position.set(4,4,9);camera.lookAt(4,4,4);
+   const output={};
+   for(const smooth of [false,true]){
+    const active={value:1},material=new T.MeshLambertMaterial({color:0xffffff});
+    bindTerrainLightPreview(material,{voxelPreviewTexture:{value:texture},voxelPreviewOrigin:{value:new T.Vector3()},voxelPreviewChunkActive:active},{smooth});
+    const mesh=new T.InstancedMesh(new T.BoxGeometry(),material,1);
+    mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(4,4,4));
+    const scene=new T.Scene();scene.add(mesh);
+    const read=()=>{renderer.setRenderTarget(target);renderer.render(scene,camera);const pixel=new Uint8Array(4);renderer.readRenderTargetPixels(target,16,16,1,1,pixel);return Array.from(pixel);};
+    const lit=read();active.value=0;const disabled=read();
+    active.value=1;mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(40,4,4));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();
+    camera.position.set(40,4,9);camera.lookAt(40,4,4);const outside=read();
+    camera.position.set(4,4,9);camera.lookAt(4,4,4);
+    output[smooth?'smooth':'flat']={lit,disabled,outside};
+    mesh.geometry.dispose();material.dispose();mesh.dispose?.();
+   }
+   renderCleanup();
+   function renderCleanup(){renderer.setRenderTarget(null);target.dispose();texture.dispose();renderer.dispose();}
+   return output;
+  });
+  for(const [mode,readings] of Object.entries(result)){
+   assert.ok(readings.lit[0]>20&&readings.lit[1]<10,mode+' must sample visible red light: '+JSON.stringify(readings));
+   assert.ok(readings.disabled[0]<10&&readings.outside[0]<10,mode+' must not light gated or outside geometry: '+JSON.stringify(readings));
+  }
+  console.log('Actual GPU shader light/gating fixture passed',JSON.stringify(result));
+ }finally{await fixture.close();}
  if(previous){
   // Separate synthetic profile, same origin and IndexedDB across both releases.
   const migration=await browser.newPage({viewport:{width:960,height:600}});
@@ -150,7 +213,6 @@ try{
    if(!await row.evaluate(e=>e.classList.contains('active')))await action('Switch to '+name,()=>row.locator('.world-actions button').first().click(),{name});
    await active(name);healthy();
   };
-  await page.close();
   root=resolve(previous);
   await migration.goto(url,{waitUntil:'domcontentloaded'});
   await migration.locator('.world-row.active').waitFor();
