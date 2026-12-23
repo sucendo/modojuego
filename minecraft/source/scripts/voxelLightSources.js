@@ -6,6 +6,11 @@ export const LAVA_VOXEL_RGB = Object.freeze([
   [5, 2, 1], [9, 3, 1], [12, 6, 2], [15, 9, 4]
 ].map(Object.freeze));
 export const MAX_SOURCE_QUERY_CELLS = 65536;
+// Legacy crust stages are gameplay cooling states, not Celsius.
+// Preserve the existing non-emitting crust cutoff and old-save defaults.
+export function legacyLavaLightBand(stage=0) {
+  return stage === 0 ? 3 : stage === 1 ? 1 : null;
+}
 const TORCH_ID = 21;
 const MIN_LAVA_VOLUME = .025;
 const acceptsLava = id => id === 0 || id === 9 || id === TORCH_ID;
@@ -53,17 +58,19 @@ export function collectVoxelLightSources(world, bounds, maxCells = MAX_SOURCE_QU
     };
     const legacy=chunk.waterColumns?.[i];
     const liquid=voxelWaterColumn(legacy,chunk.hydrologyGround?.[i]);
-    if (legacy?.kind==='lava' && (legacy.coolingStage??0)<2 && liquid)
-      append(liquid.bottom,liquid.top,3);
+    const legacyBand=legacyLavaLightBand(legacy?.coolingStage??0);
+    if (legacy?.kind==='lava' && legacyBand!==null && liquid)
+      append(liquid.bottom,liquid.top,legacyBand);
     // The environmental solver can hold lava in underground cavities
     // separately from the visible surface columns; read only its current data.
     const environment=world.hydrology?.environment;
     const column=environment?.columns?.get(x+','+z);
     if (column?.chunk===chunk) for (const cavity of column.cavities??[]) {
-      if (cavity.kind!=='lava' || (cavity.coolingStage??0)>=2) continue;
+      const band=legacyLavaLightBand(cavity.coolingStage??0);
+      if (cavity.kind!=='lava' || band===null) continue;
       const volume=environment.water?.get([x,z,cavity.bottom].join(','))??0;
       if (Number.isFinite(volume) && volume>MIN_LAVA_VOLUME)
-        append(cavity.bottom,Math.min(cavity.roof,cavity.bottom+volume),3);
+        append(cavity.bottom,Math.min(cavity.roof,cavity.bottom+volume),band);
     }
     const layers=[
       ...(chunk.regionalLavaRuntimeOwned?[]:[chunk.regionalLavaColumns]),
