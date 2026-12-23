@@ -34,7 +34,9 @@ export function propagateVoxelLight({bounds,sources,isOpen,maxCells=65536}){
    }
   }
  }
- return {bounds:{...bounds},values,sample(x,y,z){
+ return {bounds:{...bounds},values,isOpen(x,y,z){
+  return [x,y,z].every(Number.isSafeInteger)&&inside(x,y,z)&&open[index(x,y,z)]===1;
+ },sample(x,y,z){
   if(![x,y,z].every(Number.isSafeInteger)||!inside(x,y,z))return [0,0,0];
   const i=index(x,y,z)*3;return [values[i],values[i+1],values[i+2]];
  }};
