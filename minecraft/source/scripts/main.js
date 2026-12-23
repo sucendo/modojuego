@@ -1,4 +1,4 @@
-import {TerrainLightPreview,PREVIEW_SIZE,updateTerrainLightChunks} from './terrainLightPreview.js';
+import {TerrainLightPreview,PREVIEW_SIZE,PREVIEW_GAIN,HYBRID_PREVIEW_GAIN,updateTerrainLightChunks} from './terrainLightPreview.js';
 import {inspectThermalTarget} from './thermalVisuals.js';
 import {t} from './i18n.js';
 import { setupTouchControls } from './touchControls.js';
@@ -62,8 +62,10 @@ scene.userData.fogPreferences={...DEFAULT_FOG};
 const world = new World();
 // Experimental URL-only opt-in: no new save setting or cost in the default path.
 const voxelLightMode=new URLSearchParams(location.search).get('voxelLight');
-const voxelOnly=voxelLightMode==='only';
-const expandedVoxelLight=new URLSearchParams(location.search).get('voxelLightWide')==='1'&&renderer.capabilities.maxTextureSize>=576;
+// Stable candidate, still opt-in until visual acceptance. Keep the old URL alias.
+const voxelOnly=voxelLightMode==='only'||voxelLightMode==='stable';
+const atlasPreference=new URLSearchParams(location.search).get('voxelLightWide');
+const expandedVoxelLight=(atlasPreference==='1'||(voxelOnly&&atlasPreference!=='0'))&&renderer.capabilities.maxTextureSize>=576;
 if(expandedVoxelLight&&(voxelLightMode==='1'||voxelOnly))world.voxelLightRegions.maxRegions=40;
 const terrainLightPreview=(voxelLightMode==='1'||voxelOnly)?new TerrainLightPreview(world.voxelLightRegions,{size:expandedVoxelLight?24:PREVIEW_SIZE}):null;
 let terrainLightTexture;
@@ -72,7 +74,7 @@ if(terrainLightPreview){
   terrainLightTexture.minFilter=terrainLightTexture.magFilter=THREE.NearestFilter;
   terrainLightTexture.needsUpdate=true;
   world.terrainLightPreviewSmooth=renderer.capabilities.maxVertexTextures>0&&new URLSearchParams(location.search).get('voxelLightFlat')!=='1';
-  world.terrainLightPreviewUniforms={voxelPreviewSize:{value:terrainLightPreview.size},voxelPreviewTexture:{value:terrainLightTexture},voxelPreviewOrigin:{value:new THREE.Vector3()}};
+  world.terrainLightPreviewUniforms={voxelPreviewSize:{value:terrainLightPreview.size},voxelPreviewGain:{value:voxelOnly?PREVIEW_GAIN:HYBRID_PREVIEW_GAIN},voxelPreviewTexture:{value:terrainLightTexture},voxelPreviewOrigin:{value:new THREE.Vector3()}};
 }
 scene.add(world);
 // Visual-only LOD is a sibling, never a physics/collision chunk inside World.
