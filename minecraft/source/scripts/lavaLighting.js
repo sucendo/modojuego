@@ -32,13 +32,13 @@ export function lavaEmitterPresent(world,p,isOpen){
  return false;
 }
 export class LavaLighting{
- constructor(scene,world){
+ constructor(scene,world,{pointLights=true}={}){
   this.world=world;this.next=0;this.emitters=[];this.plumes=[];this.targets=[];this.identity=null;this.lastPosition=null;this.lastQuality=null;
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(48*3),3));geometry.setDrawRange(0,0);
   this.sparks=new THREE.Points(geometry,new THREE.PointsMaterial({color:0xff9a27,size:.095,transparent:true,opacity:.85,depthWrite:false,blending:THREE.AdditiveBlending}));this.sparks.visible=false;this.sparks.frustumCulled=false;scene.add(this.sparks);
   const plumeGeo=new THREE.BufferGeometry();plumeGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(96*3),3));plumeGeo.setDrawRange(0,0);
   this.gases=new THREE.Points(plumeGeo,new THREE.PointsMaterial({color:0x79716c,size:.48,transparent:true,opacity:.32,depthWrite:false}));this.gases.visible=false;this.gases.frustumCulled=false;scene.add(this.gases);
-  this.lights=Array.from({length:LAVA_LIGHT_MAX},()=>{const l=new THREE.PointLight(0xff7926,0,12,1.5);l.castShadow=false;l.visible=false;scene.add(l);return l;});
+  this.lights=Array.from({length:pointLights?LAVA_LIGHT_MAX:0},()=>{const l=new THREE.PointLight(0xff7926,0,12,1.5);l.castShadow=false;l.visible=false;scene.add(l);return l;});
   this.lightPool=new StableLightPool(this.lights);
  }
  updateSparks(position,now,quality){
@@ -108,8 +108,8 @@ export class LavaLighting{
   // Hot rock retains its physical thermal tint, never a floating point light.
   const nearest=[...bins.values()].flat().sort((a,b)=>a.score-b.score).slice(0,128);
   for(const p of nearest)p.cluster=lavaClusterSize(p,(x,z)=>columns.get(x+','+z),isOpen);
-  this.targets=selectLavaLights(nearest,position,quality,isOpen,retained);
-  this.lightPool.select(this.targets,lavaLightBudget(quality));this.applyLights(now,valid);
+  this.targets=this.lights.length?selectLavaLights(nearest,position,quality,isOpen,retained):[];
+  this.lightPool.select(this.targets,Math.min(this.lights.length,lavaLightBudget(quality)));this.applyLights(now,valid);
   this.emitters=impacts.slice(0,quality==='medium'?3:8);this.updateSparks(position,now,quality);
   this.plumes=[];
   for(const [id,source] of quality==='low'?[]:(runtime?.sources??[])){

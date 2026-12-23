@@ -21,6 +21,7 @@ export class TorchLighting {
   }
   update(position,now=performance.now()) {
     updateTorchFlame(now);
+    if(!this.pool.length)return;
     const w=this.world,identity=w.hydrology?.regionalLava?.cells??w.hydrology;
     if(this.identity!==identity){this.identity=identity;this.stable.clear();this.nextUpdate=0;}
     const isOpen=lightVoxelQuery(w);
