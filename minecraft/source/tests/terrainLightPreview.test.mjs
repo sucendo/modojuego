@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {TerrainLightPreview,bindTerrainLightPreview,connectedCornerRGB} from '../scripts/terrainLightPreview.js';
+import {TerrainLightPreview,bindTerrainLightPreview,connectedCornerRGB,previewTouchesChunk,updateTerrainLightChunks} from '../scripts/terrainLightPreview.js';
 import {VoxelLightRegions} from '../scripts/voxelLightRegions.js';
 import {makeFadeMaterial} from '../scripts/chunkFade.js';
 
@@ -63,11 +63,13 @@ test('shader preserves fade, albedo, existing shader hooks, and uses separate pr
  assert.equal(shader.uniforms.voxelPreviewTexture,uniforms.voxelPreviewTexture);
  assert.match(shader.vertexShader,/modelMatrix\*instanceMatrix\*vec4\(position/);
  assert.match(shader.vertexShader,/voxelPreviewCorner\(cell,a,b\)/);
+ assert.match(shader.vertexShader,/if\(voxelPreviewChunkActive>0.5\)/);
+ assert.match(shader.vertexShader,/lessThan\(localCenter,vec3\(17.0\)\)/);
  assert.match(shader.vertexShader,/if\(x.a>0.5\|\|y.a>0.5\)/);
  assert.match(shader.fragmentShader,/totalEmissiveRadiance\+=diffuseColor.rgb\*vVoxelPreviewRGB/);
  assert.ok(shader.fragmentShader.startsWith('varying vec3 vVoxelPreviewRGB;\n'));
  assert.match(shader.fragmentShader,/discard/);
- assert.match(mat.customProgramCacheKey(),/voxelChunkFade.*voxelTerrainPreviewSmooth2/);
+ assert.match(mat.customProgramCacheKey(),/voxelChunkFade.*voxelTerrainPreviewSmooth3/);
  const glass={...src,transparent:true};const before=glass.onBeforeCompile;
  bindTerrainLightPreview(glass,uniforms);assert.equal(glass.onBeforeCompile,before);
  assert.equal(src.customProgramCacheKey(),'lambert');
@@ -80,7 +82,7 @@ test('fallback retains the original flat shader for unsupported vertex textures 
  material.onBeforeCompile(shader);
  assert.match(shader.fragmentShader,/totalEmissiveRadiance\+=diffuseColor.rgb\*voxelRGB/);
  assert.doesNotMatch(shader.vertexShader,/texture2D/);
- assert.match(material.customProgramCacheKey(),/voxelTerrainPreview1/);
+ assert.match(material.customProgramCacheKey(),/voxelTerrainPreviewFlat2/);
 });
 test('four connected open cells average RGB without changing the level scale',()=>{
  assert.deepEqual(connectedCornerRGB([12,8,4,1],[8,4,0,1],[4,0,0,1],[0,0,0,1]),[6,3,1]);
@@ -101,4 +103,32 @@ test('both sides of every connected shared corner agree for all 16 occupancy mas
    if(cells[i][3]&&cells[j][3])assert.deepEqual(result(i),result(j),`mask ${mask}, cells ${i} and ${j}`);
   }
  }
+});
+
+test('chunk gating handles atlas edges and negative coordinates without excluding adjacent faces',()=>{
+ assert.equal(previewTouchesChunk([0,0,0],-32,0,32),true);
+ assert.equal(previewTouchesChunk([0,0,0],32,0,32),false);
+ assert.equal(previewTouchesChunk([-16,0,-16],-32,-32,32),true);
+ assert.equal(previewTouchesChunk([-16,0,-16],0,0,32),true);
+ assert.equal(previewTouchesChunk([-16,0,-16],32,0,32),false);
+ assert.equal(previewTouchesChunk(null,0,0,32),false);
+});
+test('menu, empty atlas, distant and unloaded chunks never execute the RGB shader work',()=>{
+ const r=cacheFixture(),p=new TerrainLightPreview(r);
+ const chunk=(x,z,loaded=true)=>({loaded,position:{x,z},size:{width:32},terrainLightPreviewUniforms:{voxelPreviewChunkActive:{value:0}}});
+ const near=chunk(0,0),edge=chunk(-32,0),far=chunk(64,0),unloaded=chunk(0,0,false),chunks=[near,edge,far,unloaded];
+ const values=()=>chunks.map(c=>c.terrainLightPreviewUniforms.voxelPreviewChunkActive.value);
+ updateTerrainLightChunks(chunks,p,true);assert.deepEqual(values(),[0,0,0,0]);
+ p.update(player,0);assert.equal(p.hasLight,true);
+ updateTerrainLightChunks(chunks,p,true);assert.deepEqual(values(),[1,1,0,0]);
+ updateTerrainLightChunks(chunks,p,false);assert.deepEqual(values(),[0,0,0,0]);
+ r.cache.delete('0,0,0');p.update(player,1);
+ assert.equal(p.hasLight,false);updateTerrainLightChunks(chunks,p,true);assert.deepEqual(values(),[0,0,0,0]);
+});
+test('traversable but dark voxels do not enable a chunk',()=>{
+ const r=cacheFixture();r.region=(...coords)=>{
+  const field={sample:()=>[0,0,0],isOpen:()=>true};r.cache.set(coords.join(','),{field});return field;
+ };
+ const p=new TerrainLightPreview(r);p.update(player,0);
+ assert.equal(alphaAt(p,0,0,0),255);assert.equal(p.hasLight,false);
 });
