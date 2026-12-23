@@ -61,7 +61,9 @@ scene.userData.fogPreferences={...DEFAULT_FOG};
 
 const world = new World();
 // Experimental URL-only opt-in: no new save setting or cost in the default path.
-const terrainLightPreview=new URLSearchParams(location.search).get('voxelLight')==='1'?new TerrainLightPreview(world.voxelLightRegions):null;
+const voxelLightMode=new URLSearchParams(location.search).get('voxelLight');
+const voxelOnly=voxelLightMode==='only';
+const terrainLightPreview=(voxelLightMode==='1'||voxelOnly)?new TerrainLightPreview(world.voxelLightRegions):null;
 let terrainLightTexture;
 if(terrainLightPreview){
   terrainLightTexture=new THREE.DataTexture(terrainLightPreview.data,PREVIEW_SIZE,PREVIEW_SIZE**2,THREE.RGBAFormat);
@@ -77,8 +79,8 @@ scene.add(distantTerrain);
 
 const player = new Player(scene, world);
 const physics = new Physics(scene);
-const torchLighting = new TorchLighting(scene,world);
-const lavaLighting=new LavaLighting(scene,world);
+const torchLighting = new TorchLighting(scene,world,voxelOnly?0:8);
+const lavaLighting=new LavaLighting(scene,world,{pointLights:!voxelOnly});
 const lightingDiagnostics=new LightingDiagnostics(lavaLighting,torchLighting);
 const animals = new Animals(scene,world);
 player.animals=animals;
