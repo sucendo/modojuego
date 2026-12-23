@@ -180,3 +180,17 @@ test('expanded atlas covers 27 regions with the same rebuild interval',()=>{
  assert.equal(r.calls.length,29);
  assert.deepEqual(Array.from(p.data.slice(0,4)),[255,153,51,255]);
 });
+
+test('packed region copy matches scalar reference for both atlas sizes',()=>{
+ const chunk={loaded:true,getBlockId:(x,y,z)=>x===4?3:0};
+ const world={chunkSize:{width:32,height:32},getChunk:(cx,cz)=>cx===0&&cz===0?chunk:null};
+ const regions=new VoxelLightRegions(world,{collect:()=>[{x:2,y:2,z:2,rgb:[15,9,3]}]});
+ const field=regions.region(0,0,0);
+ for(const size of [16,24]){
+  const a=new TerrainLightPreview(regions,{size}),b=new TerrainLightPreview(regions,{size});
+  a.origin=b.origin=[-8,-8,-8];const i=a.offsets.findIndex(o=>o.every(v=>v===1));
+  a.writeTile(i,field);b.writeTile(i,{sample:field.sample,isOpen:field.isOpen});
+  assert.deepEqual(a.data,b.data);assert.equal(a.hasLight,b.hasLight);
+  a.writeTile(i,null);assert.equal(a.data.some(Boolean),false);assert.equal(a.hasLight,false);
+ }
+});

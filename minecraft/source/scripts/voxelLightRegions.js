@@ -43,7 +43,15 @@ export class VoxelLightRegions {
    const i=localIndex(x,y,z);
    core.set(full.sample(x,y,z),i);core[i+3]=full.isOpen(x,y,z)?1:0;
   }
-  const field={sample(x,y,z){
+  const field={copyRGBA(target,offset,stride){
+   let lit=false;
+   for(let z=0;z<SIZE;z++)for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++){
+    const i=4*((z*SIZE+y)*SIZE+x),j=offset+4*((z*stride+y)*stride+x);
+    target[j]=core[i]*17;target[j+1]=core[i+1]*17;target[j+2]=core[i+2]*17;target[j+3]=core[i+3]*255;
+    if(core[i]||core[i+1]||core[i+2])lit=true;
+   }
+   return lit;
+  },sample(x,y,z){
    const i=localIndex(x,y,z);return i<0?[0,0,0]:[core[i],core[i+1],core[i+2]];
   },isOpen(x,y,z){
    const i=localIndex(x,y,z);return i>=0&&core[i+3]===1;

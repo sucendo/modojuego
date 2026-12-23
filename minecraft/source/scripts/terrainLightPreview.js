@@ -14,6 +14,17 @@ export class TerrainLightPreview {
  }
  writeTile(i,field){
   const [dx,dy,dz]=this.offsets[i].map(v=>v*TILE),[ox,oy,oz]=this.origin;
+  if(field?.copyRGBA){
+   this.litTiles[i]=field.copyRGBA(this.data,4*((dz*this.size+dy)*this.size+dx),this.size)?1:0;
+   return;
+  }
+  if(!field){
+   for(let z=dz;z<dz+TILE;z++)for(let y=dy;y<dy+TILE;y++){
+    const start=4*((z*this.size+y)*this.size+dx);
+    this.data.fill(0,start,start+TILE*4);
+   }
+   this.litTiles[i]=0;return;
+  }
   let lit=false;
   for(let z=dz;z<dz+TILE;z++)for(let y=dy;y<dy+TILE;y++)for(let x=dx;x<dx+TILE;x++){
    const j=4*((z*this.size+y)*this.size+x);

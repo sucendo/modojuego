@@ -59,13 +59,14 @@ export class LavaLighting{
   const identity=runtime?.cells??w.hydrology;
   if(this.identity!==identity){this.identity=identity;this.lightPool.clear();this.next=0;this.targets=[];this.emitters=[];this.plumes=[];}
   if(this.lastQuality!==quality){this.lastQuality=quality;this.next=0;}
-  const isOpen=lightVoxelQuery(w);
+  const pointLights=this.lights.length>0;
+  const isOpen=pointLights?lightVoxelQuery(w):null;
   const valid=p=>lavaEmitterPresent(w,p,isOpen)&&lightPathOpen(position,p,isOpen);
   const last=this.lastPosition,moved=!last||(last.x-position.x)**2+(last.y-position.y)**2+(last.z-position.z)**2>2.25;
-  if(now<this.next&&!moved){this.applyLights(now,valid);this.updateSparks(position,now,quality);this.updatePlumes(position,now,quality,weather);return;}
+  if(now<this.next&&!moved){if(pointLights)this.applyLights(now,valid);this.updateSparks(position,now,quality);this.updatePlumes(position,now,quality,weather);return;}
   this.next=now+350;this.lastPosition={x:position.x,y:position.y,z:position.z};
   const bins=new Map(),columns=new Map(),impacts=[],n=w.chunkSize.width,cx=Math.floor(position.x/n),cz=Math.floor(position.z/n),reach=Math.ceil(56/n);
-  const retained=this.lightPool.keys();
+  const retained=pointLights?this.lightPool.keys():null;
   const consider=(p)=>{
    if(p.band<0)return;
    const d=(p.x-position.x)**2+(p.y-position.y)**2+(p.z-position.z)**2;
@@ -97,19 +98,21 @@ export class LavaLighting{
    for(const cells of [chunk.regionalLavaRuntimeOwned?null:chunk.regionalLavaColumns,...(chunk.dynamicRegionalLavaLayers??[chunk.dynamicRegionalLavaColumns])]){
     for(const [i,c] of cells??[])if(!c.crust&&c.top-c.bottom>.025){
      const x=chunk.position.x+i%n,z=chunk.position.z+Math.floor(i/n),band=c.thermalBand??3;
-     considerSpan(x,z,c.bottom,c.top,band);
-     if(band>=1&&Number.isFinite(c.fallTop)&&c.fallTop>c.top+.6){const y=Math.min(c.fallTop-.01,Math.max(c.top+.01,Math.floor(position.y)+.5));considerSpan(x,z,Math.max(c.top,y-.45),y,band,true,c.bottom);}
+     if(pointLights)considerSpan(x,z,c.bottom,c.top,band);
+     if(pointLights&&band>=1&&Number.isFinite(c.fallTop)&&c.fallTop>c.top+.6){const y=Math.min(c.fallTop-.01,Math.max(c.top+.01,Math.floor(position.y)+.5));considerSpan(x,z,Math.max(c.top,y-.45),y,band,true,c.bottom);}
      if(quality!=='low'&&band>=1&&Number.isFinite(c.fallTop)&&c.fallTop>c.top+.6){const d=(x-position.x)**2+(c.top-position.y)**2+(z-position.z)**2;
       if(d<400&&(impacts.length<8||d<impacts[impacts.length-1].d)){impacts.push({x,y:c.top,z,d,phase:Math.abs(x*31+z*13)%31});impacts.sort((a,b)=>a.d-b.d);if(impacts.length>8)impacts.pop();}}
     }
    }
-   if(w.type==='lava')for(let i=0;i<(chunk.waterColumns?.length??0);i++){const c=chunk.waterColumns[i];if(c?.kind!=='lava'||(c.coolingStage??0)>=2)continue;const span=voxelWaterColumn(c,chunk.hydrologyGround?.[i]);if(span)considerSpan(chunk.position.x+i%n,chunk.position.z+Math.floor(i/n),span.bottom,span.top,3,false,span.bottom,'legacy');}
+   if(pointLights&&w.type==='lava')for(let i=0;i<(chunk.waterColumns?.length??0);i++){const c=chunk.waterColumns[i];if(c?.kind!=='lava'||(c.coolingStage??0)>=2)continue;const span=voxelWaterColumn(c,chunk.hydrologyGround?.[i]);if(span)considerSpan(chunk.position.x+i%n,chunk.position.z+Math.floor(i/n),span.bottom,span.top,3,false,span.bottom,'legacy');}
   }
   // Hot rock retains its physical thermal tint, never a floating point light.
+  if(pointLights){
   const nearest=[...bins.values()].flat().sort((a,b)=>a.score-b.score).slice(0,128);
   for(const p of nearest)p.cluster=lavaClusterSize(p,(x,z)=>columns.get(x+','+z),isOpen);
   this.targets=this.lights.length?selectLavaLights(nearest,position,quality,isOpen,retained):[];
   this.lightPool.select(this.targets,Math.min(this.lights.length,lavaLightBudget(quality)));this.applyLights(now,valid);
+  }
   this.emitters=impacts.slice(0,quality==='medium'?3:8);this.updateSparks(position,now,quality);
   this.plumes=[];
   for(const [id,source] of quality==='low'?[]:(runtime?.sources??[])){
