@@ -2,18 +2,21 @@
 // RGBA8, 16x256 texels; one expensive cache miss at most per 100ms.
 export const PREVIEW_SIZE=16;
 const TILE=8,INTERVAL=100;
-const offsets=Array.from({length:8},(_,i)=>[i&1,(i>>1)&1,(i>>2)&1]);
 export class TerrainLightPreview {
- constructor(regions){
+ constructor(regions,{size=PREVIEW_SIZE}={}){
+  if(![16,24].includes(size))throw new RangeError('Invalid atlas size');
+  this.size=size;const n=size/TILE;
+  this.offsets=Array.from({length:n**3},(_,i)=>[i%n,Math.floor(i/n)%n,Math.floor(i/(n*n))]);
+  this.count=this.offsets.length;
   this.regions=regions;
-  this.data=new Uint8Array(PREVIEW_SIZE**3*4);
-  this.origin=null;this.keys=null;this.fields=new Array(8).fill(null);this.litTiles=new Uint8Array(8);this.cursor=0;this.nextBuild=0;
+  this.data=new Uint8Array(size**3*4);
+  this.origin=null;this.keys=null;this.fields=new Array(this.count).fill(null);this.litTiles=new Uint8Array(this.count);this.cursor=0;this.nextBuild=0;
  }
  writeTile(i,field){
-  const [dx,dy,dz]=offsets[i].map(v=>v*TILE),[ox,oy,oz]=this.origin;
+  const [dx,dy,dz]=this.offsets[i].map(v=>v*TILE),[ox,oy,oz]=this.origin;
   let lit=false;
   for(let z=dz;z<dz+TILE;z++)for(let y=dy;y<dy+TILE;y++)for(let x=dx;x<dx+TILE;x++){
-   const j=4*((z*PREVIEW_SIZE+y)*PREVIEW_SIZE+x);
+   const j=4*((z*this.size+y)*this.size+x);
    const rgb=field?.sample(ox+x,oy+y,oz+z);
    for(let c=0;c<3;c++)this.data[j+c]=rgb?Math.round(rgb[c]*255/15):0;
    // Alpha records traversability; dark air and solid rock are different.
@@ -26,17 +29,17 @@ export class TerrainLightPreview {
  update(position,time){
   const p=[position.x,position.y,position.z];
   if(!p.every(Number.isFinite)||!Number.isFinite(time))return false;
-  const origin=p.map(v=>(Math.floor((v+4)/TILE)-1)*TILE);
+  const origin=p.map(v=>(Math.floor((v+(this.size===16?4:0))/TILE)-1)*TILE);
   let changed=false;
   if(!this.origin||origin.some((v,i)=>v!==this.origin[i])){
    this.origin=origin;this.data.fill(0);this.fields.fill(null);this.litTiles.fill(0);this.cursor=0;changed=true;
-   this.keys=offsets.map(o=>o.map((v,i)=>v+origin[i]/TILE));
+   this.keys=this.offsets.map(o=>o.map((v,i)=>v+origin[i]/TILE));
    this.keyStrings=this.keys.map(k=>k.join(','));
   }
   const keys=this.keys;
   // A field invalidated by an edit, liquid change or unload is immediately
   // removed from the GPU copy. An old field can never illuminate a new wall.
-  for(let i=0;i<8;i++){
+  for(let i=0;i<this.count;i++){
    const entry=this.regions.cache.get(this.keyStrings[i]);
    const field=entry?.field??null;
    // Active atlas regions must not be evicted before recently abandoned ones.
@@ -46,11 +49,11 @@ export class TerrainLightPreview {
    }
   }
   if(time>=this.nextBuild){
-   for(let n=0;n<8;n++){
-    const i=(this.cursor+n)%8;
+   for(let n=0;n<this.count;n++){
+    const i=(this.cursor+n)%this.count;
     if(this.fields[i])continue;
     const field=this.regions.region(...keys[i]);
-    this.fields[i]=field;this.writeTile(i,field);this.cursor=(i+1)%8;
+    this.fields[i]=field;this.writeTile(i,field);this.cursor=(i+1)%this.count;
     this.nextBuild=time+INTERVAL;changed=true;break;
    }
   }
@@ -60,15 +63,15 @@ export class TerrainLightPreview {
 
 // A face can sample an adjacent cell one block beyond the chunk.
 // Use world coordinates, including negative chunk origins.
-export function previewTouchesChunk(origin,x,z,width){
- return !!origin&&x-1<=origin[0]+PREVIEW_SIZE-1&&x+width>=origin[0]&&
-  z-1<=origin[2]+PREVIEW_SIZE-1&&z+width>=origin[2];
+export function previewTouchesChunk(origin,x,z,width,size=PREVIEW_SIZE){
+ return !!origin&&x-1<=origin[0]+size-1&&x+width>=origin[0]&&
+  z-1<=origin[2]+size-1&&z+width>=origin[2];
 }
 export function updateTerrainLightChunks(chunks,preview,playing){
  const enabled=playing&&preview.hasLight;
  for(const chunk of chunks){
   const u=chunk.terrainLightPreviewUniforms?.voxelPreviewChunkActive;
-  if(u)u.value=enabled&&chunk.loaded&&previewTouchesChunk(preview.origin,chunk.position.x,chunk.position.z,chunk.size.width)?1:0;
+  if(u)u.value=enabled&&chunk.loaded&&previewTouchesChunk(preview.origin,chunk.position.x,chunk.position.z,chunk.size.width,preview.size)?1:0;
  }
 }
 
@@ -92,6 +95,7 @@ export function bindTerrainLightPreview(material,uniforms,{smooth=true}={}){
  material.onBeforeCompile=(shader,renderer)=>{
   before.call(material,shader,renderer);
   Object.assign(shader.uniforms,uniforms);
+  shader.uniforms.voxelPreviewSize=uniforms.voxelPreviewSize??{value:PREVIEW_SIZE};
   shader.uniforms.voxelPreviewChunkActive=uniforms.voxelPreviewChunkActive??{value:0};
   if(smooth){bindSmoothShader(shader);return;}
   shader.vertexShader='uniform float voxelPreviewChunkActive;\nvarying vec3 vVoxelPreviewPosition;\nvarying vec3 vVoxelPreviewNormal;\n'+shader.vertexShader;
@@ -111,6 +115,7 @@ export function bindTerrainLightPreview(material,uniforms,{smooth=true}={}){
   shader.fragmentShader=`uniform float voxelPreviewChunkActive;
 uniform sampler2D voxelPreviewTexture;
 uniform vec3 voxelPreviewOrigin;
+uniform float voxelPreviewSize;
 varying vec3 vVoxelPreviewPosition;
 varying vec3 vVoxelPreviewNormal;
 `+shader.fragmentShader;
@@ -119,8 +124,8 @@ varying vec3 vVoxelPreviewNormal;
    // Face samples the adjacent open voxel, not the opaque block itself.
    if(voxelPreviewChunkActive>0.5){
    vec3 cell=floor(vVoxelPreviewPosition+normalize(vVoxelPreviewNormal)*0.025+0.5)-voxelPreviewOrigin;
-   if(all(greaterThanEqual(cell,vec3(0.0))) && all(lessThan(cell,vec3(16.0)))){
-    vec2 uv=vec2((cell.x+0.5)/16.0,(cell.z*16.0+cell.y+0.5)/256.0);
+   if(all(greaterThanEqual(cell,vec3(0.0))) && all(lessThan(cell,vec3(voxelPreviewSize)))){
+    vec2 uv=vec2((cell.x+0.5)/voxelPreviewSize,(cell.z*voxelPreviewSize+cell.y+0.5)/(voxelPreviewSize*voxelPreviewSize));
     vec3 voxelRGB=texture2D(voxelPreviewTexture,uv).rgb;
     voxelPreviewContribution=diffuseColor.rgb*voxelRGB*${PREVIEW_GAIN};
    }
@@ -147,11 +152,12 @@ function bindSmoothShader(shader){
  shader.vertexShader=`uniform float voxelPreviewChunkActive;
 uniform sampler2D voxelPreviewTexture;
 uniform vec3 voxelPreviewOrigin;
+uniform float voxelPreviewSize;
 varying vec3 vVoxelPreviewRGB;
 vec4 voxelPreviewRead(vec3 worldCell){
  vec3 cell=worldCell-voxelPreviewOrigin;
- if(any(lessThan(cell,vec3(0.0)))||any(greaterThanEqual(cell,vec3(16.0))))return vec4(0.0);
- return texture2D(voxelPreviewTexture,vec2((cell.x+0.5)/16.0,(cell.z*16.0+cell.y+0.5)/256.0));
+ if(any(lessThan(cell,vec3(0.0)))||any(greaterThanEqual(cell,vec3(voxelPreviewSize))))return vec4(0.0);
+ return texture2D(voxelPreviewTexture,vec2((cell.x+0.5)/voxelPreviewSize,(cell.z*voxelPreviewSize+cell.y+0.5)/(voxelPreviewSize*voxelPreviewSize)));
 }
 vec3 voxelPreviewCorner(vec3 cell,vec3 a,vec3 b){
  vec4 base=voxelPreviewRead(cell);
@@ -174,7 +180,7 @@ vec3 voxelPreviewCorner(vec3 cell,vec3 a,vec3 b){
    if(voxelPreviewChunkActive>0.5){
    vec3 center=(modelMatrix*instanceMatrix[3]).xyz;
    vec3 localCenter=floor(center+0.5)-voxelPreviewOrigin;
-   if(all(greaterThanEqual(localCenter,vec3(-1.0)))&&all(lessThan(localCenter,vec3(17.0)))){
+   if(all(greaterThanEqual(localCenter,vec3(-1.0)))&&all(lessThan(localCenter,vec3(voxelPreviewSize+1.0)))){
    vec3 vertex=(modelMatrix*instanceMatrix*vec4(position,1.0)).xyz;
    vec3 n=floor(normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal)+0.5);
    vec3 cell=floor(center+0.5)+n;
