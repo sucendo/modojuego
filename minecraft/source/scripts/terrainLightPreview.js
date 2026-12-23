@@ -67,6 +67,17 @@ export function updateTerrainLightChunks(chunks,preview,playing){
  }
 }
 
+// Reserve headroom for existing Lambert illumination. Never subtract
+// sunlight, legacy point lights or material emission. Linear RGB budget.
+export const PREVIEW_GAIN=0.35;
+export function previewBlendWeight(rgb){
+ const peak=Math.max(0,...rgb);
+ return Math.max(0,Math.min(1,1-peak));
+}
+const blendGLSL=`
+ float previewWeight=clamp(1.0-max(max(outgoingLight.r,outgoingLight.g),outgoingLight.b),0.0,1.0);
+ outgoingLight+=voxelPreviewContribution*previewWeight;
+`;
 // Patch only cloned opaque Lambert terrain materials, after chunk fading.
 // RGB increases emissive radiance using the textured albedo; neither the
 // existing soil/thermal instance colors nor sun/fog/shadows are overwritten.
@@ -99,18 +110,20 @@ varying vec3 vVoxelPreviewPosition;
 varying vec3 vVoxelPreviewNormal;
 `+shader.fragmentShader;
   shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+   vec3 voxelPreviewContribution=vec3(0.0);
    // Face samples the adjacent open voxel, not the opaque block itself.
    if(voxelPreviewChunkActive>0.5){
    vec3 cell=floor(vVoxelPreviewPosition+normalize(vVoxelPreviewNormal)*0.025+0.5)-voxelPreviewOrigin;
    if(all(greaterThanEqual(cell,vec3(0.0))) && all(lessThan(cell,vec3(16.0)))){
     vec2 uv=vec2((cell.x+0.5)/16.0,(cell.z*16.0+cell.y+0.5)/256.0);
     vec3 voxelRGB=texture2D(voxelPreviewTexture,uv).rgb;
-    totalEmissiveRadiance+=diffuseColor.rgb*voxelRGB*0.35;
+    voxelPreviewContribution=diffuseColor.rgb*voxelRGB*${PREVIEW_GAIN};
    }
    }
   `);
+  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',blendGLSL+'\n#include <opaque_fragment>');
  };
- material.customProgramCacheKey=()=>priorKey()+(smooth?'|voxelTerrainPreviewSmooth3':'|voxelTerrainPreviewFlat2');
+ material.customProgramCacheKey=()=>priorKey()+(smooth?'|voxelTerrainPreviewSmooth4':'|voxelTerrainPreviewFlat3');
 }
 
 // Each corner considers the four air cells in the plane just outside the face.
@@ -172,6 +185,7 @@ vec3 voxelPreviewCorner(vec3 cell,vec3 a,vec3 b){
  `);
  shader.fragmentShader='varying vec3 vVoxelPreviewRGB;\n'+shader.fragmentShader;
  shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
-  totalEmissiveRadiance+=diffuseColor.rgb*vVoxelPreviewRGB*0.35;
+  vec3 voxelPreviewContribution=diffuseColor.rgb*vVoxelPreviewRGB*${PREVIEW_GAIN};
  `);
+ shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',blendGLSL+'\n#include <opaque_fragment>');
 }
