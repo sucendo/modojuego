@@ -190,14 +190,24 @@ try{
    if(type!=='custom')await migration.locator('#new-world-type').selectOption(type);
    await migration.locator('#new-world-name').fill(name);
    await migration.locator('#new-world-seed').fill('2397');
-   // Old menu silently ignores clicks during a save. Retry only when the
-   // click did not start creation; actual creation errors are fatal.
+   // Old menu may ignore a click OR explicitly reject it while autosave
+   // owns the storage lock. Retry only these transient cases. Every other
+   // creation error remains fatal.
    const button=migration.locator('#create-world'),result=migration.locator('#create-world-result');
    for(let attempt=0;attempt<8;attempt++){
     await result.evaluate(e=>{e.textContent='';e.dataset.error='false';});
     await button.click();
     const started=await migration.evaluate(()=>document.getElementById('create-world').disabled||!!document.getElementById('create-world-result').textContent);
-    if(started){await migration.waitForFunction(()=>!document.getElementById('create-world').disabled);if(await result.getAttribute('data-error')==='true')throw Error('Create '+name+': '+await result.innerText());await active(name);healthy();return;}
+    if(started){
+     await migration.waitForFunction(()=>!document.getElementById('create-world').disabled);
+     if(await result.getAttribute('data-error')==='true'){
+      const message=await result.innerText();
+      if(!busy.test(message))throw Error('Create '+name+': '+message);
+      console.warn('Create '+name+' attempt '+(attempt+1)+': transient save lock');
+      await migration.waitForTimeout(1200);continue;
+     }
+     await active(name);healthy();return;
+    }
     await migration.waitForTimeout(1000);
    }
    throw Error('Create '+name+' did not start; storage busy or menu unavailable');
@@ -264,6 +274,8 @@ try{
   await create('Lava 12 fixture','lava');
   await switchTo('Regional 12 fixture');
   const before=await read();
+  assert.equal(before.index.worlds.filter(w=>w.name==='Regional 12 fixture').length,1);
+  assert.equal(before.index.worlds.filter(w=>w.name==='Lava 12 fixture').length,1);
   assert.equal(before.worlds['Regional 12 fixture'].world.regions.volcanoVersion,1);
   assert.equal(before.worlds['Lava 12 fixture'].world.type,'lava');
   // Simulate the exact invalid continuity class reported in the user's
