@@ -163,5 +163,20 @@ test('expanded atlas covers 27 regions with the same rebuild interval',()=>{
  assert.equal(p.update(player,2700),false);
  assert.equal(previewTouchesChunk([0,0,0],16,0,8,24),true);
  assert.equal(previewTouchesChunk([0,0,0],25,0,8,24),false);
- r.cache.delete('0,0,0');p.update(player,2701);assert.equal(p.fields[0],null);
+ const old=p.fields[0];
+ r.cache.delete('0,0,0');
+ // After warmup the rebuild budget is available immediately.
+ assert.equal(p.update(player,2701),true);
+ assert.notEqual(p.fields[0],old);
+ assert.equal(p.fields[0],r.cache.get('0,0,0').field);
+ assert.equal(r.calls.length,28);
+ // A second invalidation before the next slot must clear stale texels.
+ r.cache.delete('0,0,0');
+ assert.equal(p.update(player,2702),true);
+ assert.equal(p.fields[0],null);
+ assert.deepEqual(Array.from(p.data.slice(0,4)),[0,0,0,0]);
+ assert.equal(r.calls.length,28);
+ p.update(player,2801);
+ assert.equal(r.calls.length,29);
+ assert.deepEqual(Array.from(p.data.slice(0,4)),[255,153,51,255]);
 });
