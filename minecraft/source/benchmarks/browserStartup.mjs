@@ -19,6 +19,9 @@ const server=createServer(async(req,res)=>{
   if(fixture==='__voxel_three.js'||fixture==='__voxel_preview.js'){
    res.setHeader('content-type','text/javascript');return res.end(await readFile(fixture==='__voxel_three.js'?resolve('node_modules/three/build/three.module.js'):resolve('scripts/terrainLightPreview.js')));
   }
+  if(['lavaVisuals.js','waterVisuals.js','lavaSurfaceGeometry.js','lavaContact.js','liquidShell.js','waterVoxelsV1134.js'].some(name=>fixture==='__lava/'+name)){
+   res.setHeader('content-type','text/javascript');return res.end(await readFile(resolve('scripts',fixture.slice(7))));
+  }
   let path=resolve(root,pathname.slice(mount.length));
   res.setHeader('cache-control','no-store');
   if(path!==root&&!path.startsWith(root+sep)){res.writeHead(403);return res.end();}
@@ -166,6 +169,59 @@ try{
   }
   console.log('Actual GPU shader light/gating fixture passed',JSON.stringify(result));
  }finally{await fixture.close();}
+ // Compile the actual lava shader and sample the thermal palette under
+ // light overload. Verify low quality and cold skin stop moving.
+ const lavaFixture=await browser.newPage({viewport:{width:96,height:96}});
+ const lavaErrors=[];
+ lavaFixture.on('pageerror',e=>lavaErrors.push(e.message));
+ lavaFixture.on('console',m=>{if(/THREE\.WebGLProgram|shader error|VALIDATE_STATUS/i.test(m.text()))lavaErrors.push(m.text());});
+ try{
+  await lavaFixture.goto(url+'__voxel_test.html');
+  const lava=await lavaFixture.evaluate(async()=>{
+   const T=await import('./__voxel_three.js');
+   const {buildRegionalLavaSurface}=await import('./__lava/lavaSurfaceGeometry.js');
+   const {applyRegionalLavaLook,updateLavaAnimation,legacyLavaVisualState}=await import('./__lava/lavaVisuals.js');
+   const {applyWaterMotion}=await import('./__lava/waterVisuals.js');
+   const renderer=new T.WebGLRenderer({antialias:false});renderer.setSize(64,64);
+   const target=new T.WebGLRenderTarget(64,64),scene=new T.Scene();
+   const camera=new T.OrthographicCamera(-1.9,1.9,1.9,-1.9,.1,30);
+   camera.position.set(1.5,15,1.5);camera.up.set(0,0,-1);camera.lookAt(1.5,5,1.5);
+   const ambient=new T.AmbientLight(0xffffff,.5);scene.add(ambient);
+   const point=new T.PointLight(0xffff99,0,0,0);point.position.set(1.5,6,1.5);scene.add(point);
+   const g=new T.BufferGeometry(),cells=new Map();
+   for(let z=0;z<4;z++)for(let x=0;x<4;x++)cells.set(z*4+x,{bottom:4.5,top:5,kind:'lava',thermalBand:3});
+   const data=buildRegionalLavaSurface([cells],4,()=>0,()=>null);
+   g.setAttribute('position',new T.Float32BufferAttribute(data.positions,3));
+   g.setAttribute('lavaState',new T.Float32BufferAttribute(data.states,3));
+   g.setAttribute('lavaMotion',new T.Float32BufferAttribute(data.motions,3));g.computeVertexNormals();
+   const material=applyRegionalLavaLook(new T.MeshLambertMaterial({side:T.DoubleSide}),3,{vertexState:true});
+   const mesh=new T.Mesh(g,material);scene.add(mesh);
+   const read=()=>{renderer.setRenderTarget(target);renderer.render(scene,camera);const p=new Uint8Array(64*64*4);renderer.readRenderTargetPixels(target,0,0,64,64,p);return [...p];};
+   const mean=p=>{const sums=[0,0,0];for(let i=0;i<p.length;i+=4)for(let k=0;k<3;k++)sums[k]+=p[i+k];return sums.map(n=>n/(p.length/4));};
+   const diff=(a,b)=>a.reduce((n,v,i)=>n+(v!==b[i]),0);
+   const state=v=>{const a=g.getAttribute('lavaState');for(let i=0;i<a.count;i++)a.setXYZ(i,...v);a.needsUpdate=true;};
+   let now=1000;updateLavaAnimation(now,'high');const normal=read();point.intensity=150;const strong=read();
+   for(let i=0;i<20;i++)updateLavaAnimation(now+=100,'high');const animated=read();
+   state([.17,0,0]);const cool=read();
+   state([0,1,1]);const hotSkin=read();
+   state([0,1,0]);const cold=read();for(let i=0;i<20;i++)updateLavaAnimation(now+=100,'high');const coldLater=read();
+   state([1,0,0]);updateLavaAnimation(now+=100,'low');const low=read();updateLavaAnimation(now+=1000,'low');const lowLater=read();
+   // Also compile legacy lava with real state, transitions, flow and falls.
+   const count=g.getAttribute('position').count;
+   const attr=(name,stride,values)=>g.setAttribute(name,new T.Float32BufferAttribute(Array.from({length:count},(_,i)=>values(i)).flat(),stride));
+   attr('waterFlow',2,()=>[.1,0]);attr('waterFall',1,()=>[0]);attr('waterHeightMotion',3,i=>[g.getAttribute('position').getY(i),0,0]);attr('waterAlphaMotion',4,()=>[1,1,0,0]);
+   state(legacyLavaVisualState(0));
+   mesh.material=applyWaterMotion(new T.MeshLambertMaterial({side:T.DoubleSide}),'lava',true,true,true,true);const legacy=read();
+   const result={normal:mean(normal),strong:mean(strong),cool:mean(cool),hotSkin:mean(hotSkin),cold:mean(cold),legacy:mean(legacy),motion:diff(strong,animated),coldMotion:diff(cold,coldLater),lowMotion:diff(low,lowLater),white:strong.filter((v,i)=>i%4===1&&v>220&&strong[i-1]>220).length};
+   mesh.material.dispose();material.dispose();g.dispose();renderer.setRenderTarget(null);target.dispose();renderer.dispose();
+   return result;
+  });
+  assert.equal(lavaErrors.length,0,lavaErrors.join('\n'));
+  for(const name of ['normal','strong','legacy'])assert.ok(lava[name][0]>40&&lava[name][0]>lava[name][1]*1.6&&lava[name][1]>lava[name][2],name+': '+JSON.stringify(lava));
+  assert.equal(lava.white,0);assert.ok(lava.cool[0]<lava.strong[0]);assert.ok(lava.cold[0]<lava.hotSkin[0]&&lava.hotSkin[0]<lava.strong[0]);
+  assert.ok(lava.motion>100);assert.equal(lava.coldMotion,0);assert.equal(lava.lowMotion,0);
+  console.log('Actual GPU lava thermal, saturated light and animation fixture passed',JSON.stringify(lava));
+ }finally{await lavaFixture.close();}
  if(previous){
   // Separate synthetic profile, same origin and IndexedDB across both releases.
   const migration=await browser.newPage({viewport:{width:960,height:600}});
@@ -321,3 +377,4 @@ try{
  await browser?.close();
  await new Promise(r=>server.close(r));
 }
+
