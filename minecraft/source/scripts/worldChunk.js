@@ -15,7 +15,7 @@ import { biomeForType, terrainHeight } from './worldTypes.js';
 import {regionAt,naturalProfileAt} from './worldRegions.js';
 import {regionalGeologyColumn,regionalUndergroundBlock} from './regionalGeology.js';
 import {regionalCaveColumn,regionalCaveAt} from './regionalCaves.js';
-import {legacyMagmaEnabled,regionalLavaPool,regionalLavaGeometry,regionalVolcanoAt,magmaIntrusion,magmaVoid} from './regionalVolcanism.js';
+import {legacyMagmaEnabled,regionalLavaPool,regionalVolcanoAt,magmaIntrusion,magmaVoid} from './regionalVolcanism.js';
 import { advancedSurfaceHeight, isCave, geologyColumn, advancedUndergroundBlock, TERRAIN_V10, LEGACY_HEIGHT } from './terrainV10.js';
 import { TERRAIN_HYBRID, hybridSurfaceHeight, transitionWeight } from './hybridTerrain.js';
 import { landmarkForChunk, paintLandmark } from './landmarks.js';
@@ -23,7 +23,8 @@ import { TERRAIN_V11, hydrologyColumn } from './hydrology.js';
 import { TERRAIN_V112, hydrologyColumnV112, freezeColumn, ICE_THICKNESS } from './hydrologyV112.js';
 import { TERRAIN_HYBRID_V112, hybridHydrologyColumn, makeHybridContext } from './hybridHydrology.js';
 import { waterDepthColor, waterOpacity, applyWaterMotion, waterfallHalfWidth } from './waterVisuals.js';
-import {applyRegionalLavaLook,lavaVisualBand} from './lavaVisuals.js';
+import {applyRegionalLavaLook,legacyLavaVisualState} from './lavaVisuals.js';
+import {buildRegionalLavaSurface} from './lavaSurfaceGeometry.js';
 import {fallBow,impactEmitter} from './waterImpact.js';
 import { voxelWaterColumn, exposedVoxelSide, sourceWaterBlocked, isDownstreamWaterfallEdge, mergeCoplanarWaterSurfaces } from './waterVoxelsV1134.js';
 import { hydraulicBedAfterEdit } from './hydraulicColumnV1147.js';
@@ -511,19 +512,26 @@ export class WorldChunk extends THREE.Group {
     }
   }
   generateRegionalLava(){
-    if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaLayers?.some(m=>m.size)&&!this.dynamicRegionalLavaColumns?.size)return;
-    for(const cells of [this.regionalLavaRuntimeOwned?new Map():this.regionalLavaColumns??new Map(),...(this.dynamicRegionalLavaLayers??[this.dynamicRegionalLavaColumns??new Map()])]){
+    const layers=[...(this.regionalLavaRuntimeOwned?[]:[this.regionalLavaColumns]),
+      ...(this.dynamicRegionalLavaLayers??[this.dynamicRegionalLavaColumns])].filter(m=>m?.size);
+    if(!layers.length)return;
     const size=this.size.width,inside=(x,z)=>x>=0&&z>=0&&x<size&&z<size;
-    for(const band of [-2,-1,0,1,2,3]){
-    const crust=band<0;
-    const selected=new Map([...cells].filter(([,c])=>lavaVisualBand(c)===band));if(!selected.size)continue;
-    const positions=regionalLavaGeometry(selected,size,(x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,(x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:this.regionalWaterLookup?.(this.position.x+x,this.position.z+z),cells,(x,z)=>{const rx=Math.max(0,Math.min(size-1,x)),rz=Math.max(0,Math.min(size-1,z)),reference=cells.get(rz*size+rx);return reference?this.regionalLavaLookup?.(this.position.x+x,this.position.z+z,reference):null;});
-    if(!positions.length)continue;
-    const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
-    const material=applyRegionalLavaLook(new THREE.MeshLambertMaterial({color:crust?0x494447:[0x683729,0xa13d17,0xe95112,0xff8a21][band],emissive:crust?0x000000:0xc43500,emissiveIntensity:crust?0:[.08,.23,.5,.85][band],transparent:true,opacity:this.fade,side:THREE.DoubleSide,depthWrite:true}),band);material.forceSinglePass=true;
-    const mesh=new THREE.Mesh(geometry,material);mesh.layers.set(1);mesh.userData.waterSurface=true;mesh.userData.regionalLava=true;mesh.userData.originalOpacity=1;this.add(mesh);
-    }
-  }
+    const {positions,states,motions}=buildRegionalLavaSurface(layers,size,
+      (x,y,z)=>inside(x,z)?this.getBlockId(x,y,z):this.liquidBlockLookup?.(this.position.x+x,y,this.position.z+z)??0,
+      (x,z)=>inside(x,z)?this.waterColumns?.[z*size+x]:this.regionalWaterLookup?.(this.position.x+x,this.position.z+z),
+      (x,z)=>this.regionalLavaLookup?.(this.position.x+x,this.position.z+z)??[]);
+    if(!positions.length)return;
+    // All thermal states and stacked layers share one draw per chunk.
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('lavaState',new THREE.Float32BufferAttribute(states,3));
+    geometry.setAttribute('lavaMotion',new THREE.Float32BufferAttribute(motions,3));
+    geometry.computeVertexNormals();
+    const material=applyRegionalLavaLook(new THREE.MeshLambertMaterial({
+      color:0xffffff,transparent:true,opacity:this.fade,side:THREE.DoubleSide,depthWrite:true
+    }),3,{vertexState:true});material.forceSinglePass=true;
+    const mesh=new THREE.Mesh(geometry,material);mesh.layers.set(1);
+    mesh.userData.waterSurface=true;mesh.userData.regionalLava=true;mesh.userData.originalOpacity=1;this.add(mesh);
   }
   refreshRegionalLava(){
     if(!this.regionalLavaColumns?.size&&!this.dynamicRegionalLavaLayers?.some(m=>m.size)&&!this.dynamicRegionalLavaColumns?.size&&!this.children.some(m=>m.userData?.regionalLava))return;
@@ -676,7 +684,7 @@ export class WorldChunk extends THREE.Group {
       const i=z*size+x,cell=renderCells[i],voxel=voxels[i];
       const initial=cell.kind==='lava'||previous[i]?y:voxel.bottom+.001;
       return {key:'surface:'+corner.key,initial,normal:corner.normal,flow:corner.flow||flowVectors[i],flowSamples:corner.flowSamples||[[this.position.x+x,this.position.z+z,voxel.bottom]],fixed:cell.kind==='lava'||!Number.isFinite(corner.top)||Math.abs(y-corner.top)>1e-6,alphaKey:`cell:${this.position.x+x},${this.position.z+z}`,
-        alpha:cell.drying?0:1,initialAlpha:cell.kind==='lava'||previous[i]?1:0};
+        alpha:cell.drying?0:1,initialAlpha:cell.kind==='lava'||previous[i]?1:0,...(cell.kind==='lava'?{lavaState:legacyLavaVisualState(cell.coolingStage??0)}:{})};
     };
     const flat=surfaces.map((cell,i)=>{
       if(!cell)return null;
@@ -841,6 +849,7 @@ export class WorldChunk extends THREE.Group {
       const geometry=new THREE.BufferGeometry();
       geometry.setAttribute('position',new THREE.Float32BufferAttribute(group.verts,3));
       geometry.setAttribute('color',new THREE.Float32BufferAttribute(group.colors,3));
+      if(kind==='lava')geometry.setAttribute('lavaState',new THREE.Float32BufferAttribute(group.motion.flatMap(m=>m.lavaState??legacyLavaVisualState()),3));
       const heightMotion=[],alphaMotion=[],flow=[];
       for(let v=0;v<group.motion.length;v++){
         const m=group.motion[v],y=group.verts[v*3+1];
@@ -864,8 +873,8 @@ export class WorldChunk extends THREE.Group {
       const surfaceMat=applyWaterMotion(new THREE.MeshLambertMaterial({
         color:0xffffff,vertexColors:true,transparent:true,opacity:kind==='lava'?1:waterOpacity(kind,this.type),
         emissive:kind==='lava'?0x9c2200:0x000000,emissiveIntensity:kind==='lava'?.55:0,
-        side:THREE.DoubleSide,depthWrite:false
-      }),kind,this.terrainVersion===TERRAIN_V112||this.terrainVersion===TERRAIN_HYBRID_V112,true,true);
+        side:THREE.DoubleSide,depthWrite:kind==='lava'
+      }),kind,this.terrainVersion===TERRAIN_V112||this.terrainVersion===TERRAIN_HYBRID_V112,true,true,kind==='lava');
       // Three.js otherwise draws transparent DoubleSide back faces in an
       // extra pass, amplifying dark translucent overlaps on waterfalls.
       surfaceMat.forceSinglePass=true;
