@@ -96,6 +96,7 @@ export class World extends THREE.Group {
   stations = {};
   removedAnimals = [];
   chunkIndex = new Map();
+  regionalLavaMeshQueue = new Set();
   lastVisibleKey = null;
   pendingChunks = [];
   pendingIdleId = null;
@@ -159,7 +160,24 @@ export class World extends THREE.Group {
         chunk.disposeInstances();this.remove(chunk);this.snowChunkRevision++;
         this.chunkIndex.delete(`${chunk.userData.x},${chunk.userData.z}`);
         this.voxelLightRegions?.invalidateChunk(chunk.userData.x,chunk.userData.z);
+        this.regionalLavaMeshQueue.delete(chunk);
+        this.queueRegionalLavaSeams(chunk.userData.x,chunk.userData.z);
       }
+    }
+    // Neighbouring chunks may have been published on different ticks.
+    // Rebuild at most one seam mesh per frame, and never a retired chunk.
+    for(const chunk of this.regionalLavaMeshQueue){
+      this.regionalLavaMeshQueue.delete(chunk);
+      if(chunk.loaded&&chunk.parent===this&&chunk.fadeTarget!==0){chunk.refreshRegionalLava();break;}
+    }
+  }
+
+  queueRegionalLavaSeams(cx,cz){
+    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+      if(!dx&&!dz)continue;
+      const n=this.getChunk(cx+dx,cz+dz);
+      if(n?.loaded&&(n.regionalLavaColumns?.size||n.dynamicRegionalLavaLayers?.some(m=>m.size)||n.dynamicRegionalLavaColumns?.size))
+        this.regionalLavaMeshQueue.add(n);
     }
   }
 
@@ -322,9 +340,10 @@ export class World extends THREE.Group {
     };
     chunk.liquidBlockLookup=(wx,y,wz)=>this.getBlockId(wx,y,wz);
     chunk.regionalLavaLookup=(wx,wz,reference)=>{
-      const other=this.getChunk(Math.floor(wx/32),Math.floor(wz/32));if(!other?.loaded)return null;
+      const other=this.getChunk(Math.floor(wx/32),Math.floor(wz/32));if(!other?.loaded)return reference?null:[];
       const i=(wz-other.position.z)*32+wx-other.position.x;
       const candidates=[...(other.dynamicRegionalLavaLayers??[other.dynamicRegionalLavaColumns]).map(m=>m?.get(i)),other.regionalLavaRuntimeOwned?null:other.regionalLavaColumns?.get(i)].filter(Boolean);
+      if(!reference)return candidates;
       return candidates.sort((a,b)=>Math.abs(a.bottom-reference.bottom)-Math.abs(b.bottom-reference.bottom)||Math.abs(a.top-reference.top)-Math.abs(b.top-reference.top))[0]??null;
     };
     chunk.regionalWaterLookup=(wx,wz)=>{const other=this.getChunk(Math.floor(wx/32),Math.floor(wz/32));return other?.loaded?other.waterColumns?.[(wz-other.position.z)*32+wx-other.position.x]:null;};
@@ -470,6 +489,7 @@ export class World extends THREE.Group {
     const start=performance.now(),trace=this.diagnostics?.begin();
     chunk.generate();
     this.hydrology?.reconcileChunk(chunk);
+    this.queueRegionalLavaSeams(chunk.userData.x,chunk.userData.z);
     this.voxelLightRegions?.invalidateChunk(chunk.userData.x,chunk.userData.z);
     chunk.setFade(chunk.fade);
     this.generationMsLast=performance.now()-start;
@@ -513,6 +533,7 @@ export class World extends THREE.Group {
     });
     this.clear();
     this.chunkIndex.clear();
+    this.regionalLavaMeshQueue.clear();
     this.hydrology?.basins.meshQueue.clear();
     this.snowChunkRevision++;
     this.waterTransitions.clear();

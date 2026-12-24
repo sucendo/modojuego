@@ -1,3 +1,4 @@
+import {regionalLavaBoundarySignature} from './lavaSurfaceGeometry.js';
 import {advanceMagmaTransit,admitMagmaTransit,exchangeMagmaHeat,transitVolume,validateMagmaTransit,MAX_TRANSIT_PATH,MAX_TRANSIT_SEGMENTS} from './magmaTransit.js';
 import {volcanicStress,relieveVolcanicStress,validateVolcanicCycles} from './volcanicCycle.js';
 import {RegionalLavaTerrain} from './regionalLavaTerrain.js';
@@ -1052,7 +1053,7 @@ export class RegionalLavaRuntime{
   for(const skin of this.skins.values()){const id=key(Math.floor(skin.x/32),Math.floor(skin.z/32)),[cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);if(chunk?.loaded&&this.presented.get(id)!==chunk)this.dirty.add(id);}
   for(const route of this.transit.values())for(const s of route.segments)if(s.volume>.001){const id=key(Math.floor(s.x/32),Math.floor(s.z/32)),[cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);if(chunk?.loaded&&this.presented.get(id)!==chunk)this.dirty.add(id);}
   for(const [id,chunk] of this.presented){const [cx,cz]=coords(id);if(w.getChunk?.(cx,cz)!==chunk)this.presented.delete(id);}
-  let budget=2;
+  let budget=2;const published=[];
   for(const id of this.dirty){
    const [cx,cz]=coords(id),chunk=w.getChunk?.(cx,cz);if(!chunk?.loaded){this.dirty.delete(id);continue;}
    if(budget--<=0)break;
@@ -1069,8 +1070,14 @@ export class RegionalLavaRuntime{
     const idx=(s.z-chunk.position.z)*32+s.x-chunk.position.x;let layer=layers.find(m=>!m.has(idx));if(!layer){layer=new Map();layers.push(layer);}
     layer.set(idx,{bottom:s.y-.5,top:s.y-.5+s.volume,kind:'lava',crust:s.temperature<=SOLIDUS,hotSkin:!extractable(s.temperature),thermalBand:thermalBand(s.temperature)});
    }
-   chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];w.voxelLightRegions?.invalidateSourceChunk(cx,cz);chunk.refreshRegionalLava?.();this.presented.set(id,chunk);this.dirty.delete(id);
+   const signature=regionalLavaBoundarySignature(layers,32);
+   if(signature!==(chunk.regionalLavaBoundarySignature??'')){
+    chunk.regionalLavaBoundarySignature=signature;w.queueRegionalLavaSeams?.(cx,cz);
+   }
+   chunk.dynamicRegionalLavaLayers=layers;chunk.dynamicRegionalLavaColumns=layers[0];w.voxelLightRegions?.invalidateSourceChunk(cx,cz);published.push(chunk);this.presented.set(id,chunk);this.dirty.delete(id);
   }
+  // Publish the current batch before building any cross-chunk surface.
+  for(const chunk of published){w.regionalLavaMeshQueue?.delete(chunk);chunk.refreshRegionalLava?.();}
   this.lastUpdateMs=performance.now()-started;this.maxUpdateMs=Math.max(this.maxUpdateMs||0,this.lastUpdateMs);
   if(changed||this.ledger.supplied!==this.lastSupplied){this.lastSupplied=this.ledger.supplied;this.engine.onChange();}
  }
@@ -1123,3 +1130,4 @@ export function validateLavaMemory(raw,invalid=()=>{throw Error('invalidRegional
  }
  return result;
 }
+

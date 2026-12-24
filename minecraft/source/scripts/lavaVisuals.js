@@ -1,81 +1,117 @@
-// Rendering-only lava palette. One shared clock; no extra simulation,
- // texture fetches, per-cell meshes, post-processing or vertex displacement.
- const clock={value:0},quality={value:1};
- export function updateLavaAnimation(ms,level='high'){
-  clock.value=(Number(ms)||0)*.001%8192;quality.value=level==='low'?0:level==='medium'?.55:1;
- }
- export const lavaVisualBand=c=>c.crust?(c.hotSkin?-2:-1):(c.thermalBand??3);
- export const lavaLookSettings=band=>({heat:[.17,.40,.70,1][band]??0,crust:band<0?1:0,underHeat:band===-2?1:0});
- // World-space, non-repeating warped seams. Slow downward streaks on vertical
- // faces; stable cracks on solid skins. Colors are linear-space shader values.
- const declarations=`
+// Rendering only: a shared bounded animation clock. No texture reads,
+// extra lights, per-cell meshes, post-processing or displaced vertices.
+const clock={value:0},quality={value:1};
+let previousMs=null;
+export function updateLavaAnimation(ms,level='high'){
+ const now=Number.isFinite(ms)?ms:0;
+ quality.value=level==='low'?0:level==='medium'?.55:1;
+ // Pausing quality or a hidden tab must not jump to a different pattern.
+ const dt=previousMs===null?0:Math.max(0,Math.min(.1,(now-previousMs)*.001));
+ previousMs=now;clock.value=(clock.value+dt*quality.value)%8192;
+}
+export const lavaVisualBand=c=>c.crust?(c.hotSkin?-2:-1):(c.thermalBand??3);
+export const lavaLookSettings=band=>({heat:[.17,.40,.70,1][band]??0,crust:band<0?1:0,underHeat:band===-2?1:0});
+export function legacyLavaVisualState(stage=0){
+ const band=stage>=3?-1:stage===2?-2:stage===1?1:3;
+ const {heat,crust,underHeat}=lavaLookSettings(band);return [heat,crust,underHeat];
+}
+// World-space pixel-art folds. Long warm folds dominate instead of small
+// bright yellow cells; the narrow hotter seams never wash out the surface.
+// The shader works in linear RGB, and deliberately retains red/orange hue.
+const declarations=`
  uniform float lavaTime;
  uniform float lavaQuality;
  varying float lavaSurfaceUp;
- vec4 lavaPattern(vec3 p,float up,float heat,float crust,float underHeat){
-  // Pixel art stays locked to world space, not to the moving camera.
-  // Time only advects the molten pattern. The skin never slides.
-  float t=lavaTime*lavaQuality*mix(.065,.58,heat)*(1.0-crust);
-  vec2 q=mix(vec2(p.x+p.z*.73,p.y),p.xz,up);
-  q=(floor(q*32.0)+.5)/32.0;
-  vec2 v=q*vec2(2.4,mix(1.05,2.4,up));
-  v+=vec2(t*.28,t*mix(1.35,-.18,up));
-  // Uneven, branching, elongated veins instead of a regular lattice.
-  vec2 w=v+vec2(sin(v.y*1.13+sin(v.x*.63)*.9),cos(v.x*.83+sin(v.y*.71)*1.1))*.83;
-  float a=sin(w.x+sin(w.y*1.15)*1.05);
-  float b=sin(w.y*.81+sin(w.x*.89)*1.32);
-  float seam=min(abs(a),abs(b+.27*sin(w.x*2.7+w.y*.83)));
-  float crack=1.0-smoothstep(.045,.15,seam);
-  float wide=1.0-smoothstep(.12,.58,seam);
-  float ripple=.5+.5*sin(w.x*.81+w.y*1.4+sin(w.y*.94));
-  float grain=fract(sin(dot(floor(q*32.0),vec2(12.9898,78.233)))*43758.5453);
-  float plate=.5+.5*sin(w.x*2.15-w.y*.9+sin(w.y*1.7));
-  float rockTone=clamp(plate*.68+grain*.32,0.,1.);
-  vec3 darkRock=mix(vec3(.012,.012,.016),vec3(.09,.077,.081),rockTone);
-  vec3 hot=mix(vec3(.21,.006,.001),vec3(1.,.23,.008),heat);
-  vec3 bright=mix(vec3(.70,.035,.001),vec3(1.,.62,.13),heat);
-  float molten=mix(wide,.28+.72*ripple,heat*heat);
-  vec3 liquid=mix(hot*.74,bright,molten);
-  liquid=mix(liquid,hot*.50,(1.0-up)*.15*(1.0-ripple));
-  float stone=clamp((1.0-heat)*1.25*(1.0-wide),0.,1.);
-  liquid=mix(liquid,darkRock,stone);
-  float flicker=1.0; if(lavaQuality>0.0)flicker=.92+.08*sin(lavaTime*.85+q.x*.47+q.y*.63)*lavaQuality;
-  // Dark fractured plates with a narrow red/orange interior and bright core.
-  vec3 skin=mix(darkRock*.50,darkRock*1.30,1.0-wide);
-  skin=mix(skin,vec3(.55,.025,.001),wide*underHeat*.65);
-  skin=mix(skin,vec3(1.,.31,.012),crack*underHeat*.95);
-  float glow=mix((.08+heat*.86)*(.18+.82*molten)*(1.0-stone*.9),crack*underHeat*.72,crust);
-  return vec4(mix(liquid,skin,crust),glow*flicker);
+ vec4 lavaPattern(vec3 p,float up,vec3 state,vec3 motion){
+  float heat=clamp(state.x,0.0,1.0),crust=clamp(state.y,0.0,1.0),underHeat=clamp(state.z,0.0,1.0);
+  float t=lavaTime*mix(.24,1.0,heat)*(1.0-crust);
+  float horizontal=smoothstep(.45,.85,up);
+  // A falling film advects downward; a rising outlet moves upward.
+  // Horizontal motion is a bounded downhill bias with slow convection.
+  vec2 q=mix(vec2(p.x+p.z*.73,p.y),p.xz,horizontal);
+  q=(floor(q*24.0)+.5)/24.0;
+  q-=horizontal*motion.xy*(.30*sin(t*.45));
+  vec2 v=q*vec2(mix(2.6,1.15,horizontal),mix(.78,1.15,horizontal));
+  v.y+=t*motion.z*(1.0-horizontal)*.40;
+  v.x+=t*.08*horizontal;
+  // Broad, distorted ribbons span several voxels; their edge is thin.
+  vec2 w=v+vec2(sin(v.y*.86+sin(v.x*.55)*.72),cos(v.x*.76+sin(v.y*.58)*.84))*.70;
+  float fold=sin(w.x*1.25+sin(w.y*.95)*1.3);
+  float twist=sin(w.y*.89+cos(w.x*.67)*1.12);
+  float seam=min(abs(fold),abs(twist+.20*sin(w.x*2.15+w.y*.61)));
+  float crack=1.0-smoothstep(.035,.115,seam);
+  float rim=1.0-smoothstep(.12,.48,seam);
+  float ribbon=smoothstep(-.65,.84,.72*fold+.28*twist);
+  float grain=.5;
+  if(lavaQuality>0.0)grain=fract(sin(dot(floor(q*24.0),vec2(12.9898,78.233)))*43758.5453);
+  float plate=.5+.5*sin(w.x*1.9-w.y*.87+sin(w.y*1.5));
+  vec3 darkRock=mix(vec3(.010,.009,.011),vec3(.070,.047,.039),clamp(plate*.82+grain*.18,0.0,1.0));
+  vec3 deep=mix(vec3(.115,.004,.001),vec3(.43,.025,.002),heat);
+  vec3 warm=mix(vec3(.30,.012,.001),vec3(.78,.115,.008),heat);
+  vec3 hot=mix(vec3(.53,.032,.002),vec3(.98,.31,.025),heat);
+  vec3 liquid=mix(deep,warm,.16+.84*ribbon);
+  liquid=mix(liquid,hot,crack*(.10+.56*heat*heat));
+  // Cooling darkens the bulk before the narrow cracks extinguish.
+  float stone=clamp((1.0-heat)*(1.0-rim)*1.05,0.0,1.0);
+  liquid=mix(liquid,darkRock,stone*.78);
+  vec3 skin=mix(darkRock*.72,darkRock*1.18,1.0-rim);
+  skin=mix(skin,vec3(.43,.016,.001),rim*underHeat*.46);
+  skin=mix(skin,vec3(.84,.15,.008),crack*underHeat*.88);
+  float glow=mix((.30+.68*heat)*(.58+.42*ribbon)*(1.0-stone*.70),crack*underHeat*.83,crust);
+  return vec4(mix(liquid,skin,crust),glow);
  }`;
- function insertPattern(shader,position,expression){
-  shader.uniforms.lavaTime=clock;shader.uniforms.lavaQuality=quality;
-  shader.vertexShader='varying float lavaSurfaceUp;\n'+shader.vertexShader;
-  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n lavaSurfaceUp=abs(normal.y);');
-  shader.fragmentShader=declarations+'\n'+shader.fragmentShader;
-  shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
-   vec4 lavaAppearance=${expression};
-   diffuseColor.rgb=lavaAppearance.rgb;
-   totalEmissiveRadiance=lavaAppearance.rgb*lavaAppearance.a;`);
-  shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',
-   '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= mix(1.0, 0.18, clamp(lavaAppearance.a,0.0,1.0));');
- }
- export function applyRegionalLavaLook(material,band){
-  const settings=lavaLookSettings(band);
-  material.onBeforeCompile=shader=>{
-   shader.vertexShader='varying vec3 lavaWorldPosition;\n'+shader.vertexShader;
-   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n lavaWorldPosition=(modelMatrix*vec4(transformed,1.0)).xyz;');
-   shader.fragmentShader='varying vec3 lavaWorldPosition; uniform float lavaHeat; uniform float lavaCrust; uniform float lavaUnderHeat;\n'+shader.fragmentShader;
+function insertPattern(shader,position,stateExpression,motionExpression){
+ shader.uniforms.lavaTime=clock;shader.uniforms.lavaQuality=quality;
+ shader.vertexShader='varying float lavaSurfaceUp;\n'+shader.vertexShader;
+ shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n lavaSurfaceUp=abs(normal.y);');
+ shader.fragmentShader=declarations+'\n'+shader.fragmentShader;
+ shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+  vec3 lavaVisualState=${stateExpression};
+  vec4 lavaAppearance=lavaPattern(${position},lavaSurfaceUp,lavaVisualState,${motionExpression});
+  diffuseColor.rgb=lavaAppearance.rgb;
+  totalEmissiveRadiance=lavaAppearance.rgb*lavaAppearance.a;`);
+ // Lambert sunlight and traditional points still illuminate surrounding
+ // terrain. On the liquid itself, bound their additive radiance so a
+ // close point light can never clip an orange molten surface to yellow/white.
+ // This is applied after Lambert has accumulated both lighting terms, and
+ // before fog, output color space and tone mapping.
+ shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+  vec3 lavaIncident=reflectedLight.directDiffuse+reflectedLight.indirectDiffuse;
+  vec3 lavaMoltenRadiance=lavaAppearance.rgb*(.34+.62*lavaAppearance.a)+min(lavaIncident,lavaAppearance.rgb*.14);
+  vec3 lavaSolidRadiance=min(lavaIncident,lavaAppearance.rgb*1.10)+totalEmissiveRadiance;
+  outgoingLight=mix(lavaMoltenRadiance,lavaSolidRadiance,clamp(lavaVisualState.y,0.0,1.0));
+ #include <opaque_fragment>`);
+}
+export function applyRegionalLavaLook(material,band,{vertexState=false}={}){
+ const settings=lavaLookSettings(band);
+ material.onBeforeCompile=shader=>{
+  shader.vertexShader='varying vec3 lavaWorldPosition;\n'+(vertexState?'attribute vec3 lavaState; attribute vec3 lavaMotion; varying vec3 lavaVertexState; varying vec3 lavaVertexMotion;\n':'')+shader.vertexShader;
+  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n lavaWorldPosition=(modelMatrix*vec4(transformed,1.0)).xyz;'+(vertexState?'\n lavaVertexState=lavaState;lavaVertexMotion=lavaMotion;':''));
+  shader.fragmentShader='varying vec3 lavaWorldPosition;\n'+(vertexState?'varying vec3 lavaVertexState; varying vec3 lavaVertexMotion;\n':'uniform float lavaHeat; uniform float lavaCrust; uniform float lavaUnderHeat;\n')+shader.fragmentShader;
+  if(!vertexState){
    shader.uniforms.lavaHeat={value:settings.heat};shader.uniforms.lavaCrust={value:settings.crust};shader.uniforms.lavaUnderHeat={value:settings.underHeat};
-   insertPattern(shader,'lavaWorldPosition','lavaPattern(lavaWorldPosition,lavaSurfaceUp,lavaHeat,lavaCrust,lavaUnderHeat)');
-  };
-  material.customProgramCacheKey=()=> 'minecraft-regional-lava-v15617';
-  return material;
+  }
+  insertPattern(shader,'lavaWorldPosition',vertexState?'lavaVertexState':'vec3(lavaHeat,lavaCrust,lavaUnderHeat)',vertexState?'lavaVertexMotion':'vec3(0.0)');
+ };
+ material.customProgramCacheKey=()=> 'minecraft-regional-lava-v2187-'+(vertexState?'batch':'uniform');
+ return material;
+}
+// Legacy lava has an explicit per-vertex cooling state on real geometry.
+// Keep a fallback for older custom materials that only provide vertex color.
+export function applyLegacyLavaLook(shader,{vertexState=false,withFalls=false,withFlow=false}={}){
+ if(vertexState){
+  shader.vertexShader='attribute vec3 lavaState; varying vec3 legacyLavaState;\n'+shader.vertexShader;
+  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n legacyLavaState=lavaState;');
+  shader.fragmentShader='varying vec3 legacyLavaState;\n'+shader.fragmentShader;
  }
- // Legacy all-lava world keeps its own cooling solver and depth tint. Use
- // its existing vertex-color red channel as an approximate visual heat cue.
- export function applyLegacyLavaLook(shader){
-  insertPattern(shader,'waterWorldPosition','lavaPattern(waterWorldPosition,lavaSurfaceUp,smoothstep(.16,.65,diffuseColor.r),1.0-smoothstep(.16,.22,diffuseColor.r),0.0)');
+ if(withFlow){
+  shader.vertexShader='attribute vec2 waterFlow; varying vec2 legacyLavaFlow;\n'+shader.vertexShader;
+  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n legacyLavaFlow=waterFlow;');
+  shader.fragmentShader='varying vec2 legacyLavaFlow;\n'+shader.fragmentShader;
  }
+ insertPattern(shader,'waterWorldPosition',vertexState?'legacyLavaState':'vec3(smoothstep(.16,.65,diffuseColor.r),1.0-smoothstep(.16,.22,diffuseColor.r),0.0)',
+  'vec3('+(withFlow?'legacyLavaFlow':'vec2(0.0)')+','+(withFalls?'min(1.0,waterfallMix)':'0.0')+')');
+}
 
  // A short ballistic-looking visual spark; never a physical liquid particle.
  export function lavaSparkOffset(index,time){

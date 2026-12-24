@@ -19,7 +19,8 @@ import {TERRAIN_HYBRID_V112,hybridHydrologyColumn,makeHybridContext} from '../sc
 import {hydrographyDebugSources} from '../scripts/hydrographyV1140.js';
 import {hydrographyDebugNetworkV1141} from '../scripts/hydrographyV1141.js';
 import {hydrographyDebugNetworkV1142} from '../scripts/hydrographyV1142.js';
-import {applyRegionalLavaLook,lavaVisualBand} from '../scripts/lavaVisuals.js';
+import {applyRegionalLavaLook,lavaVisualBand,legacyLavaVisualState} from '../scripts/lavaVisuals.js';
+import {buildRegionalLavaSurface} from '../scripts/lavaSurfaceGeometry.js';
 import {waterDepthColor,waterOpacity,applyWaterMotion,waterfallHalfWidth} from '../scripts/waterVisuals.js';
 import {fallBow,impactEmitter} from '../scripts/waterImpact.js';
 import {waterCornerHeight,exposedBankFace} from '../scripts/waterGeometry.js';
@@ -75,7 +76,7 @@ const blocks=Object.fromEntries(Object.entries(ids).map(([key,id])=>[key,{id,mat
 const resources=[{id:4,scarcity:.8,scale:{x:20,y:20,z:20}},{id:5,scarcity:.85,scale:{x:40,y:40,z:40}}];
 const raw=readFileSync(new URL('../scripts/worldChunk.js',import.meta.url),'utf8')
  .replace(/^import .*;\s*$/gm,'').replace('export class WorldChunk','class WorldChunk')+'\nWorldChunk;';
-const WorldChunk=vm.runInNewContext(raw,{applyRegionalLavaLook,lavaVisualBand,regionalLavaPool,regionalLavaGeometry,regionalVolcanoAt,magmaIntrusion,legacyMagmaEnabled,magmaVoid,regionAt,naturalProfileAt,regionalGeologyColumn,regionalUndergroundBlock,regionalCaveColumn,regionalCaveAt,naturalBlockQuarterTurn,moistureSupported,setInstanceTint,copyInstanceTint,growInstanceTint,waterFlowVector,bindWaterFlow,refreshWaterFlowAttribute,continuousCorner,connectedWater,WaterTransitions,WATER_TRANSITION_SECONDS,waterTime,THREE,SimplexNoise,RNG,VoxelData,blocks,resources,
+const WorldChunk=vm.runInNewContext(raw,{buildRegionalLavaSurface,applyRegionalLavaLook,lavaVisualBand,legacyLavaVisualState,regionalLavaPool,regionalLavaGeometry,regionalVolcanoAt,magmaIntrusion,legacyMagmaEnabled,magmaVoid,regionAt,naturalProfileAt,regionalGeologyColumn,regionalUndergroundBlock,regionalCaveColumn,regionalCaveAt,naturalBlockQuarterTurn,moistureSupported,setInstanceTint,copyInstanceTint,growInstanceTint,waterFlowVector,bindWaterFlow,refreshWaterFlowAttribute,continuousCorner,connectedWater,WaterTransitions,WATER_TRANSITION_SECONDS,waterTime,THREE,SimplexNoise,RNG,VoxelData,blocks,resources,
  makeFadeMaterial:()=>{},disposeFadeMaterial:()=>{},clampFade:a=>a,
  biomeForType,terrainHeight,advancedSurfaceHeight,isCave,geologyColumn,advancedUndergroundBlock,
  TERRAIN_V10,TERRAIN_HYBRID,TERRAIN_V11,TERRAIN_V112,TERRAIN_HYBRID_V112,LEGACY_HEIGHT,hybridSurfaceHeight,transitionWeight,hybridHydrologyColumn,makeHybridContext,
@@ -809,4 +810,21 @@ test('loaded chunk notifies lighting only on changed blocks outside generation',
  c.setBlockId(x,y,z,old);assert.deepEqual(events,[[x,y,z,old,next],[x,y,z,next,old]]);
  c._generatingTerrain=true;c.setBlockId(x,y,z,next);assert.equal(events.length,2);
  c._generatingTerrain=false;c.loaded=false;c.setBlockId(x,y,z,old);assert.equal(events.length,2);
+});
+
+
+test('regional lava uses a single mesh for molten bands, crusts and stacked layers',()=>{
+ const chunk=Object.create(WorldChunk.prototype);
+ chunk.children=[];chunk.position={x:-32,y:0,z:0};chunk.size={width:32,height:80};chunk.fade=.6;
+ chunk.getBlockId=()=>0;chunk.waterColumns=[];
+ chunk.dynamicRegionalLavaLayers=[new Map([[0,{bottom:4.5,top:5.1,kind:'lava',thermalBand:3}],[1,{bottom:4.5,top:5.2,kind:'lava',thermalBand:1}]]),new Map([[0,{bottom:8.5,top:9,kind:'lava',crust:true,hotSkin:true}]])];
+ chunk.generateRegionalLava();
+ assert.equal(chunk.children.length,1);
+ const mesh=chunk.children[0];assert.equal(mesh.userData.regionalLava,true);
+ assert.equal(mesh.material.depthWrite,true);assert.equal(mesh.material.forceSinglePass,true);
+ assert.equal(mesh.material.opacity,.6);
+ assert.equal(mesh.geometry.position.array.length,mesh.geometry.lavaState.array.length);
+ assert.equal(mesh.geometry.position.array.length,mesh.geometry.lavaMotion.array.length);
+ assert.ok(mesh.geometry.lavaState.array.some((v,i)=>i%3===1&&v===1));
+ chunk.refreshRegionalLava();assert.equal(chunk.children.length,1);
 });

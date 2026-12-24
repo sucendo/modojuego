@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {lavaVisualBand,lavaLookSettings,applyRegionalLavaLook,updateLavaAnimation,lavaSparkOffset,volcanicPlumeOffset,volcanicPlumeStrength} from '../scripts/lavaVisuals.js';
 import {applyWaterMotion} from '../scripts/waterVisuals.js';
 import {regionalLavaGeometry} from '../scripts/regionalVolcanism.js';
-const fake=()=>({uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <color_fragment>\n#include <emissivemap_fragment>\n}'});
+const fake=()=>({uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <color_fragment>\n#include <emissivemap_fragment>\n#include <opaque_fragment>\n}'});
 test('lava thermal bands distinguish hot skin and cold rock without changing physical state',()=>{
  assert.equal(lavaVisualBand({crust:true,hotSkin:true}),-2);assert.equal(lavaVisualBand({crust:true}),-1);
  assert.equal(lavaVisualBand({thermalBand:0}),0);assert.equal(lavaVisualBand({}),3);
@@ -30,7 +30,7 @@ test('dense lava curtain clips solid obstructions and leaves the pool surface',(
 
 test('visual impact sparks stay in a bounded arc above their source',()=>{for(let i=0;i<48;i++)for(let t=0;t<3;t+=.1){const [x,y,z]=lavaSparkOffset(i,t);assert.ok(Math.hypot(x,z)<1);assert.ok(y>=0&&y<.53);}});
 
-test('world-space pixel art and irregular molten veins preserve the stationary cold skin',()=>{const shader=fake();applyRegionalLavaLook({},-1).onBeforeCompile(shader);assert.match(shader.fragmentShader,/floor\(q\*32\.0\)/);assert.match(shader.fragmentShader,/\(1\.0-crust\)/);assert.match(shader.fragmentShader,/crack\*underHeat/);assert.equal(shader.uniforms.lavaUnderHeat.value,0);assert.equal(shader.uniforms.lavaCrust.value,1);});
+test('world-space pixel art and irregular molten veins preserve the stationary cold skin',()=>{const shader=fake();applyRegionalLavaLook({},-1).onBeforeCompile(shader);assert.match(shader.fragmentShader,/floor\(q\*24\.0\)/);assert.match(shader.fragmentShader,/\(1\.0-crust\)/);assert.match(shader.fragmentShader,/crack\*underHeat/);assert.equal(shader.uniforms.lavaUnderHeat.value,0);assert.equal(shader.uniforms.lavaCrust.value,1);});
 
 test('adjacent chunk molten surfaces share their seam without duplicated inner wall',()=>{
  const a={bottom:4.5,top:5.1,kind:'lava'},b={bottom:4.5,top:5.3,kind:'lava'};
@@ -72,5 +72,7 @@ test('incandescent rock lighting is confined to nearby exposed faces',async()=>{
 test('lava direct light is attenuated to preserve the molten pattern under local light',()=>{
  const shader=fake();shader.fragmentShader=shader.fragmentShader.replace('}', '#include <lights_fragment_end>\n}');
  applyRegionalLavaLook({},3).onBeforeCompile(shader);
- assert.match(shader.fragmentShader,/reflectedLight\.directDiffuse \*= mix\(1\.0, 0\.18/);
+ assert.match(shader.fragmentShader,/min\(lavaIncident,lavaAppearance\.rgb\*\.14\)/);
+ assert.match(shader.fragmentShader,/outgoingLight=mix\(lavaMoltenRadiance,lavaSolidRadiance/);
 });
+

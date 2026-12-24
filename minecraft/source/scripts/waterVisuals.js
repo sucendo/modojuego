@@ -43,10 +43,10 @@ export function waterfallHalfWidth(rate,seepage=false){
 }
 
 /** Shader-local highlights: no extra geometry, render passes or texture fetches. */
-export function applyWaterMotion(material,kind,withFalls=false,withTransition=false,withFlow=false){
+export function applyWaterMotion(material,kind,withFalls=false,withTransition=false,withFlow=false,withLavaState=false){
   // Ice has a fixed surface. Its lighting and depth tint still respond to day/night.
   if(kind==='frozen')return material;
-  const lava=kind==='lava';withFlow=withFlow&&!lava;
+  const lava=kind==='lava',lavaFlow=lava&&withLavaState&&withFlow;withFlow=withFlow&&!lava;
   material.onBeforeCompile=shader=>{
     shader.uniforms.waterClock=waterClock;
     shader.uniforms.waterWaves=waterWaves;
@@ -69,7 +69,7 @@ export function applyWaterMotion(material,kind,withFalls=false,withTransition=fa
     shader.fragmentShader=(withTransition?'varying float waterOpacityMix;\n':'')+'varying vec3 waterWorldPosition; uniform float waterClock; uniform float waterWaves;\n'+
       (withFalls?'varying float waterfallMix;\n':'')+
       (withFlow?'varying vec2 waterCurrent; varying float waterSurfaceMix; uniform float waterAnimationTime;\n':'')+shader.fragmentShader;
-    shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
+    if(!lava||!withLavaState)shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
       '#include <color_fragment>\n'+
       (withTransition?'diffuseColor.a*=waterOpacityMix; if(diffuseColor.a<0.001)discard;\n':'')+
       (withFalls?
@@ -111,11 +111,13 @@ export function applyWaterMotion(material,kind,withFalls=false,withTransition=fa
        ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.71,.88,.96),waterWaves*(.038+.17*fresnel+.13*sparkle));\n'+
        ' diffuseColor.a*=1.0-waterWaves*.095*(1.0-fresnel);\n')+
       '}');
-    if(lava)applyLegacyLavaLook(shader);
+    else if(withTransition)shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\n diffuseColor.a*=waterOpacityMix; if(diffuseColor.a<0.001)discard;');
+    if(lava)applyLegacyLavaLook(shader,{vertexState:withLavaState,withFalls,withFlow:lavaFlow});
     if(withFalls&&!lava)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n totalEmissiveRadiance+=vec3(.055,.105,.13)*min(1.0,waterfallMix);');
   };
-  material.customProgramCacheKey=()=>`minecraft-water-v15612-${kind==='lava'?'lava':'liquid'}-${withFalls?'falls':'flat'}-${withTransition?'transition':'fixed'}-${withFlow?'current':'still'}`;
+  material.customProgramCacheKey=()=>`minecraft-water-v15612-${kind==='lava'?'lava':'liquid'}-${withFalls?'falls':'flat'}-${withTransition?'transition':'fixed'}-${withFlow?'current':'still'}-${withLavaState?'lava-state':'compat'}-${lavaFlow?'lava-current':'no-lava-current'}`;
   return material;
 }
 

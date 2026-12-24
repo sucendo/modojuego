@@ -11,7 +11,7 @@ import {EnvironmentSectors,dirtyNeighbours} from './environmentSectors.js';
 import {VisualWorkQueue,connectedDirty} from './visualWorkQueue.js';
 import {curveCurtain,isCeilingDrip} from './waterImpact.js';
 import {lavaOcclusionId} from './lavaContact.js';
-import {steamSpritePixels} from './lavaVisuals.js';
+import {steamSpritePixels,legacyLavaVisualState} from './lavaVisuals.js';
 import {SteamCloudRenderer} from './steamCloudRenderer.js';
 
 export function immersionTarget(depth) {
@@ -65,7 +65,7 @@ export class EnvironmentVisuals {
       transparent:true,opacity:.48,depthWrite:false,side:THREE.DoubleSide}),'river',true,true,true);
     this.waterMaterial.forceSinglePass=true;
     this.waterMaterial.polygonOffset=true;this.waterMaterial.polygonOffsetFactor=-1;this.waterMaterial.polygonOffsetUnits=-1;
-    this.lavaMaterial=applyWaterMotion(new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true,emissive:0x9c2200,emissiveIntensity:.55,transparent:true,opacity:1,depthWrite:true,side:THREE.DoubleSide}),'lava',true,true,false);
+    this.lavaMaterial=applyWaterMotion(new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true,emissive:0x9c2200,emissiveIntensity:.55,transparent:true,opacity:1,depthWrite:true,side:THREE.DoubleSide}),'lava',true,true,true,true);
     this.lavaMaterial.forceSinglePass=true;
     this.snowMaterial=new THREE.MeshLambertMaterial({color:0xf2f5fa,side:THREE.DoubleSide});
     this.iceMaterial=new THREE.MeshLambertMaterial({color:0xa6cddd,side:THREE.DoubleSide});
@@ -183,7 +183,7 @@ export class EnvironmentVisuals {
     const metadata=(c,corner,y,normal=true)=>({key:'cave:'+corner.key,from:lava||previous.has(c.id)?y:c.bottom,
       fixed:lava||!Number.isFinite(corner.top)||Math.abs(y-corner.top)>1e-6,
       alphaKey:'cave-cell:'+c.id,alpha:c.drying?0:1,fromAlpha:lava||previous.has(c.id)?1:0,
-      ...(lava?{tint:waterDepthColor('lava','lava',1,c.coolingStage||0)}:{}),
+      ...(lava?{tint:waterDepthColor('lava','lava',1,c.coolingStage||0),lavaState:legacyLavaVisualState(c.coolingStage??0)}:{}),
       flow:corner.flow||waterFlowVector(c),flowSamples:corner.flowSamples||[[c.x,c.z,c.bottom]],normal:normal?corner.normal:null});
     let workCount=0;
     for(const entry of entries){
@@ -264,7 +264,7 @@ export class EnvironmentVisuals {
     for(const [positions,material,layer] of [[water,this.world.type==='lava'?this.lavaMaterial:this.waterMaterial,1]]){
       if(!positions.length)continue;
       const mesh=this.reusableMesh(old?.meshes,positions,material,layer),geometry=mesh.geometry;
-      if(material===this.lavaMaterial){const colors=[];for(const m of motion)colors.push(...(m.tint||waterDepthColor('lava','lava',1)));this.attribute(geometry,'color',colors,3);}
+      if(material===this.lavaMaterial){const colors=[],states=[];for(const m of motion){colors.push(...(m.tint||waterDepthColor('lava','lava',1)));states.push(...(m.lavaState??legacyLavaVisualState()));}this.attribute(geometry,'color',colors,3);this.attribute(geometry,'lavaState',states,3);}
       if(layer===1){
         const heights=[],alphas=[],flow=[],falls=[];
         for(let i=0;i<motion.length;i++){
