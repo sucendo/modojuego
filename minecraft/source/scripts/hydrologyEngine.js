@@ -662,7 +662,7 @@ export class HydrologyEngine {
       const previous=chunk.waterColumns[index];
       chunk.waterColumns[index] = next;
       if(this.world?.voxelLightRegions?.cache.size && (previous?.kind!==next?.kind||previous?.depth!==next?.depth||previous?.bed!==next?.bed||previous?.y!==next?.y||previous?.coolingStage!==next?.coolingStage)){
-        this.world.voxelLightRegions.invalidate({minX:wx,maxX:wx,minY:0,maxY:this.world.chunkSize.height-1,minZ:wz,maxZ:wz});
+        this.world.voxelLightRegions.invalidateSources({minX:wx,maxX:wx,minY:0,maxY:this.world.chunkSize.height-1,minZ:wz,maxZ:wz});
       }
     }
     if (changed||forceMesh) {
@@ -840,7 +840,7 @@ export class HydrologyEngine {
       const previous=chunk.waterColumns[index];
       chunk.waterColumns[index] = next;
       if(this.world?.voxelLightRegions?.cache.size && (previous?.kind!==next?.kind||previous?.depth!==next?.depth||previous?.bed!==next?.bed||previous?.y!==next?.y||previous?.coolingStage!==next?.coolingStage)){
-        this.world.voxelLightRegions.invalidate({minX:x0+x,maxX:x0+x,minY:0,maxY:this.world.chunkSize.height-1,minZ:z0+z,maxZ:z0+z});
+        this.world.voxelLightRegions.invalidateSources({minX:x0+x,maxX:x0+x,minY:0,maxY:this.world.chunkSize.height-1,minZ:z0+z,maxZ:z0+z});
       }
     }
     if (changed) {

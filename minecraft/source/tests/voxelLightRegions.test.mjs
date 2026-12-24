@@ -42,3 +42,29 @@ test('occupancy is a bounded region snapshot across chunks, including dark air',
  assert.deepEqual(fresh.sample(9,8,0),[0,0,0]);
  assert.equal(right.isOpen(8,8,0),true,'old snapshot stays immutable until replaced');
 });
+
+
+test('source-only refresh coalesces fluid publication and skips unchanged propagation',()=>{
+ let volume=.55,reads=0,queries=0;
+ const chunk={loaded:true,getBlockId(){reads++;return 0;}};
+ const world={chunkSize:{width:32,height:32},getChunk:(cx,cz)=>cx===0&&cz===0?chunk:null};
+ const cache=new VoxelLightRegions(world,{collect:()=>{
+  queries++;
+  return [{x:2,y:2,z:2,rgb:volume>.025?[15,9,4]:[0,0,0]}];
+ }});
+ const first=cache.region(0,0,0),entry=cache.cache.get('0,0,0'),initialReads=reads;
+ for(let i=0;i<100;i++){volume=.5+i*.001;cache.invalidateSourceChunk(0,0);}
+ assert.equal(cache.cache.get('0,0,0'),entry);
+ assert.equal(queries,1);assert.equal(entry.sourceDirty,true);
+ assert.equal(cache.region(0,0,0),first);
+ assert.equal(queries,2);assert.equal(reads,initialReads,'unchanged discrete sources do not propagate again');
+ assert.equal(entry.sourceDirty,false);
+ volume=0;cache.invalidateSourceChunk(0,0);
+ const fresh=cache.region(0,0,0);
+ assert.notEqual(fresh,first);assert.equal(cache.cache.get('0,0,0'),entry);
+ assert.deepEqual(fresh.sample(2,2,2),[0,0,0]);
+ assert.deepEqual(first.sample(2,2,2),[15,9,4]);
+ cache.invalidateChunk(0,0);
+ assert.notEqual(cache.region(0,0,0),fresh);
+ assert.notEqual(cache.cache.get('0,0,0'),entry);
+});

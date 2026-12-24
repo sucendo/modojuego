@@ -1,71 +1,157 @@
-// Opt-in terrain preview. The texture covers 2x2x2 existing 8-cube regions.
-// RGBA8, 16x256 texels; one expensive cache miss at most per 100ms.
+// Local lighting atlas. Source-only refreshes cross-fade; hard terrain
+// invalidations clear stale light and occupancy immediately.
 export const PREVIEW_SIZE=16;
+export const PREVIEW_TRANSITION_MS=280;
 const TILE=8,INTERVAL=100;
 export class TerrainLightPreview {
- constructor(regions,{size=PREVIEW_SIZE}={}){
+ constructor(regions,{size=PREVIEW_SIZE,transitionMs=PREVIEW_TRANSITION_MS}={}){
   if(![16,24].includes(size))throw new RangeError('Invalid atlas size');
-  this.size=size;const n=size/TILE;
+  if(!Number.isFinite(transitionMs)||transitionMs<0)throw new RangeError('Invalid transition');
+  this.size=size;this.transitionMs=transitionMs;const n=size/TILE;
   this.offsets=Array.from({length:n**3},(_,i)=>[i%n,Math.floor(i/n)%n,Math.floor(i/(n*n))]);
   this.count=this.offsets.length;
   this.regions=regions;
   this.data=new Uint8Array(size**3*4);
-  this.origin=null;this.keys=null;this.fields=new Array(this.count).fill(null);this.litTiles=new Uint8Array(this.count);this.cursor=0;this.nextBuild=0;
+  this.target=new Uint8Array(this.data.length);
+  this.from=new Uint8Array(this.data.length);
+  this.origin=null;this.keys=null;this.fields=new Array(this.count).fill(null);
+  this.entries=new Array(this.count).fill(null);
+  this.litTiles=new Uint8Array(this.count);this.targetLit=new Uint8Array(this.count);
+  this.fadeStart=new Float64Array(this.count).fill(-1);this.cursor=0;this.nextBuild=0;
  }
- writeTile(i,field){
+ tileOffset(i){
+  const [x,y,z]=this.offsets[i];return 4*TILE*((z*this.size+y)*this.size+x);
+ }
+ // Transfer rows; the flattened 3D atlas has a fixed texture allocation.
+ rows(i,visit){
+  const start=this.tileOffset(i);
+  for(let z=0;z<TILE;z++)for(let y=0;y<TILE;y++)visit(start+4*(z*this.size+y)*this.size,z,y);
+ }
+ clearTile(i){
+  this.rows(i,j=>{
+   this.data.fill(0,j,j+TILE*4);this.target.fill(0,j,j+TILE*4);this.from.fill(0,j,j+TILE*4);
+  });
+  this.litTiles[i]=this.targetLit[i]=0;this.fadeStart[i]=-1;
+ }
+ writeTile(i,field,time=null){
+  if(!field){this.clearTile(i);return;}
   const [dx,dy,dz]=this.offsets[i].map(v=>v*TILE),[ox,oy,oz]=this.origin;
-  if(field?.copyRGBA){
-   this.litTiles[i]=field.copyRGBA(this.data,4*((dz*this.size+dy)*this.size+dx),this.size)?1:0;
-   return;
-  }
-  if(!field){
-   for(let z=dz;z<dz+TILE;z++)for(let y=dy;y<dy+TILE;y++){
-    const start=4*((z*this.size+y)*this.size+dx);
-    this.data.fill(0,start,start+TILE*4);
-   }
-   this.litTiles[i]=0;return;
-  }
   let lit=false;
-  for(let z=dz;z<dz+TILE;z++)for(let y=dy;y<dy+TILE;y++)for(let x=dx;x<dx+TILE;x++){
-   const j=4*((z*this.size+y)*this.size+x);
-   const rgb=field?.sample(ox+x,oy+y,oz+z);
-   for(let c=0;c<3;c++)this.data[j+c]=rgb?Math.round(rgb[c]*255/15):0;
-   // Alpha records traversability; dark air and solid rock are different.
-   this.data[j+3]=field?.isOpen(ox+x,oy+y,oz+z)?255:0;
-   if(this.data[j]||this.data[j+1]||this.data[j+2])lit=true;
+  if(field.copyRGBA)lit=field.copyRGBA(this.target,this.tileOffset(i),this.size);
+  else this.rows(i,(j,z,y)=>{
+   for(let x=0;x<TILE;x++){
+    const rgb=field.sample(ox+dx+x,oy+dy+y,oz+dz+z),k=j+x*4;
+    for(let c=0;c<3;c++)this.target[k+c]=rgb?Math.round(rgb[c]*255/15):0;
+    this.target[k+3]=field.isOpen(ox+dx+x,oy+dy+y,oz+dz+z)?255:0;
+    if(this.target[k]||this.target[k+1]||this.target[k+2])lit=true;
+   }
+  });
+  this.targetLit[i]=lit?1:0;
+  let different=false;
+  this.rows(i,j=>{
+   this.from.set(this.data.subarray(j,j+TILE*4),j);
+   for(let k=j;k<j+TILE*4;k+=4){
+    // Occupancy is never interpolated. No light may remain in a solid cell.
+    this.data[k+3]=this.target[k+3];
+    for(let c=0;c<3;c++){
+     if(!this.target[k+3])this.data[k+c]=this.from[k+c]=0;
+     different||=this.data[k+c]!==this.target[k+c];
+    }
+   }
+  });
+  if(time!==null&&this.transitionMs>0&&different){
+   this.fadeStart[i]=time;this.litTiles[i]=this.litTiles[i]||this.targetLit[i];
+  }else{
+   this.rows(i,j=>this.data.set(this.target.subarray(j,j+TILE*4),j));
+   this.fadeStart[i]=-1;this.litTiles[i]=this.targetLit[i];
   }
-  this.litTiles[i]=lit?1:0;
+ }
+ advanceFades(time){
+  let changed=false;
+  for(let i=0;i<this.count;i++){
+   if(this.fadeStart[i]<0)continue;
+   const t=Math.max(0,Math.min(1,(time-this.fadeStart[i])/this.transitionMs)),a=t*t*(3-2*t);
+   this.rows(i,j=>{
+    for(let k=j;k<j+TILE*4;k+=4)for(let c=0;c<3;c++){
+     const v=Math.round(this.from[k+c]+(this.target[k+c]-this.from[k+c])*a);
+     if(this.data[k+c]!==v){this.data[k+c]=v;changed=true;}
+    }
+   });
+   if(t===1){this.fadeStart[i]=-1;this.litTiles[i]=this.targetLit[i];}
+  }
+  return changed;
  }
  get hasLight(){return this.litTiles.some(Boolean);}
+ rebase(origin){
+  const oldKeys=this.keyStrings,oldFields=this.fields.slice(),oldEntries=this.entries.slice(),
+   oldLit=this.litTiles.slice(),oldTargetLit=this.targetLit.slice(),oldFade=this.fadeStart.slice();
+  const oldData=oldKeys?this.data.slice():null,oldTarget=oldKeys?this.target.slice():null,oldFrom=oldKeys?this.from.slice():null;
+  this.origin=origin;this.data.fill(0);this.target.fill(0);this.from.fill(0);
+  this.fields.fill(null);this.entries.fill(null);this.litTiles.fill(0);this.targetLit.fill(0);this.fadeStart.fill(-1);this.cursor=0;
+  this.keys=this.offsets.map(o=>o.map((v,i)=>v+origin[i]/TILE));
+  this.keyStrings=this.keys.map(k=>k.join(','));
+  if(!oldKeys)return;
+  // Copy overlapping tiles without re-starting their fade or relying on
+  // a possibly dirty cache snapshot. The next update validates entry identity.
+  const oldIndices=new Map(oldKeys.map((k,i)=>[k,i]));
+  for(let i=0;i<this.count;i++){
+   const oi=oldIndices.get(this.keyStrings[i]);if(oi===undefined)continue;
+   const start=this.tileOffset(oi);
+   this.rows(i,(j,z,y)=>{
+    const from=start+4*(z*this.size+y)*this.size;
+    this.data.set(oldData.subarray(from,from+TILE*4),j);
+    this.target.set(oldTarget.subarray(from,from+TILE*4),j);
+    this.from.set(oldFrom.subarray(from,from+TILE*4),j);
+   });
+   this.fields[i]=oldFields[oi];this.entries[i]=oldEntries[oi];
+   this.litTiles[i]=oldLit[oi];this.targetLit[i]=oldTargetLit[oi];this.fadeStart[i]=oldFade[oi];
+  }
+ }
+ syncTile(i,entry,time){
+  const field=entry?.field??null;
+  if(entry!==this.entries[i]){
+   // Entry identity changes ONLY after hard invalidation or eviction.
+   // Even if already rebuilt by another caller, discard all old RGB first.
+   this.clearTile(i);this.entries[i]=entry??null;this.fields[i]=null;
+  }
+  if(field===this.fields[i])return false;
+  this.fields[i]=field;this.writeTile(i,field,time);return true;
+ }
  update(position,time){
   const p=[position.x,position.y,position.z];
   if(!p.every(Number.isFinite)||!Number.isFinite(time))return false;
   const origin=p.map(v=>(Math.floor((v+(this.size===16?4:0))/TILE)-1)*TILE);
-  let changed=false;
+  let changed=this.advanceFades(time);
   if(!this.origin||origin.some((v,i)=>v!==this.origin[i])){
-   this.origin=origin;this.data.fill(0);this.fields.fill(null);this.litTiles.fill(0);this.cursor=0;changed=true;
-   this.keys=this.offsets.map(o=>o.map((v,i)=>v+origin[i]/TILE));
-   this.keyStrings=this.keys.map(k=>k.join(','));
+   this.rebase(origin);changed=true;
   }
-  const keys=this.keys;
-  // A field invalidated by an edit, liquid change or unload is immediately
-  // removed from the GPU copy. An old field can never illuminate a new wall.
   for(let i=0;i<this.count;i++){
-   const entry=this.regions.cache.get(this.keyStrings[i]);
-   const field=entry?.field??null;
-   // Active atlas regions must not be evicted before recently abandoned ones.
-   if(entry){this.regions.cache.delete(this.keyStrings[i]);this.regions.cache.set(this.keyStrings[i],entry);}
-   if(field!==this.fields[i]){
-    this.fields[i]=field;this.writeTile(i,field);changed=true;
-   }
+   const k=this.keyStrings[i],entry=this.regions.cache.get(k);
+   // Active atlas regions must not be evicted before abandoned ones.
+   if(entry){this.regions.cache.delete(k);this.regions.cache.set(k,entry);}
+   const hard=(entry??null)!==this.entries[i];
+   if(this.syncTile(i,entry??null,time)||hard)changed=true;
   }
   if(time>=this.nextBuild){
+   // First fill missing tiles near the player. For dirty tiles use a
+   // fair round-robin so a frequently updated lava cell cannot starve others.
+   let selected=-1,nearest=Infinity;
    for(let n=0;n<this.count;n++){
     const i=(this.cursor+n)%this.count;
     if(this.fields[i])continue;
-    const field=this.regions.region(...keys[i]);
-    this.fields[i]=field;this.writeTile(i,field);this.cursor=(i+1)%this.count;
-    this.nextBuild=time+INTERVAL;changed=true;break;
+    const distance=this.keys[i].reduce((sum,v,j)=>sum+(v*TILE+TILE/2-p[j])**2,0);
+    if(distance<nearest){nearest=distance;selected=i;}
+   }
+   if(selected<0)for(let n=0;n<this.count;n++){
+    const i=(this.cursor+n)%this.count;
+    if(this.entries[i]?.sourceDirty){selected=i;break;}
+   }
+   if(selected>=0){
+    const i=selected;
+    this.regions.region(...this.keys[i]);
+    const entry=this.regions.cache.get(this.keyStrings[i]);
+    if(this.syncTile(i,entry??null,time))changed=true;
+    this.cursor=(i+1)%this.count;this.nextBuild=time+INTERVAL;
    }
   }
   return changed;
@@ -88,11 +174,26 @@ export function updateTerrainLightChunks(chunks,preview,playing){
 
 // Reserve headroom for existing Lambert illumination. Never subtract
 // sunlight, legacy point lights or material emission. Linear RGB budget.
-export const PREVIEW_GAIN=0.35;
+export const PREVIEW_GAIN=0.28;
+export const HYBRID_PREVIEW_GAIN=0.12;
 export function previewBlendWeight(rgb){
  const peak=Math.max(0,...rgb);
  return Math.max(0,Math.min(1,1-peak));
 }
+// Reduce saturated red fringes and flatten hotspots without whitening lava.
+const naturalGLSL=`
+ uniform float voxelPreviewGain;
+ vec3 voxelNaturalRGB(vec3 rgb){
+  float peak=max(max(rgb.r,rgb.g),rgb.b);
+  return mix(rgb,peak*vec3(1.0,0.52,0.28),0.38)*(0.60+0.40*peak);
+ }
+`;
+const edgeGLSL=`
+ float voxelEdgeWeight(vec3 cell,float size){
+  vec3 d=min(cell+0.5,vec3(size-0.5)-cell);
+  return smoothstep(0.0,2.0,min(min(d.x,d.y),d.z));
+ }
+`;
 const blendGLSL=`
  float previewWeight=clamp(1.0-max(max(outgoingLight.r,outgoingLight.g),outgoingLight.b),0.0,1.0);
  outgoingLight+=voxelPreviewContribution*previewWeight;
@@ -107,6 +208,7 @@ export function bindTerrainLightPreview(material,uniforms,{smooth=true}={}){
   before.call(material,shader,renderer);
   Object.assign(shader.uniforms,uniforms);
   shader.uniforms.voxelPreviewSize=uniforms.voxelPreviewSize??{value:PREVIEW_SIZE};
+  shader.uniforms.voxelPreviewGain=uniforms.voxelPreviewGain??{value:PREVIEW_GAIN};
   shader.uniforms.voxelPreviewChunkActive=uniforms.voxelPreviewChunkActive??{value:0};
   if(smooth){bindSmoothShader(shader);return;}
   shader.vertexShader='uniform float voxelPreviewChunkActive;\nvarying vec3 vVoxelPreviewPosition;\nvarying vec3 vVoxelPreviewNormal;\n'+shader.vertexShader;
@@ -129,7 +231,7 @@ uniform vec3 voxelPreviewOrigin;
 uniform float voxelPreviewSize;
 varying vec3 vVoxelPreviewPosition;
 varying vec3 vVoxelPreviewNormal;
-`+shader.fragmentShader;
+`+naturalGLSL+edgeGLSL+shader.fragmentShader;
   shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
    vec3 voxelPreviewContribution=vec3(0.0);
    // Face samples the adjacent open voxel, not the opaque block itself.
@@ -137,14 +239,15 @@ varying vec3 vVoxelPreviewNormal;
    vec3 cell=floor(vVoxelPreviewPosition+normalize(vVoxelPreviewNormal)*0.025+0.5)-voxelPreviewOrigin;
    if(all(greaterThanEqual(cell,vec3(0.0))) && all(lessThan(cell,vec3(voxelPreviewSize)))){
     vec2 uv=vec2((cell.x+0.5)/voxelPreviewSize,(cell.z*voxelPreviewSize+cell.y+0.5)/(voxelPreviewSize*voxelPreviewSize));
-    vec3 voxelRGB=texture2D(voxelPreviewTexture,uv).rgb;
-    voxelPreviewContribution=diffuseColor.rgb*voxelRGB*${PREVIEW_GAIN};
+    vec4 texel=texture2D(voxelPreviewTexture,uv);
+    vec3 voxelRGB=texel.a>0.5?texel.rgb:vec3(0.0);
+    voxelPreviewContribution=diffuseColor.rgb*voxelNaturalRGB(voxelRGB)*voxelPreviewGain*voxelEdgeWeight(cell,voxelPreviewSize);
    }
    }
   `);
   shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',blendGLSL+'\n#include <opaque_fragment>');
  };
- material.customProgramCacheKey=()=>priorKey()+(smooth?'|voxelTerrainPreviewSmooth4':'|voxelTerrainPreviewFlat3');
+ material.customProgramCacheKey=()=>priorKey()+(smooth?'|voxelTerrainPreviewSmooth5':'|voxelTerrainPreviewFlat4');
 }
 
 // Each corner considers the four air cells in the plane just outside the face.
@@ -165,10 +268,13 @@ uniform sampler2D voxelPreviewTexture;
 uniform vec3 voxelPreviewOrigin;
 uniform float voxelPreviewSize;
 varying vec3 vVoxelPreviewRGB;
+${edgeGLSL}
 vec4 voxelPreviewRead(vec3 worldCell){
  vec3 cell=worldCell-voxelPreviewOrigin;
  if(any(lessThan(cell,vec3(0.0)))||any(greaterThanEqual(cell,vec3(voxelPreviewSize))))return vec4(0.0);
- return texture2D(voxelPreviewTexture,vec2((cell.x+0.5)/voxelPreviewSize,(cell.z*voxelPreviewSize+cell.y+0.5)/(voxelPreviewSize*voxelPreviewSize)));
+ vec4 sampleValue=texture2D(voxelPreviewTexture,vec2((cell.x+0.5)/voxelPreviewSize,(cell.z*voxelPreviewSize+cell.y+0.5)/(voxelPreviewSize*voxelPreviewSize)));
+ sampleValue.rgb*=voxelEdgeWeight(cell,voxelPreviewSize);
+ return sampleValue;
 }
 vec3 voxelPreviewCorner(vec3 cell,vec3 a,vec3 b){
  vec4 base=voxelPreviewRead(cell);
@@ -205,9 +311,9 @@ vec3 voxelPreviewCorner(vec3 cell,vec3 a,vec3 b){
    }
   #endif
  `);
- shader.fragmentShader='varying vec3 vVoxelPreviewRGB;\n'+shader.fragmentShader;
+ shader.fragmentShader='varying vec3 vVoxelPreviewRGB;\n'+naturalGLSL+shader.fragmentShader;
  shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
-  vec3 voxelPreviewContribution=diffuseColor.rgb*vVoxelPreviewRGB*${PREVIEW_GAIN};
+  vec3 voxelPreviewContribution=diffuseColor.rgb*voxelNaturalRGB(vVoxelPreviewRGB)*voxelPreviewGain;
  `);
  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',blendGLSL+'\n#include <opaque_fragment>');
 }

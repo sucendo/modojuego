@@ -1207,7 +1207,7 @@ export class WorldChunk extends THREE.Group {
       const before=this.hydrologyGround||notifyLight?this.voxels.id(x,y,z):null;
       if(this.rockHeatTints?.size&&this.voxels.id(x,y,z)!==id)this.rockHeatTints.delete(this.voxels.index(x,y,z));
       this.voxels.setId(x,y,z,id);
-      if(notifyLight&&before!==id)notifyLight(x,y,z);
+      if(notifyLight&&before!==id)notifyLight(x,y,z,before,id);
       if(id!==blocks.empty.id && y>this.maxFilledY)this.maxFilledY=y;
       if(this.hydrologyGround && before!==id){
         const index=z*this.size.width+x,oldTop=Math.floor(this.hydrologyGround[index]-.5);

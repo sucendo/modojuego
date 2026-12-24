@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {previewBlendWeight,PREVIEW_GAIN,TerrainLightPreview,bindTerrainLightPreview,connectedCornerRGB,previewTouchesChunk,updateTerrainLightChunks} from '../scripts/terrainLightPreview.js';
-import {VoxelLightRegions} from '../scripts/voxelLightRegions.js';
+import {VoxelLightRegions,voxelLightBlockAffectsField} from '../scripts/voxelLightRegions.js';
 import {makeFadeMaterial} from '../scripts/chunkFade.js';
 
 const cacheFixture=()=>{
@@ -15,7 +15,7 @@ const player={x:8,y:8,z:8};
 const dataAt=(p,x,y,z)=>Array.from(p.data.slice(4*((z*16+y)*16+x),4*((z*16+y)*16+x)+3));
 const alphaAt=(p,x,y,z)=>p.data[4*((z*16+y)*16+x)+3];
 test('preview has a fixed RGBA8 allocation, budget, no work when warm',()=>{
- const r=cacheFixture(),p=new TerrainLightPreview(r);
+ const r=cacheFixture(),p=new TerrainLightPreview(r,{transitionMs:0});
  assert.equal(p.data.length,16**3*4);
  assert.equal(p.update(player,0),true);assert.deepEqual(p.origin,[0,0,0]);
  assert.deepEqual(dataAt(p,0,0,0),[255,153,51]);
@@ -27,14 +27,14 @@ test('preview has a fixed RGBA8 allocation, budget, no work when warm',()=>{
  assert.equal(p.update(player,800),false);
 });
 test('invalidation clears stale atlas tiles even before next budget slot',()=>{
- const r=cacheFixture(),p=new TerrainLightPreview(r);
+ const r=cacheFixture(),p=new TerrainLightPreview(r,{transitionMs:0});
  p.update(player,0);r.cache.delete('0,0,0');
  assert.equal(p.update(player,1),true);assert.deepEqual(dataAt(p,0,0,0),[0,0,0]);
  assert.equal(alphaAt(p,0,0,0),0);assert.equal(r.calls.length,1);
  p.update(player,100);assert.equal(r.calls.length,2);
 });
 test('moving across negative region boundary does not reuse obsolete texels',()=>{
- const r=cacheFixture(),p=new TerrainLightPreview(r);
+ const r=cacheFixture(),p=new TerrainLightPreview(r,{transitionMs:0});
  p.update(player,0);
  p.update({x:-5,y:8,z:8},1);
  assert.deepEqual(p.origin,[-16,0,0]);assert.equal(p.data.some(Boolean),false);
@@ -44,7 +44,7 @@ test('real propagation reaches air but not a solid cell; invalidation clears cop
  const chunk={loaded:true,getBlockId:(x,y,z)=>x===4?3:0};
  const world={chunkSize:{width:32,height:32},getChunk:(cx,cz)=>cx===0&&cz===0?chunk:null};
  const cache=new VoxelLightRegions(world,{collect:()=>[{x:2,y:2,z:2,rgb:[15,9,3]}]});
- const p=new TerrainLightPreview(cache);p.update(player,0);
+ const p=new TerrainLightPreview(cache,{transitionMs:0});p.update(player,0);
  assert.deepEqual(dataAt(p,3,2,2),[238,136,34]);
  assert.deepEqual(dataAt(p,4,2,2),[0,0,0]);
  assert.deepEqual(dataAt(p,5,2,2),[0,0,0]);
@@ -66,11 +66,11 @@ test('shader preserves fade, albedo, existing shader hooks, and uses separate pr
  assert.match(shader.vertexShader,/if\(voxelPreviewChunkActive>0.5\)/);
  assert.match(shader.vertexShader,/lessThan\(localCenter,vec3\(voxelPreviewSize\+1.0\)\)/);
  assert.match(shader.vertexShader,/if\(x.a>0.5\|\|y.a>0.5\)/);
- assert.match(shader.fragmentShader,/voxelPreviewContribution=diffuseColor.rgb\*vVoxelPreviewRGB/);
+ assert.match(shader.fragmentShader,/voxelPreviewContribution=diffuseColor.rgb\*voxelNaturalRGB\(vVoxelPreviewRGB\)/);
  assert.match(shader.fragmentShader,/outgoingLight\+=voxelPreviewContribution\*previewWeight/);
  assert.ok(shader.fragmentShader.startsWith('varying vec3 vVoxelPreviewRGB;\n'));
  assert.match(shader.fragmentShader,/discard/);
- assert.match(mat.customProgramCacheKey(),/voxelChunkFade.*voxelTerrainPreviewSmooth4/);
+ assert.match(mat.customProgramCacheKey(),/voxelChunkFade.*voxelTerrainPreviewSmooth5/);
  const glass={...src,transparent:true};const before=glass.onBeforeCompile;
  bindTerrainLightPreview(glass,uniforms);assert.equal(glass.onBeforeCompile,before);
  assert.equal(src.customProgramCacheKey(),'lambert');
@@ -81,9 +81,9 @@ test('fallback retains the original flat shader for unsupported vertex textures 
  bindTerrainLightPreview(material,{},{smooth:false});
  const shader={uniforms:{},vertexShader:'void main(){\n#include <begin_vertex>\n}',fragmentShader:'void main(){\n#include <emissivemap_fragment>\n#include <opaque_fragment>\n}'};
  material.onBeforeCompile(shader);
- assert.match(shader.fragmentShader,/voxelPreviewContribution=diffuseColor.rgb\*voxelRGB/);
+ assert.match(shader.fragmentShader,/voxelPreviewContribution=diffuseColor.rgb\*voxelNaturalRGB\(voxelRGB\)/);
  assert.doesNotMatch(shader.vertexShader,/texture2D/);
- assert.match(material.customProgramCacheKey(),/voxelTerrainPreviewFlat3/);
+ assert.match(material.customProgramCacheKey(),/voxelTerrainPreviewFlat4/);
 });
 test('four connected open cells average RGB without changing the level scale',()=>{
  assert.deepEqual(connectedCornerRGB([12,8,4,1],[8,4,0,1],[4,0,0,1],[0,0,0,1]),[6,3,1]);
@@ -115,7 +115,7 @@ test('chunk gating handles atlas edges and negative coordinates without excludin
  assert.equal(previewTouchesChunk(null,0,0,32),false);
 });
 test('menu, empty atlas, distant and unloaded chunks never execute the RGB shader work',()=>{
- const r=cacheFixture(),p=new TerrainLightPreview(r);
+ const r=cacheFixture(),p=new TerrainLightPreview(r,{transitionMs:0});
  const chunk=(x,z,loaded=true)=>({loaded,position:{x,z},size:{width:32},terrainLightPreviewUniforms:{voxelPreviewChunkActive:{value:0}}});
  const near=chunk(0,0),edge=chunk(-32,0),far=chunk(64,0),unloaded=chunk(0,0,false),chunks=[near,edge,far,unloaded];
  const values=()=>chunks.map(c=>c.terrainLightPreviewUniforms.voxelPreviewChunkActive.value);
@@ -130,7 +130,7 @@ test('traversable but dark voxels do not enable a chunk',()=>{
  const r=cacheFixture();r.region=(...coords)=>{
   const field={sample:()=>[0,0,0],isOpen:()=>true};r.cache.set(coords.join(','),{field});return field;
  };
- const p=new TerrainLightPreview(r);p.update(player,0);
+ const p=new TerrainLightPreview(r,{transitionMs:0});p.update(player,0);
  assert.equal(alphaAt(p,0,0,0),255);assert.equal(p.hasLight,false);
 });
 
@@ -145,7 +145,7 @@ test('preview budget preserves existing light and limits additive RGB headroom',
 });
 
 test('warm atlas reuses region keys and refreshes active LRU entries',()=>{
- const r=cacheFixture(),p=new TerrainLightPreview(r);
+ const r=cacheFixture(),p=new TerrainLightPreview(r,{transitionMs:0});
  p.update(player,0);const keys=p.keys;
  r.cache.set('99,99,99',{field:{}});
  assert.equal(p.update(player,1),false);
@@ -156,7 +156,7 @@ test('warm atlas reuses region keys and refreshes active LRU entries',()=>{
 });
 
 test('expanded atlas covers 27 regions with the same rebuild interval',()=>{
- const r=cacheFixture(),p=new TerrainLightPreview(r,{size:24});
+ const r=cacheFixture(),p=new TerrainLightPreview(r,{size:24,transitionMs:0});
  assert.equal(p.data.length,24**3*4);
  for(let t=0;t<=2600;t+=100)p.update(player,t);
  assert.equal(r.calls.length,27);assert.equal(p.fields.filter(Boolean).length,27);
@@ -187,10 +187,121 @@ test('packed region copy matches scalar reference for both atlas sizes',()=>{
  const regions=new VoxelLightRegions(world,{collect:()=>[{x:2,y:2,z:2,rgb:[15,9,3]}]});
  const field=regions.region(0,0,0);
  for(const size of [16,24]){
-  const a=new TerrainLightPreview(regions,{size}),b=new TerrainLightPreview(regions,{size});
+  const a=new TerrainLightPreview(regions,{size,transitionMs:0}),b=new TerrainLightPreview(regions,{size,transitionMs:0});
   a.origin=b.origin=[-8,-8,-8];const i=a.offsets.findIndex(o=>o.every(v=>v===1));
   a.writeTile(i,field);b.writeTile(i,{sample:field.sample,isOpen:field.isOpen});
   assert.deepEqual(a.data,b.data);assert.equal(a.hasLight,b.hasLight);
   a.writeTile(i,null);assert.equal(a.data.some(Boolean),false);assert.equal(a.hasLight,false);
  }
+});
+
+function liveFixture(size=16){
+ const chunk={loaded:true,waterColumns:[],getBlockId(x){return wall&&x===4?3:0;}};
+ let wall=false;
+ const world={chunkSize:{width:32,height:32},getChunk:(x,z)=>x===0&&z===0?chunk:null};
+ const layer=new Map([[2+2*32,{bottom:1.5,top:2.1,thermalBand:3}]]);
+ chunk.dynamicRegionalLavaLayers=[layer];
+ const regions=new VoxelLightRegions(world,{maxRegions:size===24?40:16});
+ const p=new TerrainLightPreview(regions,{size});
+ const pos={x:8,y:8,z:8};
+ const update=t=>p.update(pos,t);
+ const warm=()=>{
+  for(let t=0;t<=size**3/512*100+300;t+=100)update(t);
+ };
+ const sample=(x,y,z)=>Array.from(p.data.slice(4*(((z-p.origin[2])*size+y-p.origin[1])*size+x-p.origin[0]),4*(((z-p.origin[2])*size+y-p.origin[1])*size+x-p.origin[0])+4));
+ return {p,pos,regions,chunk,layer,update,warm,sample,setWall(){wall=true;}};
+}
+test('real lava subcell motion at 60Hz does not flash, blank or repropagate a warm atlas',()=>{
+ for(const size of [16,24]){
+  const f=liveFixture(size);f.warm();
+  const original=f.sample(2,2,2);
+  assert.deepEqual(original,[255,153,68,255]);
+  const entries=new Map([...f.regions.cache].map(([k,e])=>[k,e.field]));
+  for(let t=4000;t<=8000;t+=16){
+   f.layer.get(66).top=2.1+.08*Math.sin(t/50);
+   f.regions.invalidateSourceChunk(0,0);
+   assert.equal(f.update(t),false,'unchanged emitter should not upload the texture');
+   assert.deepEqual(f.sample(2,2,2),original,'flow should not extinguish the light');
+  }
+  for(const [k,field] of entries)assert.equal(f.regions.cache.get(k).field,field);
+ }
+});
+test('extinguishing lava smoothly approaches darkness without changing occupancy',()=>{
+ const f=liveFixture();f.warm();
+ const old=f.sample(2,2,2);
+ f.layer.clear();f.regions.invalidateSourceChunk(0,0);
+ // Build round-robin until the source tile is refreshed. During its wait
+ // it holds the last field; after refresh it monotonically fades.
+ let last=old[0],partial=false;
+ for(let t=2000;t<=3400;t+=20){
+  f.update(t);const v=f.sample(2,2,2);
+  assert.ok(v[0]<=last);assert.equal(v[3],255);
+  partial||=v[0]>0&&v[0]<old[0];last=v[0];
+ }
+ assert.ok(partial,'fade must have intermediate RGB values');
+ assert.deepEqual(f.sample(2,2,2),[0,0,0,255]);
+ assert.equal(f.p.hasLight,false);
+});
+test('source changes may restart a fade, but never clear the prior light in between',()=>{
+ const f=liveFixture();f.warm();
+ f.layer.get(66).thermalBand=1;f.regions.invalidateSourceChunk(0,0);
+ let previous=255;
+ for(let t=2000;t<=3200;t+=20){
+  f.update(t);const v=f.sample(2,2,2)[0];
+  assert.ok(v>=153&&v<=previous);previous=v;
+ }
+ assert.equal(previous,153);
+ f.layer.get(66).thermalBand=3;f.regions.invalidateSourceChunk(0,0);
+ for(let t=3400;t<=4600;t+=20){
+  f.update(t);const v=f.sample(2,2,2)[0];
+  assert.ok(v>=previous&&v<=255);previous=v;
+ }
+ assert.equal(previous,255);
+});
+test('new wall discards old RGB immediately even if the invalidated entry was already rebuilt',()=>{
+ const f=liveFixture();f.warm();
+ assert.ok(f.sample(5,2,2)[0]>0);
+ f.setWall();
+ f.regions.invalidate({minX:4,maxX:4,minY:0,maxY:31,minZ:0,maxZ:31});
+ f.regions.region(0,0,0);
+ f.update(2000);
+ assert.deepEqual(f.sample(5,2,2),[0,0,0,255]);
+ assert.deepEqual(f.sample(4,2,2),[0,0,0,0]);
+ for(let t=2020;t<=3400;t+=20){
+  f.update(t);assert.equal(f.sample(5,2,2)[0],0);
+ }
+});
+test('overlapping world cells retain the live transition when the atlas moves',()=>{
+ const f=liveFixture(24);f.warm();
+ const before=f.sample(2,2,2);
+ assert.ok(before[0]>0);
+ f.pos.x=3;f.update(4000);
+ assert.deepEqual(f.p.origin,[-8,0,0]);assert.deepEqual(f.sample(2,2,2),before);
+ f.pos.x=8;f.update(4016);
+ assert.deepEqual(f.p.origin,[0,0,0]);assert.deepEqual(f.sample(2,2,2),before);
+});
+test('hard world reset cancels any in-flight fade and never shows old world light',()=>{
+ const f=liveFixture();f.warm();f.layer.clear();
+ f.regions.invalidateSourceChunk(0,0);f.update(2000);f.update(2050);
+ f.regions.clear();f.update(2051);
+ assert.equal(f.p.data.some(Boolean),false);assert.equal(f.p.hasLight,false);
+ assert.equal(f.p.fadeStart.every(t=>t===-1),true);
+});
+
+test('only opacity and torch changes invalidate terrain light',()=>{
+ for(const [a,b] of [[0,9],[3,61],[1,1],[9,0]])assert.equal(voxelLightBlockAffectsField(a,b),false);
+ for(const [a,b] of [[0,1],[1,0],[0,21],[21,0],[21,9],[21,3]])assert.equal(voxelLightBlockAffectsField(a,b),true);
+});
+test('removing a torch is a hard change, not a lingering liquid fade',()=>{
+ let torch=true;
+ const chunk={loaded:true,getBlockId:(x,y,z)=>torch&&x===2&&y===2&&z===2?21:0};
+ const world={chunkSize:{width:32,height:32},getChunk:(cx,cz)=>cx===0&&cz===0?chunk:null};
+ const cache=new VoxelLightRegions(world);
+ const p=new TerrainLightPreview(cache);
+ for(let t=0;t<=1000;t+=100)p.update(player,t);
+ assert.ok(dataAt(p,2,2,2)[0]>0);
+ torch=false;cache.invalidate({minX:2,maxX:2,minY:2,maxY:2,minZ:2,maxZ:2});
+ p.update(player,1001);
+ assert.deepEqual(dataAt(p,2,2,2),[0,0,0]);
+ assert.equal(p.hasLight,false);
 });
